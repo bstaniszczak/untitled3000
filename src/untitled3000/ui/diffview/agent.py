@@ -1,0 +1,281 @@
+"""The diff source of the agent changes review (``docs/dev/agent-changes.md``): a file's
+content at a checkpoint (left, read-only) against its current text (right: the live buffer
+of the tab that has it open, else the file on disk). Nothing here imports wx.
+
+The tab is titled like the other sources: ``DIFF: main.py (agent 14:02)``. Per hunk / per
+selected lines (row operations, ``docs/dev/diffview.md``):
+
+* ``keep`` (*Accept hunk / lines*): the new baseline is the old text with the chosen rows
+  taken from the current text (``core.agent_review.accepted_baseline``) →
+  ``AgentChanges.accept``; nothing in the file changes (``BufferEdit.text`` None);
+* ``undo`` (*Revert hunk / lines*): ``revert_plan`` with the bytes about to be overwritten
+  must say ``write``; the current text with the chosen rows put back from ``plan.data``
+  (``core.hunk_restore.restore_rows``) goes into the file's buffer — one undo step, not
+  saved (like a local history restore; a file that is not open is opened first).
+
+Both sides are decoded with one format (``core.agent_review.text_format``: the open tab's,
+else detected from the bytes like the editor opens a file) and a baseline is encoded with
+it. ``buffer_text`` / ``buffer_fmt`` are set on the GUI thread (``sync_buffer``) before
+every refresh — a source never touches a widget.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Collection, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from untitled3000.core import agent_review as ar
+from untitled3000.core import history_ui
+from untitled3000.core.diffdoc import DiffDocument, from_texts
+from untitled3000.core.gitdiff import FileDiff
+from untitled3000.core.hunk_restore import STALE, restore_rows, unified_text
+from untitled3000.core.paths import path_key
+from untitled3000.core.textfile import TextFormat
+from untitled3000.ui.diffview.sources import BufferEdit, Loaded, _read, caps
+
+if TYPE_CHECKING:
+    from untitled3000.core.agent_changes import Change, Checkpoint
+    from untitled3000.services.agent_changes import AgentChanges
+
+STATUS = {"added": "A", "modified": "M", "deleted": "D"}
+CHANGED = "The diff changed - try again"
+NOT_EXACT = "This file's content cannot be shown as text exactly: accept the whole file"
+
+
+def _round_trips(data: bytes | None, text: str | None, fmt: TextFormat) -> bool:
+    if data is None or text is None:
+        return True
+    try:
+        return ar.encode(text, fmt) == data
+    except UnicodeError:
+        return False
+
+
+class AgentDiff:
+    """One file of the agent changes review: its content at ``checkpoint`` ↔ now."""
+
+    kind = "agent"
+    live = True
+
+    def __init__(self, store: AgentChanges, change: Change, checkpoint: Checkpoint) -> None:
+        self.store = store
+        self.change: Change | None = change
+        self.checkpoint = checkpoint
+        self.file = Path(change.path)
+        self.path = self.file.name
+        self.buffer_text: str | None = None
+        self.buffer_fmt: TextFormat | None = None
+        #: ``() -> (text, fmt)`` of the file's open tab (None: not open); GUI thread only
+        self.buffer_provider: Callable[[], tuple[str, TextFormat] | None] | None = None
+        #: asks the user (GUI) from the runtime; None: the question is answered "no"
+        self.confirm: Callable[[str], Awaitable[bool]] | None = None
+        #: called (from the runtime) after an accept / revert changed the review's state
+        self.on_changed: Callable[[], None] | None = None
+        self.fallback = "system"
+        self.note = ""  # why the left side is unknown (shown in the detail line)
+        self.exact = True  # the last load's bytes decode / encode back exactly
+
+    def sync_buffer(self) -> None:
+        """Take the buffer's current text and format (GUI thread, before a refresh)."""
+        if self.buffer_provider is not None:
+            got = self.buffer_provider()
+            self.buffer_text, self.buffer_fmt = got if got is not None else (None, None)
+
+    @property
+    def key(self) -> tuple[str, ...]:
+        return (self.kind, path_key(self.file), self.checkpoint.id)
+
+    def suffix(self) -> str:
+        return "agent " + history_ui.short_time(self.checkpoint.time_ms)
+
+    def label(self) -> str:
+        text = f"Agent changes: {ar.checkpoint_text(self.checkpoint)} → current text"
+        return f"{text} ({self.note})" if self.note else text
+
+    def worktree_path(self) -> Path | None:
+        return self.file
+
+    # -- texts ------------------------------------------------------------------------------
+    async def _current(self) -> tuple[bytes | None, str | None]:
+        """``(bytes now, buffer text)``: the open tab's text encoded, else the disk."""
+        text, fmt = self.buffer_text, self.buffer_fmt
+        if text is not None and fmt is not None:
+            try:
+                return await asyncio.to_thread(ar.encode, text, fmt), text
+            except UnicodeError:  # not representable: the disk is what would be replaced
+                return await _read(self.file), text
+        return await _read(self.file), None
+
+    async def _fresh(self, now: bytes | None) -> Change | None:
+        """The file's change listed again with ``now`` as its current content (None: no
+        change any more — accepted, reverted, changed back)."""
+        cs = await self.store.changes(self.checkpoint, current={self.file: now})
+        key = path_key(self.file)
+        self.change = next((c for c in cs.changes if path_key(c.path) == key), None)
+        return self.change
+
+    async def _texts(self) -> tuple[str | None, str | None, TextFormat, Change | None]:
+        now, buffer_text = await self._current()
+        change = await self._fresh(now)
+        before = await self.store.pre_image_bytes(change) if change is not None else None
+        fmt = ar.text_format(now, before, self.fallback, self.buffer_fmt)
+        new = (
+            buffer_text
+            if buffer_text is not None
+            else (None if now is None else ar.decode(now, fmt))
+        )
+        self.note = ""
+        if change is None:
+            old = new  # nothing left to review
+        elif before is not None:
+            old = ar.decode(before, fmt)
+        else:
+            old = None
+            if change.pre_image.exists is not False:  # unknown / gone: not "did not exist"
+                self.note = change.pre_image.reason or "the content before the change is unknown"
+        # both sides decode and encode back to the same bytes: a per-hunk accept can build
+        # an exact baseline (a lossy or unrepresentable text cannot)
+        self.exact = _round_trips(before, old, fmt) and (
+            buffer_text is not None or _round_trips(now, new, fmt)
+        )
+        if old is not None and new is not None:
+            old = history_ui.text_for_buffer(old, new)
+        return old, new, fmt, change
+
+    async def load(self, *, encoding: str | None, fallback: str) -> Loaded:
+        old, new, _fmt, change = await self._texts()
+        exact = change is not None and (change.pre_image.exists is False or old is not None)
+        status = STATUS.get(change.kind, "M") if change is not None else "M"
+        facts = {"path": self.path, "oldPath": None, "status": status, "binary": False}
+        return Loaded(
+            old,
+            new,
+            None,
+            "utf-8",
+            facts,
+            caps(
+                openInEditor=new is not None,
+                keep=exact,
+                undo=exact and change is not None and change.revertible,
+            ),
+            computed=True,
+            detail=self.label(),
+        )
+
+    async def patch_text(self) -> str:
+        old, new, _fmt, _change = await self._texts()
+        when = history_ui.short_time(self.checkpoint.time_ms)
+        return await asyncio.to_thread(
+            lambda: unified_text(
+                from_texts(old, new), f"{self.path} (checkpoint {when})", f"{self.path} (current)"
+            )
+        )
+
+    async def apply(
+        self, op: str, selection: dict[int, Collection[int] | None] | None, fd: FileDiff | None
+    ) -> str:
+        raise ValueError("An agent change has nothing to stage: use Accept or Revert")
+
+    # -- row operations ---------------------------------------------------------------------
+    async def apply_rows(
+        self, op: str, doc: DiffDocument, loaded: Loaded, rows: Sequence[int]
+    ) -> BufferEdit:
+        if op == "keep":
+            return await self._accept_rows(doc, loaded, rows)
+        if op == "undo":
+            return await self._revert_rows(doc, loaded, rows)
+        raise ValueError(f"Cannot {op} an agent change")
+
+    def _changed(self) -> None:
+        if self.on_changed is not None:
+            self.on_changed()
+
+    async def _tab_is_saved(self) -> bool:
+        """The open tab's text is what is on disk (encoded with its format)."""
+        text, fmt = self.buffer_text, self.buffer_fmt
+        if text is None or fmt is None:
+            return True
+        disk = await _read(self.file)
+        try:
+            return await asyncio.to_thread(ar.encode, text, fmt) == disk
+        except UnicodeError:
+            return False
+
+    async def _accept_rows(
+        self, doc: DiffDocument, loaded: Loaded, rows: Sequence[int]
+    ) -> BufferEdit:
+        old, new, fmt, change = await self._texts()
+        if change is None:
+            raise ValueError("Nothing left to accept in this file")
+        if old != loaded.old_text or new != loaded.new_text:
+            raise ValueError(CHANGED)
+        if not self.exact:
+            raise ValueError(NOT_EXACT)
+        if self.buffer_text is not None and not await self._tab_is_saved():
+            # the right side is the tab's text: a baseline of it would accept edits that are
+            # not on disk (Accept File takes the disk's bytes instead)
+            raise ValueError(ar.DIRTY_TAB)
+        try:
+            baseline = await asyncio.to_thread(ar.accepted_baseline, old, new, doc, rows)
+            data = None if baseline is None else await asyncio.to_thread(ar.encode, baseline, fmt)
+        except UnicodeError as e:
+            raise ValueError(NOT_EXACT) from e
+        except ValueError as e:
+            raise ValueError(CHANGED if str(e) == STALE else str(e)) from e
+        ok = await self.store.accept(
+            self.checkpoint, change.path, data, encoding_info=ar.encoding_info(fmt)
+        )
+        if not ok:
+            raise ValueError("The change was not accepted (the checkpoint is gone?)")
+        self._changed()
+        n = len(rows)
+        return BufferEdit(
+            self.file, None, None, f"Accepted {n} line{'s' if n != 1 else ''} of {self.path}"
+        )
+
+    async def _revert_rows(
+        self, doc: DiffDocument, loaded: Loaded, rows: Sequence[int]
+    ) -> BufferEdit:
+        asked = False
+        while True:
+            # right before writing: the bytes about to be overwritten, then the plan
+            now, _buffer = await self._current()
+            change = await self._fresh(now)
+            if change is None:
+                raise ValueError("Nothing left to revert in this file")
+            plan = await self.store.revert_plan(change, now)
+            if plan.action == "delete":
+                raise ValueError(
+                    f"{self.path} did not exist at the checkpoint: revert the whole file "
+                    "(Agent: Revert File) to delete it"
+                )
+            if plan.action != "write" or plan.data is None:
+                raise ValueError(plan.reason or "Nothing to revert")
+            if not plan.stale_risk or asked:
+                break
+            ok = self.confirm is not None and await self.confirm(ar.STALE_QUESTION)
+            if not ok:
+                raise ValueError("Not reverted")
+            asked = True  # plan again: the file may have changed while the question was open
+        fmt = ar.text_format(now, plan.data, self.fallback, self.buffer_fmt)
+        new = loaded.new_text
+        old = ar.decode(plan.data, fmt)
+        if new is not None:
+            old = history_ui.text_for_buffer(old, new)
+        if old != loaded.old_text:
+            raise ValueError(CHANGED)
+        try:
+            text = await asyncio.to_thread(restore_rows, loaded.old_text, new, doc, rows)
+        except ValueError as e:
+            raise ValueError(CHANGED if str(e) == STALE else str(e)) from e
+        self._changed()
+        n = len(rows)
+        return BufferEdit(
+            self.file,
+            text,
+            "" if new is None else new,
+            f"Reverted {n} line{'s' if n != 1 else ''} of {self.path} to the checkpoint "
+            "(Undo reverts it; Save writes it)",
+        )

@@ -1,0 +1,567 @@
+"""The window's agent changes review: the "Agent changes" pane's controller, the diff tabs
+and the whole-file Accept / Revert (``docs/dev/agent-changes.md``, "The UI").
+
+GUI thread only; store calls and file I/O run on the ``AsyncRuntime`` (``work.py``) and
+come back through the Dispatcher (``run_async``). The pane does nothing while it is hidden
+(a refresh asked meanwhile runs when it is shown); refreshes are debounced.
+
+Revert (file / all): every file goes through ``revert_plan`` (``work.plan_reverts``);
+history pre-images that may be stale (``stale_risk``) are asked about once and planned
+again; files the agent created ("delete") are asked about once; a file open in a tab is
+changed through its buffer (one undo step, not saved), any other file is written / deleted
+on disk with the replaced content kept in the local history. While Claude Code is still
+working on a prompt the editor sent, a revert asks first. Results go to the status bar,
+failures to the pane (one line per file, no dialog per file).
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from untitled3000.core import agent_review as ar
+from untitled3000.core import history_ui
+from untitled3000.core.async_bridge import run_async
+from untitled3000.core.paths import path_key
+from untitled3000.ui.agent_changes import work
+from untitled3000.ui.agent_changes.pane import PANE, AgentChangesPane
+
+if TYPE_CHECKING:
+    from untitled3000.core.agent_changes import Change, ChangeSet
+    from untitled3000.ui.agent_changes.hooks import AgentHooks
+    from untitled3000.ui.diffview.agent import AgentDiff
+    from untitled3000.ui.main_frame import MainFrame
+
+log = logging.getLogger(__name__)
+
+REFRESH_DELAY = 0.4  # s: a burst of notes → one listing
+
+
+class AgentReview:
+    def __init__(self, frame: MainFrame, hooks: AgentHooks) -> None:
+        self.frame = frame
+        self.app = frame.app
+        self.hooks = hooks
+        self.model = ar.PaneModel()
+        self.pane = AgentChangesPane(frame, frame, self.page_command)
+        self.changeset: ChangeSet | None = None
+        self.by_key: dict[str, Change] = {}
+        self._timer: Any = None
+        self._gen = 0
+        self._dirty = True
+
+    @property
+    def store(self) -> Any:
+        return self.app.agent_changes
+
+    def fallback(self) -> str:
+        return str(self.app.settings.get("files.fallback_encoding", "system") or "system")
+
+    # -- refresh ----------------------------------------------------------------------------
+    def changed(self, root: Path, new_checkpoint: bool) -> None:
+        """The hooks changed something of ``root`` (a note, a new checkpoint)."""
+        current = self.frame.project_root
+        if current is None or path_key(current) != path_key(root):
+            return
+        if new_checkpoint:
+            self.model.selected_cp = None  # follow the newest
+        self.request_refresh()
+        self._refresh_diffs()
+
+    def request_refresh(self, delay: float = REFRESH_DELAY) -> None:
+        if not self.pane.shown():
+            self._dirty = True
+            return
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = self.app.dispatcher.call_later(delay, self.refresh_now)
+
+    def pane_shown(self) -> None:
+        """After every layout change while the pane is visible."""
+        self.pane.ensure_built()
+        if self._dirty:
+            self._dirty = False
+            self.refresh_now()
+
+    def workspace_shown(self, root: Path | None) -> None:
+        self.model = ar.PaneModel(root=str(root) if root is not None else None)
+        self.changeset, self.by_key = None, {}
+        self._dirty = True
+        if self.pane.shown():
+            self.push()
+            self.request_refresh(0)
+
+    def refresh_now(self) -> None:
+        self._timer = None
+        if not self.frame:
+            return
+        root = self.frame.project_root
+        self.model.root = str(root) if root is not None else None
+        self.model.enabled = self.hooks.enabled()
+        if root is None:
+            self.push()
+            return
+        self._gen += 1
+        gen = self._gen
+
+        def listed(result: Any) -> None:
+            if gen != self._gen or not self.frame:
+                return
+            cps, cs, rows = result
+            self.model.set_checkpoints(cps)
+            self.model.set_rows(
+                rows,
+                truncated=bool(cs and cs.truncated),
+                history_enabled=cs.history_enabled if cs else self.store.history_enabled,
+            )
+            self.changeset = cs
+            self.by_key = {path_key(c.path): c for c in (cs.changes if cs else ())}
+            if cps:
+                self.hooks.known[path_key(root)] = True
+            self.push()
+
+        run_async(
+            self.app.runtime,
+            self.app.dispatcher,
+            work.list_rows(self.store, root, self.model.selected_cp, self.fallback()),
+            on_done=listed,
+            on_error=self._failed("listing the changes"),
+        )
+
+    def push(self) -> None:
+        if self.frame:
+            self.pane.show_state(self.model.wire())
+
+    def _failed(self, what: str) -> Any:
+        def failed(exc: BaseException) -> None:
+            log.warning("agent changes: %s failed: %s", what, exc)
+            self.model.busy = ""
+            if self.frame:
+                self.frame.set_status_message(f"Agent changes: {what} failed ({exc})")
+                self.push()
+
+        return failed
+
+    def _refresh_diffs(self) -> None:
+        from untitled3000.ui import diffview
+
+        for tab in diffview.tabs(self.frame):
+            if getattr(tab.controller.source, "kind", "") == "agent":
+                tab.controller.refresh(keep=True)
+
+    # -- the page ---------------------------------------------------------------------------
+    def page_command(self, data: Any) -> None:
+        cmd = ar.parse_command(data, {k: c.path for k, c in self.by_key.items()})
+        if cmd is None:
+            log.warning("agent changes: message from the page refused: %r", data)
+            return
+        if cmd.type == "select":
+            self.model.selected = path_key(cmd.path) if cmd.path else None
+        elif cmd.type == "open" and cmd.path:
+            self.open_diff(cmd.path)
+        elif cmd.type == "checkpoint" and cmd.value:
+            self.model.selected_cp = cmd.value
+            self.model.loaded = False
+            self.refresh_now()
+        elif cmd.type == "action" and cmd.value:
+            self.run_action(cmd.value, cmd.path)
+        elif cmd.type == "menu":
+            if cmd.path:
+                self.model.selected = path_key(cmd.path)
+            self.pane.popup(self.menu_items(), cmd.x, cmd.y)
+
+    def menu_items(self) -> list[tuple[str, Any]]:
+        on = self.model.enabled_actions()
+        row = self.model.row(None)
+
+        def act(name: str) -> Any:
+            return (lambda: self.run_action(name)) if on.get(name) else None
+
+        return [
+            ("Open Diff", (lambda: self.open_diff(row.path)) if row is not None else None),
+            ("Accept File", act("accept_file")),
+            ("Revert File…", act("revert_file")),
+            ("-", None),
+            ("Accept All", act("accept_all")),
+            ("Revert All…", act("revert_all")),
+            ("-", None),
+            ("New Checkpoint", act("new_checkpoint")),
+            ("Refresh", act("refresh")),
+        ]
+
+    def refuse_busy(self) -> bool:
+        """True (and a status message) while an accept / revert runs."""
+        if self.model.busy:
+            self.frame.set_status_message(f"Agent changes: {self.model.busy} - wait for it")
+            return True
+        return False
+
+    def run_action(self, name: str, path: str | None = None) -> None:
+        if self.refuse_busy():
+            return
+        if name == "accept_file":
+            self.accept_file(path)
+        elif name == "revert_file":
+            self.revert_file(path)
+        elif name == "accept_all":
+            self.accept(list(self.by_key.values()))
+        elif name == "revert_all":
+            self.revert([c for c in self.by_key.values() if c.revertible])
+        elif name == "new_checkpoint":
+            self.new_checkpoint()
+        elif name == "refresh":
+            self.model.loaded = False
+            self.refresh_now()
+
+    # -- targets ----------------------------------------------------------------------------
+    def active_source(self) -> AgentDiff | None:
+        from untitled3000.ui import diffview
+
+        tab = diffview.active_tab(self.frame)
+        src = tab.controller.source if tab is not None else None
+        return src if getattr(src, "kind", "") == "agent" else None  # type: ignore[return-value]
+
+    def change_for(self, path: str | None = None) -> Change | None:
+        """The listed change of ``path``, else of the selected row, else of the active
+        agent diff tab."""
+        if path is not None:
+            return self.by_key.get(path_key(path))
+        if self.pane.shown() and self.model.selected is not None:
+            change = self.by_key.get(self.model.selected)
+            if change is not None:
+                return change
+        src = self.active_source()
+        if src is not None:
+            return self.by_key.get(path_key(src.file)) or src.change
+        if self.model.selected is not None:
+            return self.by_key.get(self.model.selected)
+        return None
+
+    # -- open --------------------------------------------------------------------------------
+    def open_diff(self, path: str | None = None) -> None:
+        from untitled3000.ui import diffview
+        from untitled3000.ui.diffview.agent import AgentDiff
+        from untitled3000.ui.history.actions import find_open_view
+
+        change = self.change_for(path)
+        cp = self.model.checkpoint
+        if change is None or cp is None:
+            self.frame.set_status_message("Select a changed file in the Agent changes pane first")
+            return
+        source = AgentDiff(self.store, change, cp)
+        source.fallback = self.fallback()
+        file = Path(change.path)
+        frame = self.frame
+
+        def provider() -> Any:
+            v = find_open_view(frame, file) if frame else None
+            if v is None or v.buffer.preview_only is not None:
+                return None
+            return v.get_text(), v.buffer.fmt
+
+        source.buffer_provider = provider
+        source.confirm = self._ask_async
+        source.on_changed = lambda: self.app.dispatcher.post(
+            lambda: self.request_refresh() if self.frame else None
+        )
+        source.sync_buffer()
+        for tab in diffview.tabs(frame):
+            other: Any = tab.controller.source
+            if other.key == source.key and isinstance(other, AgentDiff):
+                other.sync_buffer()
+        diffview.open_source(frame, source, None)
+
+    async def _ask_async(self, question: str) -> bool:
+        """A yes / no question from the runtime (the diff source), answered on the GUI."""
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[bool] = loop.create_future()
+
+        def ask() -> None:
+            from untitled3000.ui import dialogs
+
+            answer = bool(self.frame) and dialogs.confirm(self.frame, question, action="Revert")
+            loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(answer))
+
+        self.app.dispatcher.post(ask)
+        return await fut
+
+    # -- checkpoints ------------------------------------------------------------------------
+    def new_checkpoint(self) -> None:
+        root = self.frame.project_root
+        if root is None:
+            self.frame.set_status_message("Open a project folder first")
+            return
+
+        def done(cp: Any) -> None:
+            if self.frame:
+                self.frame.set_status_message(
+                    "Agent changes: new checkpoint" if cp else "Agent changes: no checkpoint"
+                )
+
+        self.hooks.new_checkpoint(root, "manual", "", done)
+
+    # -- accept -----------------------------------------------------------------------------
+    def accept_file(self, path: str | None = None) -> None:
+        change = self.change_for(path)
+        if change is None:
+            self.frame.set_status_message("Select a changed file in the Agent changes pane first")
+            return
+        self.accept([change])
+
+    def accept(self, changes: list[Change]) -> None:
+        if self.refuse_busy():
+            return
+        listed = self.changeset.checkpoint if self.changeset is not None else None
+        cp, why = ar.accept_target(listed, self.model.checkpoint, changes)
+        if cp is None:
+            self.frame.set_status_message(f"Agent changes: {why}")
+            return
+        self.model.busy = "Accepting…"
+        self.push()
+
+        def done(failed: list[tuple[str, str]]) -> None:
+            self.model.busy = ""
+            if not self.frame:
+                return
+            for p, why in failed:
+                self.model.failures[path_key(p)] = why
+            n = len(changes) - len(failed)
+            extra = f", {len(failed)} not (see the pane)" if failed else ""
+            self.frame.set_status_message(f"Agent changes: {n} accepted{extra}")
+            self.refresh_now()
+            self._refresh_diffs()
+
+        run_async(
+            self.app.runtime,
+            self.app.dispatcher,
+            work.accept_files(self.store, cp, changes),
+            on_done=done,
+            on_error=self._failed("accepting"),
+        )
+
+    # -- revert -----------------------------------------------------------------------------
+    def claude_working(self, root: Path | None) -> bool:
+        ext = self.frame.ext
+        term = ext.get("terminal") if ext.has("terminal") else None
+        pending = getattr(term, "turn_pending", None)
+        return root is not None and self.hooks.connected(root) and bool(pending and pending(root))
+
+    def revert_file(self, path: str | None = None) -> None:
+        change = self.change_for(path)
+        if change is None:
+            self.frame.set_status_message("Select a changed file in the Agent changes pane first")
+            return
+        if not change.revertible:
+            self.frame.set_status_message(
+                f"Agent changes: {Path(change.path).name} cannot be reverted "
+                f"({change.pre_image.reason or 'unknown content'})"
+            )
+            return
+        self.revert([change])
+
+    def _buffer_of(self, change: Change) -> tuple[str, Any] | None:
+        from untitled3000.ui.history.actions import find_open_view
+
+        if change.kind == "deleted":
+            return None  # the disk is what is replaced (a tab may still show the old text)
+        view = find_open_view(self.frame, Path(change.path))
+        if view is None or view.buffer.preview_only is not None:
+            return None
+        return view.get_text(), view.buffer.fmt
+
+    def revert(self, changes: list[Change]) -> None:
+        from untitled3000.ui import dialogs
+
+        if self.refuse_busy():
+            return
+        if not changes:
+            self.frame.set_status_message("Agent changes: nothing to revert")
+            return
+        if self.claude_working(self.frame.project_root) and not dialogs.confirm(
+            self.frame, ar.WORKING_QUESTION, action="Revert"
+        ):
+            return
+        targets = [work.Target(c, self._buffer_of(c)) for c in changes]
+        self.model.busy = "Reverting…"
+        self.push()
+        self._plan(targets, [], asked=False)
+
+    def _plan(self, targets: list[work.Target], kept: list[work.Planned], *, asked: bool) -> None:
+        run_async(
+            self.app.runtime,
+            self.app.dispatcher,
+            work.plan_reverts(self.store, targets),
+            on_done=lambda planned: self._planned(kept + planned, asked) if self.frame else None,
+            on_error=self._abort,
+        )
+
+    def _abort(self, exc: BaseException) -> None:
+        """An unexpected error in a revert: never leave the pane busy, show what is now."""
+        log.error("agent changes: reverting failed", exc_info=exc)
+        self.model.busy = ""
+        if not self.frame:
+            return
+        self.frame.set_status_message(f"Agent changes: reverting failed ({exc})")
+        self.refresh_now()
+        self._refresh_diffs()
+
+    def _planned(self, planned: list[work.Planned], asked: bool) -> None:
+        try:
+            self._act(planned, asked)
+        except Exception as e:
+            self._abort(e)
+
+    def _act(self, planned: list[work.Planned], asked: bool) -> None:
+        from untitled3000.ui import dialogs
+
+        skipped = 0
+        stale = [p for p in planned if p.plan.stale_risk and p.plan.action == "write"]
+        if stale and not asked:
+            rest = [p for p in planned if p not in stale]
+            n = len(stale)
+            question = f"{n} file{'s' if n != 1 else ''}: {ar.STALE_QUESTION}"
+            if dialogs.confirm(self.frame, question, action="Revert"):
+                # plan them again: a file may have changed while the question was open
+                self._plan([p.target for p in stale], rest, asked=True)
+                return
+            planned, skipped = rest, n
+        deletes = [p for p in planned if p.plan.action == "delete"]
+        if deletes and not dialogs.confirm(
+            self.frame, ar.delete_question(len(deletes)), action="Delete"
+        ):
+            planned = [p for p in planned if p.plan.action != "delete"]
+            skipped += len(deletes)
+        failures: dict[str, str] = {}
+        written = 0
+        in_tabs = 0
+        on_disk: list[work.Planned] = []
+        for p in planned:
+            path = p.target.change.path
+            if p.plan.action == "none":
+                failures[path] = ar.none_reason(p.plan.reason, dirty_tab=self._dirty_tab(path))
+            elif p.plan.action == "write" and p.target.buffer is not None:
+                try:
+                    why = self._revert_buffer(p)
+                except Exception as e:  # this file fails, the others go on
+                    log.exception("agent changes: reverting %s in its tab failed", path)
+                    why = str(e) or type(e).__name__
+                if why:
+                    failures[path] = why
+                else:
+                    written += 1
+                    in_tabs += 1
+            else:
+                on_disk.append(p)
+        history = self.app.history_recorder.history
+        deleted = 0
+
+        def done(results: list[tuple[work.Planned, str | None]], asked_backup: bool) -> None:
+            try:
+                settle(results, asked_backup)
+            except Exception as e:
+                self._abort(e)
+
+        def settle(results: list[tuple[work.Planned, str | None]], asked_backup: bool) -> None:
+            nonlocal written, deleted, skipped
+            no_backup = [p for p, why in results if why == work.NO_BACKUP]
+            for p, why in results:
+                if why == work.NO_BACKUP:
+                    continue
+                if why:
+                    failures[p.target.change.path] = why
+                elif p.plan.action == "delete":
+                    deleted += 1
+                else:
+                    written += 1
+            if no_backup and not asked_backup and self.frame:
+                if dialogs.confirm(
+                    self.frame, ar.no_backup_question(len(no_backup)), action="Revert"
+                ):
+                    run(no_backup, True)
+                    return
+                skipped += len(no_backup)
+            self._reverted(written, deleted, skipped, failures, in_tabs)
+
+        def run(todo: list[work.Planned], without_backup: bool) -> None:
+            run_async(
+                self.app.runtime,
+                self.app.dispatcher,
+                work.apply_all(todo, history, without_backup=without_backup),
+                on_done=lambda results: done(results, without_backup),
+                on_error=self._abort,
+            )
+
+        run(on_disk, False)
+
+    def _revert_buffer(self, p: work.Planned) -> str | None:
+        """Put ``plan.data`` into the file's open tab (one undo step, not saved)."""
+        from untitled3000.ui.history.actions import find_open_view
+
+        assert p.target.buffer is not None and p.plan.data is not None
+        text, fmt = p.target.buffer
+        view = find_open_view(self.frame, Path(p.target.change.path))
+        if view is None:
+            return ar.CHANGED_WHILE_PLANNED
+        why = ar.buffer_refusal(
+            read_only=bool(view.GetReadOnly()), planned_text=text, text_now=view.get_text()
+        )
+        if why:
+            return why
+        new = history_ui.text_for_buffer(ar.decode(p.plan.data, fmt), text)
+        view.replace_all_text(new)
+        if view.get_text() != new:
+            return "the tab did not take the text (is it read-only?)"
+        return None
+
+    def _dirty_tab(self, path: str) -> bool:
+        from untitled3000.ui.history.actions import find_open_view
+
+        view = find_open_view(self.frame, Path(path))
+        return view is not None and bool(view.dirty)
+
+    def _reverted(
+        self,
+        written: int,
+        deleted: int,
+        skipped: int,
+        failures: dict[str, str],
+        in_tabs: int = 0,
+    ) -> None:
+        self.model.busy = ""
+        if not self.frame:
+            return
+        for path, why in failures.items():
+            self.model.failures[path_key(path)] = why
+        self.frame.set_status_message(
+            ar.revert_summary(written, deleted, skipped, len(failures), in_tabs=in_tabs), 8
+        )
+        self.refresh_now()
+        self._refresh_diffs()
+
+    # -- context keys -----------------------------------------------------------------------
+    def context(self, focus: Any) -> dict[str, Any]:
+        return {
+            "agent_changes_pane": self.pane.has_focus(focus),
+            "agent_diff": self.active_source() is not None,
+            "agent_has_changes": bool(self.model.rows),
+        }
+
+    def is_shown(self) -> bool:
+        return self.pane.shown()
+
+    def toggle(self) -> None:
+        """Show (and focus) the pane, or hide it when it has the focus."""
+        import wx
+
+        panes = self.frame.panes
+        if panes.is_shown(PANE) and self.pane.has_focus(wx.Window.FindFocus()):
+            panes.show(PANE, False)
+        else:
+            panes.show(PANE, True)
+            self._dirty = True
+        self.frame.after_layout_change()
+        if panes.is_shown(PANE):
+            self.pane.page.focus_page()

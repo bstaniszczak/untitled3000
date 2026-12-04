@@ -1,0 +1,444 @@
+"""The pure part of the agent changes review UI (``docs/dev/agent-changes.md``, "The UI").
+
+No wx, no I/O: the decisions of the Claude Code hooks (which watcher events become notes, a
+checkpoint's label), the maths of per-hunk accept (:func:`accepted_baseline`; per-hunk
+revert is ``core.hunk_restore.restore_rows``), how a file's bytes are decoded / encoded
+(:func:`text_format`, :func:`decode`, :func:`encode`) and the model of the "Agent changes"
+pane (:class:`PaneModel`: rows, notes, which actions are enabled, the page's messages).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from untitled3000.core import history_ui
+from untitled3000.core.agent_changes import MAX_FILES, Change, Checkpoint
+from untitled3000.core.diffdoc import DiffDocument
+from untitled3000.core.hunk_restore import change_rows_in, restore_rows
+from untitled3000.core.paths import path_key
+from untitled3000.core.textfile import TextFormat, decode_detect, encode_text
+from untitled3000.core.watch import Changed, Created, Deleted, Moved, Rescan, TreeEvent
+
+#: characters of a prompt kept as its checkpoint's label
+PROMPT_LABEL_CHARS = 60
+#: a file bigger than this (either side) gets no +/- line counts in the pane
+COUNT_MAX_BYTES = 2 * 1024 * 1024
+
+ORIGIN_LABELS = {"prompt": "before a prompt", "manual": "manual", "turn_end": "end of a turn"}
+
+NO_CHECKPOINT = (
+    "No checkpoint yet: one is taken before every prompt the editor sends to Claude Code "
+    "(Claude: Ask Claude…, presets), or run Agent: New Checkpoint."
+)
+HISTORY_OFF = "Local history is off: revert is limited (the content before a change is kept "
+HISTORY_OFF += "in memory only, until the editor closes)."
+REVERT_NOTHING = "nothing to revert"
+DISABLED = "The agent changes review is off (setting agent_changes.enabled)."
+
+#: the pane's actions (page buttons / context menu); each is also a command
+ACTIONS = ("accept_file", "revert_file", "accept_all", "revert_all", "new_checkpoint", "refresh")
+
+_SPACE = re.compile(r"\s+")
+
+
+# -- hooks ---------------------------------------------------------------------------------------
+def prompt_label(text: str) -> str:
+    """A checkpoint's label from the prompt it precedes: the text on one line, cut."""
+    flat = _SPACE.sub(" ", text).strip()
+    if len(flat) <= PROMPT_LABEL_CHARS:
+        return flat
+    return flat[: PROMPT_LABEL_CHARS - 1].rstrip() + "…"
+
+
+def should_note(*, enabled: bool, connected: bool, has_checkpoint: bool) -> bool:
+    """Watcher events become notes only while the review is on, a Claude Code session of
+    this project is connected and the project has a checkpoint."""
+    return enabled and connected and has_checkpoint
+
+
+def tree_note_paths(
+    events: Iterable[TreeEvent], is_ignored: Callable[[Path, bool], bool]
+) -> tuple[list[Path], bool]:
+    """The file paths a burst of tree events changed (``Moved`` = the old path deleted and
+    the new one created; folders and ignored paths left out, each path once) and whether a
+    ``Rescan`` came (the pane refreshes; nothing is noted for it)."""
+    out: list[Path] = []
+    seen: set[str] = set()
+    rescan = False
+    for ev in events:
+        if isinstance(ev, Rescan):
+            rescan = True
+            continue
+        if isinstance(ev, Moved):
+            cands = [(ev.path, ev.is_dir), (ev.dest, ev.is_dir)]
+        elif isinstance(ev, Created | Deleted):
+            cands = [(ev.path, ev.is_dir)]
+        elif isinstance(ev, Changed):
+            cands = [(ev.path, False)]
+        else:
+            continue
+        for path, is_dir in cands:
+            if is_dir or is_ignored(path, False):
+                continue
+            key = path_key(path)
+            if key not in seen:
+                seen.add(key)
+                out.append(path)
+    return out, rescan
+
+
+# -- texts ---------------------------------------------------------------------------------------
+def text_format(
+    now: bytes | None,
+    before: bytes | None,
+    fallback: str,
+    buffer_fmt: TextFormat | None = None,
+) -> TextFormat:
+    """How both sides of a file are decoded and a new baseline / revert encoded: the open
+    tab's format, else detected from the current bytes (else the pre-image) like the editor
+    opens a file (BOM → UTF-8 → ``fallback``)."""
+    if buffer_fmt is not None:
+        return buffer_fmt
+    sample = now if now is not None else before
+    if sample is None:
+        return TextFormat()
+    d = decode_detect(sample, fallback)
+    return TextFormat(d.encoding, d.bom)
+
+
+def encoding_info(fmt: TextFormat) -> dict[str, Any]:
+    return history_ui.encoding_info_of(fmt)
+
+
+def decode(data: bytes, fmt: TextFormat) -> str:
+    """Bytes → text the way a local history version is shown (``decode_version``)."""
+    return history_ui.decode_version(data, encoding_info(fmt))
+
+
+def encode(text: str, fmt: TextFormat) -> bytes:
+    """Text → the file's bytes (``UnicodeEncodeError`` when it cannot be represented)."""
+    return encode_text(text, fmt)
+
+
+def accepted_baseline(
+    old: str | None, new: str | None, doc: DiffDocument, rows: Iterable[int]
+) -> str | None:
+    """The new baseline of a per-hunk accept: ``old`` with the change rows among ``rows``
+    taken over from ``new`` — that is ``new`` with every *other* change row reverted.
+    ``None`` = the file does not exist (every row of a deleted file accepted). Raises
+    ``ValueError`` (``hunk_restore.STALE``) when ``doc`` does not describe the texts."""
+    chosen = set(change_rows_in(doc, rows))
+    rest = [r for r in change_rows_in(doc, range(len(doc.rows))) if r not in chosen]
+    if new is None and not rest:
+        return None
+    if old is None and not chosen:
+        return None
+    return restore_rows(old, new, doc, rest)
+
+
+def line_counts(doc: DiffDocument) -> tuple[int, int]:
+    """``(added, removed)`` lines of a computed document."""
+    added = sum(1 for r in doc.rows if r.kind == "+")
+    removed = sum(1 for r in doc.rows if r.kind == "-")
+    return added, removed
+
+
+# -- the pane ------------------------------------------------------------------------------------
+def rel_path(path: str, root: str | None) -> str:
+    """``path`` relative to ``root`` with ``/`` (the path itself when outside)."""
+    if root:
+        try:
+            rel = os.path.relpath(path, root)
+        except ValueError:
+            return path
+        if not rel.startswith(".."):
+            return rel.replace(os.sep, "/")
+    return path
+
+
+def checkpoint_text(cp: Checkpoint, *, now_ms: int | None = None) -> str:
+    """``14:02:31 · before a prompt · fix the parser`` (a date when not today)."""
+    now = time.time() if now_ms is None else now_ms / 1000
+    t = time.localtime(cp.time_ms / 1000)
+    same_day = time.localtime(now)[:3] == t[:3]
+    when = time.strftime("%H:%M:%S" if same_day else "%Y-%m-%d %H:%M", t)
+    parts = [when, ORIGIN_LABELS.get(cp.origin, cp.origin)]
+    if cp.label:
+        parts.append(cp.label)
+    return " · ".join(parts)
+
+
+@dataclass(frozen=True, slots=True)
+class FileRow:
+    path: str
+    rel: str
+    kind: str  # added | modified | deleted
+    added: int | None = None  # None: not counted (too big / not readable)
+    removed: int | None = None
+    revertible: bool = True
+    why: str = ""  # why a revert is unavailable (``PreImage.reason``)
+
+    def wire(self, failure: str = "") -> dict[str, Any]:
+        state = failure or ("" if self.revertible else f"no revert: {self.why or 'unknown'}")
+        return {
+            "path": self.path,
+            "rel": self.rel,
+            "kind": self.kind,
+            "added": self.added,
+            "removed": self.removed,
+            "revertible": self.revertible,
+            "state": state,
+            "failed": bool(failure),
+        }
+
+
+def row_for(change: Change, root: str | None, counts: tuple[int, int] | None) -> FileRow:
+    pre = change.pre_image
+    return FileRow(
+        change.path,
+        rel_path(change.path, root),
+        change.kind,
+        counts[0] if counts else None,
+        counts[1] if counts else None,
+        change.revertible,
+        pre.reason,
+    )
+
+
+def notes(
+    *,
+    enabled: bool,
+    has_checkpoint: bool,
+    truncated: bool,
+    history_enabled: bool,
+    max_files: int = MAX_FILES,
+) -> list[str]:
+    out: list[str] = []
+    if not enabled:
+        out.append(DISABLED)
+    if not has_checkpoint:
+        out.append(NO_CHECKPOINT)
+        return out
+    if truncated:
+        out.append(f"More than {max_files} files changed: only the first {max_files} are listed.")
+    if not history_enabled:
+        out.append(HISTORY_OFF)
+    return out
+
+
+def delete_question(n: int) -> str:
+    files = "1 file" if n == 1 else f"{n} files"
+    return (
+        f"{files} created by the agent will be deleted (moved to the recycle bin where "
+        "there is one). Continue?"
+    )
+
+
+def no_backup_question(n: int) -> str:
+    files = "1 file" if n == 1 else f"{n} files"
+    return (
+        f"{files} cannot be backed up before the revert (local history is off, the file is "
+        "too large for it, or there is no recycle bin): the revert would overwrite or delete "
+        "them for good. Revert anyway?"
+    )
+
+
+READ_ONLY = "the open tab is read-only: make it editable (or close it) and revert again"
+CHANGED_WHILE_PLANNED = "the file changed while the revert was planned: refresh and try again"
+
+
+def buffer_refusal(*, read_only: bool, planned_text: str, text_now: str) -> str | None:
+    """Why a revert must not go into an open tab (None: it may). Scintilla silently ignores
+    edits of a read-only document, so a revert there would be counted as done."""
+    if read_only:
+        return READ_ONLY
+    if text_now != planned_text:
+        return CHANGED_WHILE_PLANNED
+    return None
+
+
+LIST_OUTDATED = "the list is being refreshed for another checkpoint: try again in a moment"
+
+
+def accept_target(
+    listed: Checkpoint | None, shown: Checkpoint | None, changes: Sequence[Change]
+) -> tuple[Checkpoint | None, str]:
+    """The checkpoint an accept stores its baselines in: the one the changes were listed
+    against — only while it is still the one the pane shows and every change belongs to it
+    (after the chooser changed or a hook took a checkpoint the list is outdated until the
+    next listing). ``(None, why)`` refuses."""
+    if listed is None or not changes:
+        return None, "nothing to accept"
+    if shown is None or shown.id != listed.id:
+        return None, LIST_OUTDATED
+    if any(c.checkpoint_id != listed.id for c in changes):
+        return None, LIST_OUTDATED
+    return listed, ""
+
+
+STALE_QUESTION = (
+    "The content to restore comes from the local history and may be older than the "
+    "checkpoint (edits made outside the editor are not in it). Revert anyway?"
+)
+WORKING_QUESTION = (
+    "Claude Code is still working on the last prompt: a revert now can be undone by its "
+    "next edit. Revert anyway?"
+)
+
+
+DIRTY_TAB = "the open tab has unsaved edits: save or discard them first"
+
+
+def none_reason(reason: str, *, dirty_tab: bool) -> str:
+    """The pane's text for a ``none`` plan: a stale file whose open tab has unsaved edits is
+    stale *because* of them (the revert compares the tab's text) — refreshing won't help."""
+    from untitled3000.core.agent_changes import REASON_STALE
+
+    if reason == REASON_STALE and dirty_tab:
+        return DIRTY_TAB
+    return reason or REVERT_NOTHING
+
+
+def revert_summary(
+    written: int, deleted: int, skipped: int, failed: int, *, in_tabs: int = 0
+) -> str:
+    parts = []
+    if written:
+        if in_tabs:
+            tabs = "1 in an open tab" if in_tabs == 1 else f"{in_tabs} in open tabs"
+            parts.append(f"{written} reverted ({tabs}: changed in the editor, not saved)")
+        else:
+            parts.append(f"{written} reverted")
+    if deleted:
+        parts.append(f"{deleted} deleted")
+    if skipped:
+        parts.append(f"{skipped} not reverted")
+    if failed:
+        parts.append(f"{failed} failed (see the Agent changes pane)")
+    return "Agent changes: " + (", ".join(parts) if parts else "nothing to revert")
+
+
+@dataclass
+class PaneModel:
+    """The state the "Agent changes" pane shows (one project)."""
+
+    root: str | None = None
+    enabled: bool = True
+    checkpoints: list[Checkpoint] = field(default_factory=lambda: [])
+    selected_cp: str | None = None  # None: the newest
+    rows: list[FileRow] = field(default_factory=lambda: [])
+    truncated: bool = False
+    history_enabled: bool = True
+    loaded: bool = False  # the first listing arrived
+    busy: str = ""  # what runs now ("" = nothing)
+    selected: str | None = None  # path_key of the selected row
+    failures: dict[str, str] = field(default_factory=lambda: {})  # path_key -> why
+
+    @property
+    def checkpoint(self) -> Checkpoint | None:
+        """The checkpoint the list is "since" (the chosen one, else the newest)."""
+        for cp in self.checkpoints:
+            if cp.id == self.selected_cp:
+                return cp
+        return self.checkpoints[0] if self.checkpoints else None
+
+    def set_checkpoints(self, cps: Sequence[Checkpoint], *, follow_newest: bool = False) -> None:
+        """Newest first. The choice stays while it exists; ``follow_newest``: back to the
+        newest (a checkpoint was just taken)."""
+        self.checkpoints = list(cps)
+        if follow_newest or all(cp.id != self.selected_cp for cp in cps):
+            self.selected_cp = None
+
+    def set_rows(self, rows: Sequence[FileRow], *, truncated: bool, history_enabled: bool) -> None:
+        self.rows = sorted(rows, key=lambda r: r.rel.lower())
+        self.truncated = truncated
+        self.history_enabled = history_enabled
+        self.loaded = True
+        keys = {path_key(r.path) for r in self.rows}
+        self.failures = {k: v for k, v in self.failures.items() if k in keys}
+        if self.selected is not None and self.selected not in keys:
+            self.selected = None
+
+    def row(self, path: str | None) -> FileRow | None:
+        key = path_key(path) if path else self.selected
+        return next((r for r in self.rows if path_key(r.path) == key), None)
+
+    def enabled_actions(self, path: str | None = None) -> dict[str, bool]:
+        row = self.row(path)
+        idle = not self.busy and self.checkpoint is not None
+        return {
+            "accept_file": idle and row is not None,
+            "revert_file": idle and row is not None and row.revertible,
+            "accept_all": idle and bool(self.rows),
+            "revert_all": idle and any(r.revertible for r in self.rows),
+            "new_checkpoint": not self.busy and self.root is not None and self.enabled,
+            "refresh": not self.busy and self.root is not None,
+        }
+
+    def wire(self, *, now_ms: int | None = None) -> dict[str, Any]:
+        cp = self.checkpoint
+        return {
+            "type": "state",
+            "checkpoints": [
+                {"id": c.id, "text": checkpoint_text(c, now_ms=now_ms)} for c in self.checkpoints
+            ],
+            "checkpoint": cp.id if cp is not None else None,
+            "rows": [r.wire(self.failures.get(path_key(r.path), "")) for r in self.rows],
+            "selected": next(
+                (r.path for r in self.rows if path_key(r.path) == self.selected), None
+            ),
+            "notes": notes(
+                enabled=self.enabled,
+                has_checkpoint=cp is not None,
+                truncated=self.truncated,
+                history_enabled=self.history_enabled,
+            ),
+            "busy": self.busy,
+            "loaded": self.loaded,
+            "enabled": self.enabled_actions(),
+            "empty": "No files changed since this checkpoint."
+            if cp is not None and self.loaded and not self.rows
+            else "",
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PageCommand:
+    type: str  # select | open | checkpoint | action | menu
+    path: str | None = None
+    value: str | None = None  # checkpoint id / action name
+    x: int = 0
+    y: int = 0
+
+
+def parse_command(data: Any, known_paths: Mapping[str, str] | None = None) -> PageCommand | None:
+    """A message from the page, validated (None: refused). ``known_paths``: path_key → path
+    of the listed rows; a path the list does not have is refused."""
+    if not isinstance(data, dict):
+        return None
+    kind = data.get("type")
+    path = data.get("path")
+    if path is not None:
+        if not isinstance(path, str) or known_paths is None or path_key(path) not in known_paths:
+            return None
+        path = known_paths[path_key(path)]
+    if kind in ("select", "open"):
+        return PageCommand(kind, path) if path is not None or kind == "select" else None
+    if kind == "checkpoint":
+        value = data.get("id")
+        return PageCommand(kind, None, value) if isinstance(value, str) and value else None
+    if kind == "action":
+        name = data.get("name")
+        return PageCommand(kind, path, name) if name in ACTIONS else None
+    if kind == "menu":
+        x, y = data.get("x"), data.get("y")
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (x, y)):
+            return None
+        return PageCommand(kind, path, None, int(x), int(y))  # type: ignore[arg-type]
+    return None

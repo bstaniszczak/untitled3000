@@ -1,0 +1,234 @@
+"""The runtime side of the "Agent changes" pane (no wx): listing, accepting and reverting
+whole files. Coroutines for the ``AsyncRuntime``; the GUI part is ``review.py``.
+
+**Revert** follows the store's one call order (``docs/dev/agent-changes.md``, "Accept and
+revert"): :func:`plan_reverts` reads, right before planning, the bytes about to be
+overwritten — an open tab's text encoded with its format, else the file (None: absent) —
+and asks ``revert_plan``; the caller acts on ``plan.action`` only. A file that is open in
+a tab is changed through its buffer on the GUI thread (one undo step, not saved); any other
+file through :func:`apply_on_disk`, which checks the file is still what was planned with,
+hands the content it replaces to the local history (reason ``revert``) and writes /
+deletes it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+from untitled3000.core import agent_review as ar
+from untitled3000.core import history_ui
+from untitled3000.core.agent_changes import REASON_STALE, UNHASHED, Change, Checkpoint, RevertPlan
+from untitled3000.core.diffdoc import from_texts
+from untitled3000.core.textfile import TextFormat, write_bytes_file
+
+if TYPE_CHECKING:
+    from untitled3000.core.agent_changes import ChangeSet
+    from untitled3000.services.agent_changes import AgentChanges
+
+log = logging.getLogger(__name__)
+
+#: files whose +/- lines are counted per listing (the rest show no counts)
+COUNT_FILES = 200
+
+
+def _read(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError, NotADirectoryError:
+        return None
+
+
+async def read(path: Path) -> bytes | None:
+    return await asyncio.to_thread(_read, path)
+
+
+# -- listing ---------------------------------------------------------------------------------
+async def _counts(store: AgentChanges, change: Change, fallback: str) -> tuple[int, int] | None:
+    before = await store.pre_image_bytes(change)
+    if before is None and change.pre_image.exists is not False:
+        return None  # unknown: nothing to count against
+    now = await read(Path(change.path))
+    if max(len(before or b""), len(now or b"")) > ar.COUNT_MAX_BYTES:
+        return None
+
+    def count() -> tuple[int, int]:
+        fmt = ar.text_format(now, before, fallback)
+        old = None if before is None else ar.decode(before, fmt)
+        new = None if now is None else ar.decode(now, fmt)
+        return ar.line_counts(from_texts(old, new))
+
+    return await asyncio.to_thread(count)
+
+
+async def list_rows(
+    store: AgentChanges, root: Path, chosen: str | None, fallback: str
+) -> tuple[list[Checkpoint], ChangeSet | None, list[ar.FileRow]]:
+    """The project's checkpoints (newest first), the changes since ``chosen`` (else the
+    newest) and the pane's rows."""
+    cps = await store.checkpoints(root)
+    cp = next((c for c in cps if c.id == chosen), cps[0] if cps else None)
+    if cp is None:
+        return cps, None, []
+    cs = await store.changes(cp)
+    rows: list[ar.FileRow] = []
+    for i, change in enumerate(cs.changes):
+        counts = None
+        if i < COUNT_FILES:
+            try:
+                counts = await _counts(store, change, fallback)
+            except Exception:
+                log.debug("agent changes: no line counts for %s", change.path, exc_info=True)
+        rows.append(ar.row_for(change, str(root), counts))
+    return cps, cs, rows
+
+
+# -- accept ----------------------------------------------------------------------------------
+async def accept_files(
+    store: AgentChanges, cp: Checkpoint, changes: Sequence[Change]
+) -> list[tuple[str, str]]:
+    """Accept whole files: the file's bytes now become its baseline, but only when they are
+    what was listed (``current_digest``) — a change that arrived since stays in the review.
+    Returns the failures ``(path, why)``."""
+    failed: list[tuple[str, str]] = []
+    for c in changes:
+        now = await read(Path(c.path))
+        digest = None if now is None else hashlib.sha256(now).hexdigest()
+        if c.current_digest != UNHASHED and digest != c.current_digest:
+            failed.append((c.path, REASON_STALE))
+            continue
+        if not await store.accept(cp, c.path, now):
+            failed.append((c.path, "not accepted (the checkpoint is gone?)"))
+    return failed
+
+
+# -- revert ----------------------------------------------------------------------------------
+@dataclass(slots=True)
+class Target:
+    """One file to revert; ``buffer``: the text and format of its open tab (None: not
+    open, or the file is missing on disk — then the disk is what is replaced)."""
+
+    change: Change
+    buffer: tuple[str, TextFormat] | None = None
+
+
+@dataclass(slots=True)
+class Planned:
+    target: Target
+    plan: RevertPlan
+    current: bytes | None  # what the plan was made with
+
+
+async def plan_reverts(store: AgentChanges, targets: Sequence[Target]) -> list[Planned]:
+    """Step 2 of the call order for every target (see the module docstring)."""
+    out: list[Planned] = []
+    for t in targets:
+        current: bytes | None
+        if t.buffer is not None:
+            text, fmt = t.buffer
+            try:
+                current = await asyncio.to_thread(ar.encode, text, fmt)
+            except UnicodeError:
+                current = await read(Path(t.change.path))
+        else:
+            current = await read(Path(t.change.path))
+        out.append(Planned(t, await store.revert_plan(t.change, current), current))
+    return out
+
+
+#: ``apply_on_disk``: no copy of the bytes it would replace / delete could be kept
+NO_BACKUP = "no backup possible"
+
+
+def _trash(path: Path) -> bool:
+    """Move ``path`` to the recycle bin; False when there is none or it failed."""
+    from untitled3000.core.fileops import has_recycle_bin, move_to_trash
+
+    if not has_recycle_bin(path):
+        return False
+    try:
+        move_to_trash(path)
+    except Exception:
+        log.warning("agent changes: %s not moved to the recycle bin", path, exc_info=True)
+        return False
+    return True
+
+
+class Backup(Protocol):
+    """The local history as far as a revert needs it (``LocalHistory``)."""
+
+    async def snapshot(self, path: Path, data: bytes, reason: str) -> Any: ...
+    async def timeline(self, path: Path) -> list[Any]: ...
+    async def read(self, snapshot_id: str) -> bytes | None: ...
+
+
+async def keep_backup(history: Backup, path: Path, data: bytes) -> bool:
+    """Keep ``data`` (what a revert replaces) in the local history as ``revert``, awaited;
+    True when a copy is kept — a new version, or the newest one already holds these bytes.
+    False: history is off, the file is too big / binary for it, or it failed."""
+    try:
+        if await history.snapshot(path, data, history_ui.REVERT) is not None:
+            return True
+        entries = await history.timeline(path)
+        return bool(entries) and await history.read(entries[0].id) == data
+    except Exception:
+        log.warning("agent changes: no backup of %s", path, exc_info=True)
+        return False
+
+
+async def apply_on_disk(p: Planned, history: Backup, *, without_backup: bool = False) -> str | None:
+    """Write / delete a file that is not open in a tab (``plan.action`` write / delete).
+
+    The file must still be the bytes it was planned with. The bytes it replaces are kept
+    in the local history first (awaited); when no copy can be kept, nothing is written and
+    :data:`NO_BACKUP` is returned — unless ``without_backup`` (the user agreed). A delete
+    goes to the recycle bin; a permanent delete (no recycle bin, or it failed) also needs
+    ``without_backup``. Returns why it failed (None: done)."""
+    path = Path(p.target.change.path)
+    action, data = p.plan.action, p.plan.data
+    if action not in ("write", "delete") or (action == "write" and data is None):
+        return p.plan.reason or ar.REVERT_NOTHING
+    try:
+        now = await read(path)
+        if now != p.current:
+            return REASON_STALE
+        if now is not None and not await keep_backup(history, path, now) and not without_backup:
+            return NO_BACKUP
+        if action == "delete":
+            if now is None or await asyncio.to_thread(_trash, path):
+                return None
+            if not without_backup:
+                return NO_BACKUP
+            await asyncio.to_thread(path.unlink)
+            return None
+        assert data is not None
+
+        def write() -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_bytes_file(path, data, atomic=True)
+
+        await asyncio.to_thread(write)
+        return None
+    except OSError as e:
+        return str(e) or type(e).__name__
+
+
+async def apply_all(
+    todo: Sequence[Planned], history: Backup, *, without_backup: bool = False
+) -> list[tuple[Planned, str | None]]:
+    """:func:`apply_on_disk` for each file on its own: an error of one file is that file's
+    failure and never loses the results of the others (already written)."""
+    out: list[tuple[Planned, str | None]] = []
+    for p in todo:
+        try:
+            why = await apply_on_disk(p, history, without_backup=without_backup)
+        except Exception as e:
+            log.exception("agent changes: reverting %s failed", p.target.change.path)
+            why = str(e) or type(e).__name__
+        out.append((p, why))
+    return out

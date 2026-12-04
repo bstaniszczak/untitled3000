@@ -713,6 +713,8 @@ is added to `core.diffview.ROW_OPS` (menu verb, busy text, past tense), to
 `action`); the controller's handler, versioning, menu entry and `apply_selection` follow
 from `ROW_OPS`. The page shows *Restore hunk* on every hunk bar and *Restore lines* in the
 selection bar when `caps.restore`; the context menu has *Restore Hunk / Selected Lines*.
+The agent review adds `keep` (*Accept hunk / lines*) and `undo` (*Revert hunk / lines*),
+`ui/diffview/agent.py` ([agent changes](agent-changes.md#the-diff-source-uidiffviewagentpy-kind-agent)).
 
 ## Commands, keys, settings, context, theme
 

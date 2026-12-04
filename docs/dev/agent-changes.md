@@ -5,9 +5,10 @@ When an AI agent (today: Claude Code in the editor's terminal, connected through
 **checkpoint**, shows each as a diff (content at the checkpoint ↔ now) and lets the user
 accept or revert per file or per hunk. Everything is local: no agent SDK, no network.
 
-This page describes the wx-free part: the pure model (`core/agent_changes.py`) and the store
-(`services/agent_changes/`). **The UI (the "Agent changes" pane, the diff tabs, the commands)
-and the Claude Code hooks follow** and build on this API; nothing is user-visible yet.
+This page describes the wx-free part — the pure model (`core/agent_changes.py`) and the
+store (`services/agent_changes/`) — and, at the end, [the UI](#the-ui) built on it: the
+Claude Code hooks, the diff source, the "Agent changes" pane and the commands (user guide:
+[Agent changes](../user/agent-changes.md)).
 
 ## The model
 
@@ -299,3 +300,115 @@ Residual risks: changes the watcher misses are attributed to a later range (the
 content (branch switch, edit outside the editor) — it is labelled as such; a pre-image whose
 history version was pruned (age / size limits of local history) cannot be restored any more
 but is still compared by digest.
+
+## The UI
+
+A window subsystem (`ui/agent_changes/subsystem.py`, [extension points](extensions.md));
+the store is one per application, `Application.agent_changes`, created on first use (a
+checkpoint, a note, the pane listing) — startup and users who never use it pay nothing. At
+exit `wait_idle` runs before the local history drains and the runtime stops, `shutdown`
+after it. The pure part (hook decisions, accept maths, encodings, the pane model, page
+messages) is `core/agent_review.py`.
+
+### The hooks (`ui/agent_changes/hooks.py`)
+
+Each is a few lines calling the store on the runtime; none blocks the GUI thread.
+`agent_changes.enabled` false turns all four off.
+
+| Hook | Wired at | Store call |
+|---|---|---|
+| prompt | `TerminalManager.before_prompt(terminal_id, root, text, proceed)`, called by `_type` — the lowest paste point, so a prompt sent at once and one typed later from the queue both pass — before any key (also the clear keys of `replace`) | `await new_checkpoint(root, label=<prompt head>, origin="prompt")`, then `proceed()` types the prompt (also after a failure or `GATE_TIMEOUT_S` = 20 s). While the gate is open the terminal counts as busy (`Terminal.gating`): a new prompt is queued |
+| openDiff | `ClaudeBridgeService.open_diff_listeners(root, path, bytes, as_of_ms)`, from `DiffController.open`: the bytes of `new_file_path` read in the same executor job as the old text, before the diff tab is shown (Claude Code writes only after Accept) | `record_pre_image(root, path, bytes or None, "source", as_of_ms=<read time>)` — the store drops it when a change was already noted and the read is after the checkpoint |
+| watcher | a listener on the project index's tree events (`ProjectIndex.listeners`: the one tree watch of the project, its ignore predicate = `exclude` + `.gitignore`), subscribed when a workspace is shown and when a checkpoint is taken; events of a burst are drained once per GUI turn | `note_changed(root, *paths)` when `should_note(enabled, connected, has_checkpoint)` — a Claude Code session of *this* project is connected (`bridge_of(root).connected`) and the project has a checkpoint (asked once per project after a restart); `tree_note_paths`: files only, ignored ones out, `Moved` = old + new path, `Rescan` only refreshes the pane |
+| turn end | `TerminalManager.on_turn_end(listener)`: armed when the editor pressed Enter after its prompt (not with `claude.auto_submit` off), checked every 0.25 s with `services/terminal/prompt.TurnWatch` | `new_checkpoint(root, origin="turn_end")` |
+
+**The turn end is a heuristic**: over when Claude Code printed something since the submit,
+at least `MIN_TURN_S` (2 s) passed and the idle heuristic (`IdleTracker.state`: quiet
+output, no "working" line, an empty input box — or the user's next draft) says it is at its
+prompt; a permission dialog keeps it running. A long silent pause inside a turn can end it
+early (one extra checkpoint: the later changes go to the next range). `turn_pending(root)`
+(a prompt of the editor waits, is being typed or its turn has not ended) is what the revert
+warning uses.
+
+### The diff source (`ui/diffview/agent.py`, kind `agent`)
+
+`AgentDiff(store, change, checkpoint)`: left = `pre_image_bytes(change)`, right = the open
+tab's text (`buffer_provider` → `(text, TextFormat)`, synced on the GUI thread) else the
+disk; both decoded with one format (`agent_review.text_format`: the tab's, else detected from
+the bytes like the editor opens files; `decode` = `history_ui.decode_version`). Each load
+lists the file's change again with the bytes shown as `current` (`changes(cp, current=…)`),
+so `current_digest` is what the diff shows. An unknown pre-image shows no left side, no
+caps and the reason in the detail line (never "a new file"). Title `DIFF: name (agent
+14:02)`.
+
+Row operations (`core.diffview.ROW_OPS`, `sources.CAP_NAMES`, page buttons in `diff.js`):
+**`keep`** (*Accept hunk / lines*) — baseline = `accepted_baseline(old, new, doc, rows)` =
+the current text with every *other* change row reverted (`None` when every row of a deleted
+file is accepted) → `accept(cp, path, encode(baseline), encoding_info=…)`,
+`BufferEdit(text=None)` (state only). **`undo`** (*Revert hunk / lines*) — read the bytes
+about to be replaced, `revert_plan` must say `write` (`delete` → "revert the whole file";
+`stale_risk` → `confirm()` asks on the GUI, then plan again), `plan.data` decoded must equal
+the diff's left side, then `restore_rows` → `BufferEdit(path, text, base=current)`: one undo
+step in the tab, not saved (a file that is not open is opened first). The ids are not
+`accept` / `revert` so no `ReviewController` extra op can shadow them.
+
+### The pane (`ui/agent_changes/pane.py`, `review.py`, `work.py`)
+
+`PaneSpec("agent_changes", "Agent changes", "bottom", (700, 260), visible=False)`; a web page
+(`data/webview/diff/agent_changes.html` / `.js` / `.css`, reusing `diff.css` and the Edit
+Preview pane's `edit_preview.css`). `AgentReview` keeps an `agent_review.PaneModel`
+(checkpoints, chosen checkpoint — newest by default, rows, notes, failures, busy) and sends
+`model.wire()`; page messages are validated by `parse_command` (paths must be listed rows,
+actions from `ACTIONS`). Refresh: debounced (0.4 s), on the runtime (`work.list_rows`:
+`checkpoints`, `changes`, +/- counts for the first 200 files ≤ 2 MiB), nothing while the
+pane is hidden (it refreshes when shown).
+
+Whole files (`work.py`): **accept** reads the file and accepts it only when its digest is the
+listed `current_digest`. **Revert** = `plan_reverts` (an open tab's text encoded with its
+format, else the file, then `revert_plan`), then on the GUI: `stale_risk` files asked once
+and planned again, `delete` files asked once, `none` → the reason in the pane; `write` into
+an open tab = `replace_all_text` after checking the tab still has the planned text; other
+files = `apply_on_disk` (the file must still be the planned bytes; the replaced bytes go to
+the local history as `revert`; write atomically / delete to the recycle bin where there is
+one). A revert while `claude_working` (connected and `turn_pending`) asks first.
+
+Commands (`commands.py`): `agent.new_checkpoint`, `agent.show_changes`, `agent.open_diff`,
+`agent.accept_file`, `agent.revert_file`, `agent.accept_all`, `agent.revert_all`,
+`agent.accept_hunk`, `agent.revert_hunk` (no default keys). Context keys:
+`agent_changes_pane`, `agent_diff`, `agent_has_changes`. Menus: Claude → *Agent Changes*,
+*New Checkpoint*; View → *Agent Changes*.
+
+Rules of the UI:
+
+* **Hooks follow the setting**: with `agent_changes.enabled` false none is attached (no
+  gate, no turn watch, no openDiff read, no index listener); they attach / detach on a
+  setting change. Each gate has a one-shot token (`Terminal.gate_id`): a late `proceed` of
+  an older gate does nothing; input typed into Claude Code while the gate was open stops
+  the prompt (`failed` event) unless `if_input` is `append`. The watcher drops events at
+  once while Claude Code of the project is not connected; bursts over 500 events are
+  filtered on the runtime. It subscribes when the index is created
+  (`Application.index_listeners`) and when a client connects (`client_listeners`).
+* **No write without a copy**: `work.apply_on_disk` awaits `keep_backup` (a `revert`
+  version, or the newest version already holds the bytes) before writing / deleting;
+  without one (history off, too big, failure) or without a recycle bin for a delete it
+  returns `NO_BACKUP`, and the pane asks once per batch before `without_backup=True`.
+  Each file of a batch is guarded on its own (`apply_all`); any error clears `busy`.
+* **Accept with a dirty tab**: *Accept file* takes the disk's bytes (checked against the
+  listed digest); per-hunk accept is refused while the tab's text differs from the disk
+  (`DIRTY_TAB`) and when the bytes do not decode / encode back exactly (`NOT_EXACT`).
+  Accept stores into the checkpoint the changes were listed against (`accept_target`).
+* **Revert into an open tab** keeps the tab's line endings (`text_for_buffer`); an agent's
+  LF ↔ CRLF conversion is undone exactly only by reverting the closed file. Read-only tabs
+  and tabs with unsaved edits are refused with a reason.
+
+Known limits (not done yet): the `buffer` pre-image before a reload replaces a clean buffer
+(see "Feed it" above); a range between two checkpoints in the pane; the diff tab lists the
+whole checkpoint again on every load (`changes(cp, current=…)` hashes every tracked file —
+slow with about 1000 files); a deleted folder whose files get no per-file events is caught
+only by the next checkpoint's capture; openDiff's pre-image can race a late watcher note
+(the store then keeps whichever its rules allow, more shown, never less); the prompt
+event `sent` of a queued prompt is emitted when typing starts, before the gate's
+checkpoint is stored.
+
+Tests: `tests/ui/test_agent_hooks.py`, `test_agent_diff.py`, `test_agent_pane_model.py`
+(no wx: fakes of the store, the terminal, the bridge, the index).

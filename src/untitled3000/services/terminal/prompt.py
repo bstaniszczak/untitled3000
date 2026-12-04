@@ -239,6 +239,27 @@ class IdleTracker:
         return rep.solid[i] if i < len(rep.solid) else rep.lines[i]
 
 
+#: a turn is not over before this many seconds after the prompt was submitted (Claude Code
+#: may redraw its empty prompt once before its "working" line shows)
+MIN_TURN_S = 2.0
+
+
+@dataclass
+class TurnWatch:
+    """The end of a turn, a **heuristic** on top of :class:`IdleTracker`: armed when the
+    editor submitted a prompt (Enter pressed), over once Claude Code printed something since
+    (``output_seq`` moved), at least :data:`MIN_TURN_S` passed and the idle heuristic says
+    it is back at its prompt (``idle``, or ``input`` = the user already typed the next
+    one). A dialog (permission question) or the "working" line keep it running. It cannot
+    tell a turn that ended from one that waits for nothing visible."""
+
+    seq: int  # IdleTracker.output_seq when the prompt was submitted
+    at: float  # monotonic seconds of the submit
+
+    def finished(self, kind: str, output_seq: int, now: float) -> bool:
+        return output_seq > self.seq and now - self.at >= MIN_TURN_S and kind in ("idle", "input")
+
+
 def _compile(pattern: str) -> re.Pattern[str] | None:
     if not pattern:
         return None

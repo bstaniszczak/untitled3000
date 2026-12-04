@@ -1,0 +1,130 @@
+"""The ``agent.*`` commands of the agent changes review (``review.py``)."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from untitled3000.core.commands import CommandContext, CommandSet
+
+if TYPE_CHECKING:
+    from untitled3000.ui.agent_changes.review import AgentReview
+
+commands = CommandSet(owner="builtin")
+
+
+def _review(ctx: CommandContext) -> AgentReview | None:
+    ext = ctx.window.ext
+    return ext.get("agent_changes") if ext.has("agent_changes") else None
+
+
+def _has_project(ctx: CommandContext) -> bool:
+    return _review(ctx) is not None and ctx.window.project_root is not None
+
+
+def _has_target(ctx: CommandContext) -> bool:
+    rv = _review(ctx)
+    return rv is not None and not rv.model.busy and rv.change_for() is not None
+
+
+def _has_changes(ctx: CommandContext) -> bool:
+    rv = _review(ctx)
+    return rv is not None and bool(rv.by_key) and not rv.model.busy
+
+
+def _in_agent_diff(ctx: CommandContext) -> bool:
+    rv = _review(ctx)
+    return rv is not None and not rv.model.busy and rv.active_source() is not None
+
+
+@commands.command("agent.new_checkpoint", title="Agent: New Checkpoint", is_enabled=_has_project)
+def new_checkpoint(ctx: CommandContext) -> None:
+    """Take a checkpoint of the project now: the Agent changes pane then lists what changes
+    from here on. One is also taken by itself before every prompt the editor sends to
+    Claude Code (setting `agent_changes.enabled`)."""
+    rv = _review(ctx)
+    if rv is not None:
+        rv.new_checkpoint()
+
+
+@commands.command("agent.show_changes", title="Agent: Show Changes")
+def show_changes(ctx: CommandContext) -> None:
+    """Show and focus the Agent changes pane (the files an AI agent changed since a
+    checkpoint); hide it when it already has the focus."""
+    rv = _review(ctx)
+    if rv is not None:
+        rv.toggle()
+
+
+@commands.command("agent.open_diff", title="Agent: Open Diff of File", is_enabled=_has_target)
+def open_diff(ctx: CommandContext) -> None:
+    """Open the selected file of the Agent changes pane as a diff tab: its content at the
+    checkpoint against its current text, with Accept / Revert per hunk."""
+    rv = _review(ctx)
+    if rv is not None:
+        rv.open_diff()
+
+
+@commands.command("agent.accept_file", title="Agent: Accept File", is_enabled=_has_target)
+def accept_file(ctx: CommandContext) -> None:
+    """Accept the agent's change of the selected file (or of the active agent diff tab): it
+    leaves the review, the file stays as it is."""
+    rv = _review(ctx)
+    if rv is not None:
+        rv.accept_file()
+
+
+@commands.command("agent.revert_file", title="Agent: Revert File…", is_enabled=_has_target)
+def revert_file(ctx: CommandContext) -> None:
+    """Put the selected file (or the file of the active agent diff tab) back the way it was
+    at the checkpoint — including your own later edits of it. An open file changes in its
+    tab (Undo reverts it, Save writes it); a file that is not open is written (a file the
+    agent created is deleted, after a question); the replaced content goes to the local
+    history."""
+    rv = _review(ctx)
+    if rv is not None:
+        rv.revert_file()
+
+
+@commands.command("agent.accept_all", title="Agent: Accept All Changes", is_enabled=_has_changes)
+def accept_all(ctx: CommandContext) -> None:
+    """Accept every file the Agent changes pane lists: the review is empty afterwards (the
+    files stay as they are)."""
+    rv = _review(ctx)
+    if rv is not None:
+        rv.run_action("accept_all")
+
+
+@commands.command("agent.revert_all", title="Agent: Revert All Changes…", is_enabled=_has_changes)
+def revert_all(ctx: CommandContext) -> None:
+    """Revert every file the Agent changes pane lists to the checkpoint (see
+    `agent.revert_file`); files created by the agent are deleted after one question."""
+    rv = _review(ctx)
+    if rv is not None:
+        rv.run_action("revert_all")
+
+
+@commands.command("agent.accept_hunk", title="Agent: Accept Hunk", is_enabled=_in_agent_diff)
+def accept_hunk(ctx: CommandContext) -> None:
+    """In an agent diff tab: accept the selected lines, else the hunk at the cursor — they
+    leave the review, the file is not changed."""
+    rv = _review(ctx)
+    if rv is not None and rv.active_source() is not None:
+        from untitled3000.ui import diffview
+
+        tab = diffview.active_tab(ctx.window)
+        if tab is not None:
+            tab.controller.apply_selection("keep")
+
+
+@commands.command("agent.revert_hunk", title="Agent: Revert Hunk", is_enabled=_in_agent_diff)
+def revert_hunk(ctx: CommandContext) -> None:
+    """In an agent diff tab: put the selected lines, else the hunk at the cursor, back the
+    way they were at the checkpoint — in the file's tab (one undo step, not saved; a file
+    that is not open is opened first)."""
+    rv = _review(ctx)
+    if rv is not None and rv.active_source() is not None:
+        from untitled3000.ui import diffview
+
+        tab = diffview.active_tab(ctx.window)
+        if tab is not None:
+            tab.controller.apply_selection("undo")

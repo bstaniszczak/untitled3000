@@ -105,6 +105,13 @@ class ClaudeBridgeService:
         self._active_sub = registry.on_active_change(self._active_changed)
         self._waiting: dict[str, list[Callable[[], None]]] = {}  # terminal id → proceed()
         self._hooked = False
+        #: ``fn(project_root, path, old_bytes, as_of_ms)`` when Claude Code proposes a change
+        #: with ``openDiff``, before it is shown (so before Claude Code can write the file):
+        #: the file's bytes then (None = it does not exist). GUI thread; the agent changes
+        #: review records them as the file's pre-image.
+        self.open_diff_listeners: list[Callable[[Path, Path, bytes | None, int], None]] = []
+        #: ``fn(project_root)`` when a Claude Code client of that project connected or left
+        self.client_listeners: list[Callable[[Path], None]] = []
         # after every subsystem is installed: the terminal may come after us
         frame.app.dispatcher.post(self.hook_terminal)
 
@@ -326,6 +333,11 @@ class ClaudeBridgeService:
         self._flush_mentions(bridge)
         self._update_status()
         self._sync_timer()
+        for fn in list(self.client_listeners):
+            try:
+                fn(bridge.project_root)
+            except Exception:
+                log.exception("client listener failed")
 
     def client_gone(self, bridge: Bridge, client: ClientInfo) -> None:
         if self._diffs is not None:
