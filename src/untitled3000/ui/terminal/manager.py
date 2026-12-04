@@ -902,7 +902,11 @@ class TerminalManager:
         t = self.terminals.get(tid)
         if t is None or t.process is None:
             return
-        if t.idle is not None:
+        from untitled3000.services.terminal.prompt import is_terminal_reply
+
+        # the terminal's own reports (focus in / out, ...) are not the user typing: they
+        # must not hold a prompt back or count as text typed into Claude Code
+        if t.idle is not None and not is_terminal_reply(data):
             t.idle.input(self.clock())
         t.process.write(data)
 

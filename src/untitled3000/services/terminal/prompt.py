@@ -88,6 +88,31 @@ SUBMIT_SETTLE_MAX = 2.0  # s
 PASTE_START = "\x1b[200~"
 PASTE_END = "\x1b[201~"
 _MODE_RE = re.compile(r"\x1b\[\?([0-9;]+)([hl])")
+#: what the terminal itself sends to the program, never a key the user pressed: focus in /
+#: out, cursor position, device attributes, device status, mode reports, mouse reports
+#: (CSI), and the answers to OSC / DCS queries
+_REPLY_RE = re.compile(
+    "(?:"
+    r"\x1b\[[IO]"
+    r"|\x1b\[\d+;\d+R"
+    r"|\x1b\[[?>=]?[\d;]*c"
+    r"|\x1b\[\??\d+n"
+    r"|\x1b\[\??[\d;]+\$y"
+    r"|\x1b\[<\d+;\d+;\d+[Mm]"
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\x1bP[^\x1b]*\x1b\\"
+    ")+"
+)
+
+
+def is_terminal_reply(data: str) -> bool:
+    """``data`` (what the terminal page sends to the program) holds only reports of the
+    terminal itself (focus in / out, cursor position, device attributes, mouse, OSC / DCS
+    answers) - nothing the user typed. Claude Code turns focus reports on, so giving the
+    terminal the focus sends one."""
+    return bool(data) and _REPLY_RE.fullmatch(data) is not None
+
+
 #: Control characters pasted text never carries: C0 except tab / line feed / carriage
 #: return (ESC included), DEL and the C1 range (U+0080 to U+009F, e.g. U+009B = CSI).
 _PASTE_CONTROLS = re.compile("[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]")

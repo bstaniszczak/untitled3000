@@ -18,6 +18,7 @@ from untitled3000.services.terminal.prompt import (
     ScreenReport,
     clean_paste,
     has_line_break,
+    is_terminal_reply,
     paste_payload,
     paste_question,
 )
@@ -348,3 +349,43 @@ def test_xterm_theme() -> None:
     light = Theme("L", False, {"terminal_red": "#aa0000"})
     t = xterm_theme(light)
     assert t["red"] == "#aa0000" and t["green"] == "#107c10"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "\x1b[I",  # focus in
+        "\x1b[O",  # focus out
+        "\x1b[O\x1b[I",
+        "\x1b[12;40R",  # cursor position
+        "\x1b[?1;2c",  # device attributes
+        "\x1b[>0;276;0c",
+        "\x1b[0n",
+        "\x1b[?2026;2$y",  # mode report
+        "\x1b[<0;10;5M\x1b[<0;10;5m",  # mouse press + release
+        "\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\",  # colour query answer
+        "\x1b]10;rgb:ffff/ffff/ffff\x07",
+        "\x1bP1$r0m\x1b\\",
+    ],
+)
+def test_reports_of_the_terminal_are_not_typing(data: str) -> None:
+    assert is_terminal_reply(data)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "",
+        "a",
+        "\r",
+        "\x1b",
+        "\x1b[A",
+        "\x1b[200~text\x1b[201~",
+        "\x1b[Ix",
+        "x\x1b[I",
+        "\x7f",
+        "\x1b[3~",
+    ],
+)
+def test_keys_and_pastes_are_typing(data: str) -> None:
+    assert not is_terminal_reply(data)
