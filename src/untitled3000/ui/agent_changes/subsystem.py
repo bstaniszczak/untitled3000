@@ -1,6 +1,8 @@
 """The agent changes review as a window subsystem (``ui/subsystems.py``): the Claude Code
-hooks (``hooks.py``) that take checkpoints and feed the store. The store itself is one per
-application (``Application.agent_changes``, created on first use)."""
+hooks (``hooks.py``) that take checkpoints and feed the store, the "Agent changes" pane
+(``pane.py``, ``review.py``), its context keys and its menu entries. The store itself is
+one per application (``Application.agent_changes``, created on first use). The per-window
+:class:`~untitled3000.ui.agent_changes.review.AgentReview` is ``frame.ext.get(SERVICE)``."""
 
 from __future__ import annotations
 
@@ -11,16 +13,45 @@ if TYPE_CHECKING:
 
 SERVICE = "agent_changes"
 
+CONTEXT_KEYS: dict[str, str] = {
+    "agent_changes_pane": "true when the Agent changes pane has the keyboard focus",
+    "agent_diff": "true when the active tab is an agent changes diff (a file since a checkpoint)",
+    "agent_has_changes": "true when the Agent changes pane lists at least one changed file",
+}
+
 
 def install(frame: MainFrame) -> None:
     from untitled3000.ui.agent_changes.hooks import AgentHooks
+    from untitled3000.ui.agent_changes.pane import PANE
+    from untitled3000.ui.agent_changes.review import AgentReview
     from untitled3000.ui.extensions import WorkspaceHook
+    from untitled3000.ui.panes import PaneSpec
 
     ext = frame.ext
-    hooks = AgentHooks(frame, lambda root, new: None)
+    review: list[AgentReview] = []
+
+    def changed(root: object, new: bool) -> None:
+        if review:
+            review[0].changed(root, new)  # type: ignore[arg-type]
+
+    hooks = AgentHooks(frame, changed)
     ext.provide("agent_hooks", hooks)
-    ext.add_workspace_hook(
-        WorkspaceHook(shown=lambda root, warm: hooks.watch(root) if root is not None else None)
+    rv = AgentReview(frame, hooks)
+    review.append(rv)
+    ext.provide(SERVICE, rv)
+    ext.add_pane(
+        PaneSpec(PANE, "Agent changes", "bottom", (700, 260), visible=False),
+        rv.pane,
+        on_shown=rv.pane_shown,
     )
+    ext.add_context_keys(rv.context)
+
+    def shown(root: object, _warm: bool) -> None:
+        if root is not None:
+            hooks.watch(root)  # type: ignore[arg-type]
+        rv.workspace_shown(root)  # type: ignore[arg-type]
+
+    ext.add_workspace_hook(WorkspaceHook(shown=shown))
+    ext.on_theme(rv.pane.apply_theme)
     ext.on_close(hooks.close)
     frame.app.dispatcher.post(lambda: hooks.hook() if frame else None)  # after the others

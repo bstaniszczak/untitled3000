@@ -38,6 +38,7 @@ NO_CHECKPOINT = (
 )
 HISTORY_OFF = "Local history is off: revert is limited (the content before a change is kept "
 HISTORY_OFF += "in memory only, until the editor closes)."
+REVERT_NOTHING = "nothing to revert"
 DISABLED = "The agent changes review is off (setting agent_changes.enabled)."
 
 #: the pane's actions (page buttons / context menu); each is also a command

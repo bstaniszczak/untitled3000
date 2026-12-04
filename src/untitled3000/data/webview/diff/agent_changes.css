@@ -1,0 +1,58 @@
+/*
+ * Untitled 3000 — the Agent changes pane. Loaded after diff.css and edit_preview.css, whose
+ * variables, bar, notice bars, list and footer it reuses; only the table is its own.
+ */
+#cp {
+  max-width: 60ch;
+}
+table.files {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--dv-mono);
+  font-size: var(--dv-mono-size);
+}
+table.files td {
+  padding: 2px 10px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--dv-border);
+}
+table.files td.path {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 1px;
+}
+table.files tr {
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+table.files tr:hover {
+  background: var(--dv-hover);
+}
+table.files tr.sel {
+  background: var(--dv-selection, var(--dv-hover));
+  outline: 1px solid var(--dv-accent);
+}
+.k-added {
+  color: var(--dv-add-fg, var(--dv-accent));
+}
+.k-deleted {
+  color: var(--dv-error);
+}
+.n-add {
+  color: var(--dv-add-fg, var(--dv-accent));
+}
+.n-del {
+  color: var(--dv-error);
+}
+td.state {
+  color: var(--dv-warning);
+}
+td.state.failed {
+  color: var(--dv-error);
+}
+.notice {
+  padding: 8px 10px;
+  opacity: 0.8;
+}
