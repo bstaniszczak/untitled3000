@@ -8,6 +8,17 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Restore one hunk or some lines from local history.** A history diff tab now has
+  *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
+  right-click menu): the old text goes back into the file's tab, one undo step, nothing
+  saved; a file that is not open is opened first. New command `history.restore_hunk`
+  (*Local History: Restore Hunk*, enabled by `history_diff`; the selection, else the hunk at
+  the cursor; in the text fallback the hunk at the caret). New diff-view capability
+  `restore` and page op `restore` (a generic "row operation": sources can hand the diff
+  view a change to the editor buffer). The history diff's text form now has git-style
+  hunk headers.
+
 ## [0.8.0] - 2026-12-04
 
 ### Added

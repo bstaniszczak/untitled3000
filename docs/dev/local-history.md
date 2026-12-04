@@ -324,9 +324,15 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
   `sync_buffer()` (GUI thread) — `DiffTab.file_saved` and `ui/history/actions.open_diff`
   call it before a refresh; unsaved edits show up on the next save or re-open. Context key
   `history_diff` = `diffview.is_history(frame)`.
-* **Hunk restore is not built.** It needs (a) `DiffController.stage` to hand the source
-  the document's hunk row ranges (today `apply` gets git hunk indexes + an `FileDiff`),
-  and (b) `apply` running on the GUI thread (it runs on the runtime; the buffer is a
-  widget) — i.e. a host op for "apply text to buffer" next to `run(write=True)`.
+* **Hunk / line restore** is the generic *row operation* `restore` of the diff view (see
+  `diffview.md`, "Row operations"): `caps.restore`, `HistoryVersion.apply_rows` builds a
+  `BufferEdit` with `core/hunk_restore.restore_rows` (pure: CRLF-safe, no-EOL last lines,
+  start / end of file, pure additions / deletions), the host applies it on the GUI thread
+  (`ui/diffview/buffer_op.py`, one undo step, the file is opened first when needed, refused
+  when the buffer differs from the diff's new text). Command `history.restore_hunk`
+  (`ui/history/actions.restore_hunk`). Text fallback: the history source's `patch_text`
+  is `hunk_restore.unified_text` of the same document, the text tab carries the source
+  (`diffview.TEXT_SOURCE_ATTR`), and the caret's `@@` index is the document hunk index
+  (header compared).
 * UI: `ui/history/actions.py` (panel, diff, restore, deleted), commands in
   `ui/commands/history_cmds.py`.

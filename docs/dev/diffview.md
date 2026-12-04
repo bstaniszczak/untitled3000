@@ -677,6 +677,35 @@ it), key `viewed:gitlab:<host>:<project>:<iid>` → `{path: patch hash}`.
 and `diff.toggle_viewed` (enabled with a viewed state; checked when viewed).
 `diff.next_comment` / `diff.prev_comment` work on the threads as for any diff (`nav`).
 
+## Row operations (restore; the extension point for sources that edit the buffer)
+
+Staging hands a source git hunk indexes; a *row operation* hands it the **document's rows**
+and lets it change the file's **editor buffer** instead. Built for local history
+(`restore`); the agent review's "checkpoint ↔ current" source (Accept / Revert per hunk)
+uses the same path.
+
+Flow: page `{op, req, hunk | rows, version}` (versioned) → `DiffController.apply_rows(op,
+rows=, hunk=, req=)` (checks `caps[op]`, not busy, at least one `+` / `-` row; a hunk
+becomes `core.hunk_restore.hunk_rows`) → `source.apply_rows(op, doc, loaded, rows)` on the
+async runtime, `rows` = the change rows, ascending → returns `sources.BufferEdit(path, text,
+base, message)` (the file's whole new text; `base` = the text it was computed from) →
+`DiffHost.apply_buffer(edit, on_done, on_error)` **on the GUI thread**
+(`buffer_op.apply_buffer_edit`: opens the file unfocused when needed, refuses a preview and a
+buffer that differs from `base` apart from line-ending kind, `replace_all_text` = one undo
+step, no disk write; a 15 s timeout covers a failed open) → status message, `sync_buffer()`
+of the source if it has one (GUI thread), `refresh(keep=True)`. Exactly one `result`.
+
+A second source implements, besides `DiffSource`: `async apply_rows(op, doc, loaded,
+rows) -> BufferEdit` (raise `ValueError` with a readable text), optionally `sync_buffer()`,
+and returns `caps(restore=True, ...)` from `load` (`sources.RowSource` documents the
+shape). The pure part is `core/hunk_restore.restore_rows(old, new, doc, rows)` for computed
+documents (`from_texts`; reverts the rows into the new side). A new verb (accept / revert)
+is added to `core.diffview.ROW_OPS` (menu verb, busy text, past tense), to
+`sources.CAP_NAMES`, and gets a page button (`diff.js`: `hunkHtml`, `placeSelbar`,
+`action`); the controller's handler, versioning, menu entry and `apply_selection` follow
+from `ROW_OPS`. The page shows *Restore hunk* on every hunk bar and *Restore lines* in the
+selection bar when `caps.restore`; the context menu has *Restore Hunk / Selected Lines*.
+
 ## Commands, keys, settings, context, theme
 
 Commands (`ui/commands/diff_cmds.py`, `area.verb_object`, titles under **Diff:**, enabled while
