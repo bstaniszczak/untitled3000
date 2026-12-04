@@ -210,6 +210,9 @@ class Minimap(stc.StyledTextCtrl):
         if ed.GetFirstVisibleLine() != first:
             ed.SetFirstVisibleLine(first)
         self.sync()
+        # paint now: Windows hands out WM_PAINT only when no input is waiting, so during a
+        # drag (a steady stream of mouse moves) the minimap would repaint late and in jumps
+        self.Update()
 
     # -- events -----------------------------------------------------------------------------
     def _on_left_down(self, evt: wx.MouseEvent) -> None:
