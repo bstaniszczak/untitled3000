@@ -348,3 +348,11 @@ def test_the_file_commands_are_off_while_the_pane_is_busy() -> None:
     assert cmds._has_target(ctx) and cmds._in_agent_diff(ctx)
     rv.model.busy = "Reverting…"
     assert not cmds._has_target(ctx) and not cmds._in_agent_diff(ctx)
+
+
+def test_messages_name_the_real_cause() -> None:
+    assert ar.none_reason(REASON_STALE, dirty_tab=True) == ar.DIRTY_TAB
+    assert ar.none_reason(REASON_STALE, dirty_tab=False) == REASON_STALE
+    assert ar.none_reason("", dirty_tab=False) == ar.REVERT_NOTHING
+    got = ar.revert_summary(3, 0, 0, 0, in_tabs=2)
+    assert got == "Agent changes: 3 reverted (2 in open tabs: changed in the editor, not saved)"

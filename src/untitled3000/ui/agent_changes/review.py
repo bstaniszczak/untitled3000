@@ -436,11 +436,12 @@ class AgentReview:
             skipped += len(deletes)
         failures: dict[str, str] = {}
         written = 0
+        in_tabs = 0
         on_disk: list[work.Planned] = []
         for p in planned:
             path = p.target.change.path
             if p.plan.action == "none":
-                failures[path] = p.plan.reason or ar.REVERT_NOTHING
+                failures[path] = ar.none_reason(p.plan.reason, dirty_tab=self._dirty_tab(path))
             elif p.plan.action == "write" and p.target.buffer is not None:
                 try:
                     why = self._revert_buffer(p)
@@ -451,6 +452,7 @@ class AgentReview:
                     failures[path] = why
                 else:
                     written += 1
+                    in_tabs += 1
             else:
                 on_disk.append(p)
         history = self.app.history_recorder.history
@@ -481,7 +483,7 @@ class AgentReview:
                     run(no_backup, True)
                     return
                 skipped += len(no_backup)
-            self._reverted(written, deleted, skipped, failures)
+            self._reverted(written, deleted, skipped, failures, in_tabs)
 
         def run(todo: list[work.Planned], without_backup: bool) -> None:
             run_async(
@@ -514,14 +516,27 @@ class AgentReview:
             return "the tab did not take the text (is it read-only?)"
         return None
 
-    def _reverted(self, written: int, deleted: int, skipped: int, failures: dict[str, str]) -> None:
+    def _dirty_tab(self, path: str) -> bool:
+        from untitled3000.ui.history.actions import find_open_view
+
+        view = find_open_view(self.frame, Path(path))
+        return view is not None and bool(view.dirty)
+
+    def _reverted(
+        self,
+        written: int,
+        deleted: int,
+        skipped: int,
+        failures: dict[str, str],
+        in_tabs: int = 0,
+    ) -> None:
         self.model.busy = ""
         if not self.frame:
             return
         for path, why in failures.items():
             self.model.failures[path_key(path)] = why
         self.frame.set_status_message(
-            ar.revert_summary(written, deleted, skipped, len(failures)), 8
+            ar.revert_summary(written, deleted, skipped, len(failures), in_tabs=in_tabs), 8
         )
         self.refresh_now()
         self._refresh_diffs()

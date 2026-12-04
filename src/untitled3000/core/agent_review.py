@@ -292,10 +292,29 @@ WORKING_QUESTION = (
 )
 
 
-def revert_summary(written: int, deleted: int, skipped: int, failed: int) -> str:
+DIRTY_TAB = "the open tab has unsaved edits: save or discard them first"
+
+
+def none_reason(reason: str, *, dirty_tab: bool) -> str:
+    """The pane's text for a ``none`` plan: a stale file whose open tab has unsaved edits is
+    stale *because* of them (the revert compares the tab's text) — refreshing won't help."""
+    from untitled3000.core.agent_changes import REASON_STALE
+
+    if reason == REASON_STALE and dirty_tab:
+        return DIRTY_TAB
+    return reason or REVERT_NOTHING
+
+
+def revert_summary(
+    written: int, deleted: int, skipped: int, failed: int, *, in_tabs: int = 0
+) -> str:
     parts = []
     if written:
-        parts.append(f"{written} reverted")
+        if in_tabs:
+            tabs = "1 in an open tab" if in_tabs == 1 else f"{in_tabs} in open tabs"
+            parts.append(f"{written} reverted ({tabs}: changed in the editor, not saved)")
+        else:
+            parts.append(f"{written} reverted")
     if deleted:
         parts.append(f"{deleted} deleted")
     if skipped:

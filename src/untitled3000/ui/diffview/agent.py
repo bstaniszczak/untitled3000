@@ -41,6 +41,16 @@ if TYPE_CHECKING:
 
 STATUS = {"added": "A", "modified": "M", "deleted": "D"}
 CHANGED = "The diff changed - try again"
+NOT_EXACT = "This file's content cannot be shown as text exactly: accept the whole file"
+
+
+def _round_trips(data: bytes | None, text: str | None, fmt: TextFormat) -> bool:
+    if data is None or text is None:
+        return True
+    try:
+        return ar.encode(text, fmt) == data
+    except UnicodeError:
+        return False
 
 
 class AgentDiff:
@@ -65,6 +75,7 @@ class AgentDiff:
         self.on_changed: Callable[[], None] | None = None
         self.fallback = "system"
         self.note = ""  # why the left side is unknown (shown in the detail line)
+        self.exact = True  # the last load's bytes decode / encode back exactly
 
     def sync_buffer(self) -> None:
         """Take the buffer's current text and format (GUI thread, before a refresh)."""
@@ -124,6 +135,11 @@ class AgentDiff:
             old = None
             if change.pre_image.exists is not False:  # unknown / gone: not "did not exist"
                 self.note = change.pre_image.reason or "the content before the change is unknown"
+        # both sides decode and encode back to the same bytes: a per-hunk accept can build
+        # an exact baseline (a lossy or unrepresentable text cannot)
+        self.exact = _round_trips(before, old, fmt) and (
+            buffer_text is not None or _round_trips(now, new, fmt)
+        )
         if old is not None and new is not None:
             old = history_ui.text_for_buffer(old, new)
         return old, new, fmt, change
@@ -184,9 +200,13 @@ class AgentDiff:
             raise ValueError("Nothing left to accept in this file")
         if old != loaded.old_text or new != loaded.new_text:
             raise ValueError(CHANGED)
+        if not self.exact:
+            raise ValueError(NOT_EXACT)
         try:
             baseline = await asyncio.to_thread(ar.accepted_baseline, old, new, doc, rows)
             data = None if baseline is None else await asyncio.to_thread(ar.encode, baseline, fmt)
+        except UnicodeError as e:
+            raise ValueError(NOT_EXACT) from e
         except ValueError as e:
             raise ValueError(CHANGED if str(e) == STALE else str(e)) from e
         ok = await self.store.accept(

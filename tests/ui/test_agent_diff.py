@@ -186,3 +186,14 @@ def test_revert_rows_refuses_when_the_pre_image_differs_from_the_diff(tmp_path: 
     store.pre = b"something else\n"
     with pytest.raises(ValueError, match="changed"):
         _run(src.apply_rows("undo", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
+
+
+def test_accept_rows_refuses_a_file_that_does_not_round_trip(tmp_path: Path) -> None:
+    tail = b"\xc3 broken\n"  # not valid UTF-8: decoded with a replacement character
+    src, store = _source(tmp_path, OLD.encode() + tail, NEW.encode() + tail)
+    src.fallback = "utf-8"
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    with pytest.raises(ValueError, match="accept the whole file"):
+        _run(src.apply_rows("keep", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
+    assert store.accepted == []
