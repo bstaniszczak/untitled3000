@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from untitled3000.ui.agent_changes.commands import commands
+
 if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
 
@@ -18,6 +20,8 @@ CONTEXT_KEYS: dict[str, str] = {
     "agent_diff": "true when the active tab is an agent changes diff (a file since a checkpoint)",
     "agent_has_changes": "true when the Agent changes pane lists at least one changed file",
 }
+
+COMMANDS = commands
 
 
 def install(frame: MainFrame) -> None:
@@ -45,6 +49,15 @@ def install(frame: MainFrame) -> None:
         on_shown=rv.pane_shown,
     )
     ext.add_context_keys(rv.context)
+    from untitled3000.core.plugin_manifest import MenuContribution
+
+    ext.add_menu(
+        [
+            MenuContribution("Claude", "agent.show_changes", caption="Agent Changes"),
+            MenuContribution("Claude", "agent.new_checkpoint", caption="New Checkpoint"),
+            MenuContribution("View", "agent.show_changes", caption="Agent Changes"),
+        ]
+    )
 
     def shown(root: object, _warm: bool) -> None:
         if root is not None:
