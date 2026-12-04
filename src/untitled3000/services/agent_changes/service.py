@@ -775,8 +775,9 @@ class AgentChanges:
     async def _resolve(self, chain: _Chain, owner: CheckpointData, path: str) -> PreImage:
         """A noted file's content at ``owner``'s checkpoint, found afterwards: the git blob
         when git said the file was clean then (``git_blob``; not in that commit = it did not
-        exist), else the newest local-history version before the checkpoint (``history``),
-        else ``unknown``."""
+        exist), else the newest local-history version at or before the checkpoint whose reason
+        says it was the file's content on disk (``core.agent_changes.BASELINE_REASONS``:
+        ``history``), else ``unknown``."""
         git = owner.git
         unknown = PreImage.unknown()
         if git is not None and self._runner is not None:
@@ -803,7 +804,15 @@ class AgentChanges:
                         )
                     unknown = PreImage.unknown(blob.reason)
         try:
-            entry = await self.history.latest(path, before=owner.checkpoint.time_ms + 1)
+            limit = owner.checkpoint.time_ms
+            entry = next(
+                (
+                    e
+                    for e in await self.history.timeline(path)
+                    if e.time_ms <= limit and e.reason in ac.BASELINE_REASONS
+                ),
+                None,
+            )
             data = await self.history.read(entry.id) if entry is not None else None
         except Exception:
             log.exception("agent changes: reading local history failed")

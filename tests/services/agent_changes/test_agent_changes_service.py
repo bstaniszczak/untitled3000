@@ -874,3 +874,22 @@ def test_revert_plan_of_a_history_pre_image_is_a_stale_risk(env: Env, proj: Path
         assert plan == ac.RevertPlan("write", b"saved\n", stale_risk=True)
 
     run(go())
+
+
+def test_only_versions_that_were_on_disk_serve_as_history_pre_images(env: Env, proj: Path) -> None:
+    a = proj / "a.txt"
+    a.write_bytes(b"saved\n")
+
+    async def go() -> None:
+        saved = await env.history.snapshot(a, b"saved\n", "save")
+        await env.history.snapshot(a, b"dirty buffer\n", "reload")
+        await env.history.snapshot(a, b"before restore\n", "revert")
+        cp = await env.svc.new_checkpoint(proj)
+        await asyncio.sleep(0.01)
+        await env.history.snapshot(a, b"later\n", "save")  # after the checkpoint
+        a.write_bytes(b"agent\n")
+        env.svc.note_changed(proj, a)
+        (c,) = await env.svc.changes(cp)
+        assert c.pre_image.kind == "history" and c.pre_image.snapshot_id == saved
+
+    run(go())

@@ -73,6 +73,12 @@ type Where = Literal["history", "memory", "git", ""]
 #: (only the digest is known: compared, never restored)
 WHERES: tuple[Where, ...] = ("history", "memory", "git", "")
 
+#: local-history reasons whose versions were the file's content on disk, so one may serve as
+#: a pre-image: ``save`` (the content a save replaced, and the saved bytes) and ``agent``
+#: (this review's own versions: captured from disk, the agent's old text, a clean buffer, a
+#: baseline accepted as it was on disk). Not ``reload`` (may be a dirty buffer's text, never
+#: saved) nor ``revert`` (may be a buffer's text kept before a restore).
+BASELINE_REASONS: tuple[str, ...] = ("save", "agent")
 #: most files one checkpoint tracks (notes + records); beyond it the review is truncated
 MAX_FILES = 1000
 #: checkpoints kept per project (setting ``agent_changes.keep_checkpoints``)

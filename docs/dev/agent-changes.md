@@ -40,7 +40,7 @@ Best first (`RANK`); when two describe a file's content at a checkpoint the bett
 | `source` | the agent's protocol gave the old text (e.g. the old side of `openDiff`) | yes, if recorded before the change |
 | `buffer` | the editor's buffer, in sync with the disk | yes, if clean |
 | `git_blob` | git listed the file as neither changed, staged, untracked nor ignored at the checkpoint: the blob at the checkpoint's commit (`cat-file --filters`) | yes (modulo `assume-unchanged` / filters) |
-| `history` | the newest local-history version at or before the checkpoint time | may be stale |
+| `history` | the newest local-history version at or before the checkpoint time with a reason that says it was on disk (`BASELINE_REASONS`: `save`, `agent` — not `reload`, which may hold a dirty buffer's text, nor `revert`, which may hold a buffer's text before a restore); `agent` versions of other checkpoints count (they were on disk) | may be stale (`revert_plan` sets `stale_risk`) |
 | `unknown` | none of the above: listed (while the file exists), no revert, `reason` for the UI | — |
 | `accepted` | a baseline the user accepted (never replaced by the others) | — |
 
