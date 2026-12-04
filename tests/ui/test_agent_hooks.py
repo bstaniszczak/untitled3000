@@ -1,0 +1,255 @@
+"""The Claude Code hooks of the agent changes review with fakes (no wx, no window): the
+prompt gate awaits a checkpoint before typing, openDiff records a source pre-image, tree
+events become notes only while Claude Code of the project is connected and a checkpoint
+exists, the turn end takes a ``turn_end`` checkpoint; plus the pure decisions."""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+from pathlib import Path
+from typing import Any
+
+from untitled3000.core.agent_changes import Checkpoint
+from untitled3000.core.agent_review import prompt_label, should_note, tree_note_paths
+from untitled3000.core.watch import Changed, Created, Deleted, Moved, Rescan
+from untitled3000.services.terminal.prompt import MIN_TURN_S, TurnWatch
+from untitled3000.ui.agent_changes.hooks import AgentHooks
+
+ROOT = Path("C:/proj") if __import__("os").name == "nt" else Path("/proj")
+
+
+class Runtime:
+    def submit(self, coro: Any) -> concurrent.futures.Future[Any]:
+        fut: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        try:
+            fut.set_result(asyncio.run(coro))
+        except Exception as e:
+            fut.set_exception(e)
+        return fut
+
+
+class Timer:
+    def __init__(self, fn: Any) -> None:
+        self.fn, self.cancelled = fn, False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
+class Dispatcher:
+    def __init__(self) -> None:
+        self.timers: list[Timer] = []
+
+    def post(self, fn: Any) -> None:
+        fn()
+
+    def call_later(self, _delay: float, fn: Any) -> Timer:
+        t = Timer(fn)
+        self.timers.append(t)
+        return t
+
+
+class Store:
+    def __init__(self, checkpoints: list[Checkpoint] | None = None) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.cps = checkpoints or []
+
+    async def new_checkpoint(self, root: Any, *, label: str = "", origin: str = "manual") -> Any:
+        self.calls.append(("checkpoint", root, label, origin))
+        cp = Checkpoint(f"cp-{len(self.calls)}-0123456789ab", 1, str(root), label, origin)  # type: ignore[arg-type]
+        self.cps.insert(0, cp)
+        return cp
+
+    async def record_pre_image(self, root: Any, path: Any, data: Any, kind: str, **kw: Any) -> bool:
+        self.calls.append(("pre", root, path, data, kind, kw.get("as_of_ms")))
+        return True
+
+    def note_changed(self, root: Any, *paths: Any) -> None:
+        self.calls.append(("note", root, tuple(paths)))
+
+    async def checkpoints(self, root: Any) -> list[Checkpoint]:
+        return list(self.cps)
+
+
+class Settings:
+    def __init__(self, enabled: bool = True) -> None:
+        self.enabled = enabled
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.enabled if key == "agent_changes.enabled" else default
+
+
+class Index:
+    def __init__(self) -> None:
+        self.listeners: list[Any] = []
+
+    def is_ignored(self, path: Path, _is_dir: bool) -> bool:
+        return "build" in path.parts
+
+
+class Bridge:
+    def __init__(self, connected: bool) -> None:
+        self.connected = connected
+
+
+class BridgeService:
+    def __init__(self, connected: bool = True) -> None:
+        self.open_diff_listeners: list[Any] = []
+        self.bridge = Bridge(connected)
+
+    def bridge_of(self, _root: Any) -> Bridge:
+        return self.bridge
+
+
+class Terminals:
+    def __init__(self) -> None:
+        self.before_prompt: Any = None
+        self.turn: list[Any] = []
+
+    def on_turn_end(self, fn: Any) -> Any:
+        self.turn.append(fn)
+        return type("D", (), {"dispose": lambda self: None})()
+
+
+class Ext:
+    def __init__(self, services: dict[str, Any]) -> None:
+        self.services = services
+
+    def has(self, name: str) -> bool:
+        return name in self.services
+
+    def get(self, name: str) -> Any:
+        return self.services[name]
+
+
+class App:
+    def __init__(self, store: Store, enabled: bool = True) -> None:
+        self.runtime, self.dispatcher = Runtime(), Dispatcher()
+        self.agent_changes = store
+        self.settings = Settings(enabled)
+        self.index = Index()
+
+    def index_of(self, _root: Any) -> Index:
+        return self.index
+
+
+class Frame:
+    def __init__(self, app: App, services: dict[str, Any]) -> None:
+        self.app, self.ext = app, Ext(services)
+
+
+def _hooks(*, enabled: bool = True, connected: bool = True, cps: Any = None) -> Any:
+    store = Store(cps)
+    term, bridge = Terminals(), BridgeService(connected)
+    app = App(store, enabled)
+    changed: list[tuple[Path, bool]] = []
+    h = AgentHooks(
+        Frame(app, {"terminal": term, "claude_bridge": bridge}), lambda r, n: changed.append((r, n))
+    )  # type: ignore[arg-type]
+    h.hook()
+    return h, store, term, bridge, app, changed
+
+
+def test_prompt_label_is_one_short_line() -> None:
+    assert prompt_label("  fix\n the   parser ") == "fix the parser"
+    long = prompt_label("x" * 200)
+    assert len(long) == 60 and long.endswith("…")
+
+
+def test_should_note_needs_all_three() -> None:
+    assert should_note(enabled=True, connected=True, has_checkpoint=True)
+    assert not should_note(enabled=False, connected=True, has_checkpoint=True)
+    assert not should_note(enabled=True, connected=False, has_checkpoint=True)
+    assert not should_note(enabled=True, connected=True, has_checkpoint=False)
+
+
+def test_tree_note_paths_moves_dirs_ignored_and_rescan() -> None:
+    a, b, c = ROOT / "a.py", ROOT / "b.py", ROOT / "build" / "out.o"
+    events = [
+        Changed(a, 1, 1),
+        Changed(a, 2, 2),
+        Created(ROOT / "pkg", 1, 0, is_dir=True),
+        Moved(a, b, 1, 1),
+        Created(c, 1, 1),
+        Deleted(ROOT / "gone.txt"),
+        Rescan(ROOT),
+    ]
+    paths, rescan = tree_note_paths(events, lambda p, _d: "build" in p.parts)
+    assert paths == [a, b, ROOT / "gone.txt"]
+    assert rescan
+
+
+def test_turn_watch_needs_output_time_and_idle() -> None:
+    w = TurnWatch(seq=5, at=100.0)
+    assert not w.finished("idle", 5, 200.0)  # nothing printed since the submit
+    assert not w.finished("idle", 9, 100.0 + MIN_TURN_S / 2)  # too early
+    assert not w.finished("wait", 9, 200.0)  # still working
+    assert not w.finished("blocked", 9, 200.0)  # a permission dialog
+    assert w.finished("idle", 9, 200.0)
+    assert w.finished("input", 9, 200.0)  # the user already typed the next prompt
+
+
+def test_prompt_gate_takes_the_checkpoint_before_typing() -> None:
+    h, store, term, _bridge, app, changed = _hooks()
+    assert term.before_prompt == h.before_prompt
+    typed: list[str] = []
+    term.before_prompt("t1", ROOT, "explain\nthis code", lambda: typed.append("x"))
+    assert store.calls == [("checkpoint", ROOT, "explain this code", "prompt")]
+    assert typed == ["x"]
+    assert app.dispatcher.timers[0].cancelled  # the timeout fallback is not needed
+    assert changed == [(ROOT, True)]
+    assert h.known  # the project has a checkpoint now
+    assert app.index.listeners  # and its tree events are watched
+
+
+def test_prompt_gate_disabled_or_no_project_types_at_once() -> None:
+    h, store, term, *_ = _hooks(enabled=False)
+    typed: list[int] = []
+    term.before_prompt("t1", ROOT, "hi", lambda: typed.append(1))
+    term.before_prompt("t1", None, "hi", lambda: typed.append(2))
+    assert typed == [1, 2] and store.calls == []
+    h.close()
+    assert term.before_prompt is None
+
+
+def test_open_diff_records_a_source_pre_image() -> None:
+    h, store, _term, bridge, *_ = _hooks()
+    assert bridge.open_diff_listeners == [h.open_diff]
+    bridge.open_diff_listeners[0](ROOT, ROOT / "a.py", b"old", 1234)
+    bridge.open_diff_listeners[0](ROOT, ROOT / "new.py", None, 1235)
+    assert store.calls == [
+        ("pre", ROOT, ROOT / "a.py", b"old", "source", 1234),
+        ("pre", ROOT, ROOT / "new.py", None, "source", 1235),
+    ]
+    h.close()
+    assert bridge.open_diff_listeners == []
+
+
+def test_tree_events_become_notes_only_when_connected_with_a_checkpoint() -> None:
+    h, store, _term, bridge, app, _changed = _hooks()
+    h.new_checkpoint(ROOT, "manual")
+    store.calls.clear()
+    fire = app.index.listeners[0]
+    fire(Changed(ROOT / "a.py", 1, 1))
+    fire(Changed(ROOT / "build" / "x.o", 1, 1))
+    assert store.calls == [("note", ROOT, (ROOT / "a.py",))]
+    bridge.bridge.connected = False
+    fire(Changed(ROOT / "b.py", 1, 1))
+    assert len(store.calls) == 1
+    h.close()
+    assert app.index.listeners == []
+
+
+def test_after_a_restart_the_first_burst_asks_for_checkpoints() -> None:
+    cp = Checkpoint("cp-1-0123456789ab", 1, str(ROOT))
+    h, store, _term, _bridge, app, _changed = _hooks(cps=[cp])
+    h.watch(ROOT)
+    app.index.listeners[0](Changed(ROOT / "a.py", 1, 1))
+    assert store.calls == [("note", ROOT, (ROOT / "a.py",))]
+
+
+def test_turn_end_takes_a_turn_end_checkpoint() -> None:
+    _h, store, term, *_ = _hooks()
+    term.turn[0]("t1", ROOT)
+    assert store.calls == [("checkpoint", ROOT, "", "turn_end")]

@@ -85,6 +85,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 
 | Key | Default | Description |
 |---|---|---|
+| `agent_changes.enabled` | `true` | *agent changes review: checkpoints taken before an AI agent changes files, kept in the project's .untitled/local/agent-changes folder or in the editor's data folder; the content before a change is kept in the local history.* take a checkpoint before every prompt the editor sends to Claude Code (and when its turn looks finished) and note the files changed while it is connected, for the Agent changes pane; false = none of this (the pane still shows existing checkpoints) |
 | `agent_changes.keep_checkpoints` | `20` | *agent changes review: checkpoints taken before an AI agent changes files, kept in the project's .untitled/local/agent-changes folder or in the editor's data folder; the content before a change is kept in the local history.* checkpoints kept per project (the newest ones); older ones are deleted when a new one is taken |
 
 ## `history`

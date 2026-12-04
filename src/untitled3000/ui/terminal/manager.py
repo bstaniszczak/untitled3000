@@ -65,7 +65,7 @@ from untitled3000.core.paths import display_name, path_key
 if TYPE_CHECKING:
     from untitled3000.core.terminal_profiles import ComposeLaunch, LaunchPlan, Profile
     from untitled3000.core.theme import Theme
-    from untitled3000.services.terminal.prompt import IdleTracker, ModeTracker
+    from untitled3000.services.terminal.prompt import IdleTracker, ModeTracker, TurnWatch
     from untitled3000.services.terminal.session import TerminalProcess
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.terminal.pane import TerminalPane
@@ -131,6 +131,8 @@ class Terminal:
     idle: IdleTracker | None = None
     modes: ModeTracker = field(default_factory=_mode_tracker)
     waiting: _Waiting | None = None  # the one prompt waiting for a busy Claude Code
+    gating: bool = False  # a prompt waits for the before-prompt gate (a checkpoint)
+    turn: TurnWatch | None = None  # the editor's last prompt: its turn has not ended yet
     echo_at: float = 0.0  # time.monotonic() of the last output (submit after a paste)
     hooks_pending: int = 0
     hook_timer: Cancellable | None = None
@@ -178,6 +180,14 @@ class TerminalManager:
         self._last_report_request: dict[str, float] = {}
         self._auto_started: set[str] = set()
         self._prompt_listeners: list[Callable[[PromptEvent], None]] = []
+        #: ``gate(terminal_id, root, text, proceed)`` runs before a prompt is typed; the prompt
+        #: is typed when it calls ``proceed()`` (once). The agent changes review takes its
+        #: checkpoint there. None: typed at once.
+        self.before_prompt: Callable[[str, Path | None, str, Callable[[], None]], None] | None = (
+            None
+        )
+        self._turn_listeners: list[Callable[[str, Path | None], None]] = []
+        self._turn_timer: Cancellable | None = None
         self._link_cache: dict[str, tuple[bool, float]] = {}  # path → (is a file, when)
         # font / colours / key settings apply to open terminals at once
         self._settings_sub = self.app.settings.subscribe(self._settings_changed)
@@ -859,6 +869,9 @@ class TerminalManager:
         self._settings_sub.dispose()
         if self._pump_timer is not None:
             self._pump_timer.cancel()
+        if self._turn_timer is not None:
+            self._turn_timer.cancel()
+            self._turn_timer = None
         for t in list(self.terminals.values()):
             if t.hook_timer is not None:
                 t.hook_timer.cancel()
@@ -1197,6 +1210,10 @@ class TerminalManager:
             if queue:
                 return self._enqueue(t, text, if_input, "Claude Code is starting")
             return SendResult("refused", "Claude Code is starting")
+        if t.gating:  # the last prompt waits for its checkpoint: this one after it
+            if queue:
+                return self._enqueue(t, text, if_input, "the editor is taking a checkpoint")
+            return SendResult("refused", "the editor is taking a checkpoint")
         st = t.idle.state(self.clock())
         if st.kind == "idle":
             replaced = self._drop_waiting(t, "dropped", "a newer prompt was sent")
@@ -1302,6 +1319,7 @@ class TerminalManager:
                 return
             proc.write("\r")  # Enter as its own keystroke: a paste with line breaks stays text
             busy()
+            self._arm_turn(t)
 
         def paste() -> None:
             if not alive():
@@ -1370,7 +1388,84 @@ class TerminalManager:
                 self.dispatcher.call_later(CLEAR_KEY_DELAY, paste)
 
         busy()
-        press(0)
+        gate = self.before_prompt
+        if gate is None:
+            press(0)
+            return
+        t.gating = True
+
+        def proceed() -> None:
+            if not t.gating:
+                return  # once
+            t.gating = False
+            if alive():
+                busy()
+                press(0)
+            if t.waiting is not None:
+                self._schedule_pump()
+
+        try:
+            gate(t.id, t.root, text, proceed)
+        except Exception:
+            log.exception("terminal %s: the before-prompt gate failed", t.id)
+            proceed()
+
+    # -- the end of a turn (a heuristic: services/terminal/prompt.TurnWatch) -----------------
+    def on_turn_end(self, listener: Callable[[str, Path | None], None]) -> Disposable:
+        """``listener(terminal_id, root)`` when Claude Code looks idle again after a prompt
+        the editor submitted (:class:`~untitled3000.services.terminal.prompt.TurnWatch`)."""
+        self._turn_listeners.append(listener)
+
+        def remove() -> None:
+            if listener in self._turn_listeners:
+                self._turn_listeners.remove(listener)
+
+        return Disposable(remove)
+
+    def turn_pending(self, root: Path | None) -> bool:
+        """A prompt the editor sent to a Claude Code of ``root`` is still being worked on
+        (or waits to be typed)."""
+        return any(
+            t.alive and (t.turn is not None or t.gating or t.waiting is not None)
+            for t in self.of_project(root)
+        )
+
+    def _arm_turn(self, t: Terminal) -> None:
+        if t.idle is None or not self._turn_listeners:
+            return
+        from untitled3000.services.terminal.prompt import TurnWatch
+
+        t.turn = TurnWatch(t.idle.output_seq, self.clock())
+        if self._turn_timer is None and not self.closed:
+            self._turn_timer = self.dispatcher.call_later(PUMP_INTERVAL, self._turn_tick)
+
+    def _turn_tick(self) -> None:
+        self._turn_timer = None
+        if self.closed:
+            return
+        now = self.clock()
+        armed = False
+        for t in list(self.terminals.values()):
+            w = t.turn
+            if w is None:
+                continue
+            if not t.alive or t.idle is None:
+                t.turn = None
+                continue
+            st = t.idle.state(now)
+            if w.finished(st.kind, t.idle.output_seq, now):
+                t.turn = None
+                for fn in list(self._turn_listeners):
+                    try:
+                        fn(t.id, t.root)
+                    except Exception:
+                        log.exception("terminal: turn listener failed")
+                continue
+            if st.reason == "waiting for the terminal screen":
+                self._request_report(t)
+            armed = True
+        if armed:
+            self._turn_timer = self.dispatcher.call_later(PUMP_INTERVAL, self._turn_tick)
 
     def _schedule_pump(self) -> None:
         if self._pump_timer is None and not self.closed:
@@ -1395,7 +1490,7 @@ class TerminalManager:
             if now >= w.prompt.expires_at:
                 self._drop_waiting(t, "expired", "Claude Code stayed busy too long")
                 continue
-            if t.state != "running" or t.idle is None:
+            if t.state != "running" or t.idle is None or t.gating:
                 waiting = True
                 continue
             st = t.idle.state(now)

@@ -24,6 +24,7 @@ import asyncio
 import difflib
 import functools
 import logging
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -189,7 +190,18 @@ class DiffController:
             fallback_encoding=str(settings.get("files.fallback_encoding", "system")),
         )
 
+        listeners = list(self.service.open_diff_listeners)
+        pre: list[tuple[bytes | None, int]] = []  # the file's bytes before the change
+
         def read() -> tuple[str, bool, tuple[str, int, int]]:
+            if listeners:  # the agent changes review keeps them as the pre-image
+                as_of = int(time.time() * 1000)
+                try:
+                    pre.append((new_path.read_bytes(), as_of))
+                except FileNotFoundError:
+                    pre.append((None, as_of))
+                except OSError as e:
+                    log.debug("openDiff: %s not read for the review: %s", new_path, e)
             try:
                 old, is_new = reader().text, False
             except FileNotFoundError:
@@ -202,6 +214,11 @@ class DiffController:
 
         def loaded(result: tuple[str, bool, tuple[str, int, int]]) -> None:
             old_text, is_new, diffed = result
+            for fn in listeners if pre else ():
+                try:
+                    fn(bridge.project_root, new_path, pre[0][0], pre[0][1])
+                except Exception:
+                    log.exception("openDiff listener failed")
             s = DiffSession(
                 bridge,
                 call.client.id,

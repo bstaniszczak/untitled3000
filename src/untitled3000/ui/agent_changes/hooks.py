@@ -1,0 +1,226 @@
+"""The Claude Code hooks of the agent changes review (``docs/dev/agent-changes.md``).
+
+Each hook is a few lines handing a fact to the store (``app.agent_changes``, created on
+first use); none blocks the GUI thread (store calls run on the ``AsyncRuntime``, results
+come back through the Dispatcher):
+
+* **prompt** — ``TerminalManager.before_prompt``: right before the editor types a prompt
+  into Claude Code (sent at once or later from the queue) a ``prompt`` checkpoint is taken
+  and awaited; the prompt is typed after it (or after :data:`GATE_TIMEOUT_S`, or a failure:
+  a prompt is never lost because of the review);
+* **openDiff** — ``ClaudeBridgeService.open_diff_listeners``: the file's bytes when Claude
+  Code proposes a change, before it can write it → ``record_pre_image(..., "source")``;
+* **watcher** — a subscriber of the project index's tree events (the one tree watch of the
+  project, already filtered by the index's ignore rules: ``exclude`` + ``.gitignore``):
+  file changes while a Claude Code session of this project is connected and the project
+  has a checkpoint → ``note_changed``; a ``Rescan`` only refreshes the pane;
+* **turn end** — ``TerminalManager.on_turn_end`` (a heuristic, ``TurnWatch``): Claude Code
+  looks idle again after a prompt the editor submitted → a ``turn_end`` checkpoint.
+
+``agent_changes.enabled`` false turns all four off.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from untitled3000.core.agent_review import prompt_label, should_note, tree_note_paths
+from untitled3000.core.async_bridge import run_async
+from untitled3000.core.paths import path_key
+
+if TYPE_CHECKING:
+    from untitled3000.core.agent_changes import Checkpoint, Origin
+    from untitled3000.core.watch import TreeEvent
+    from untitled3000.ui.main_frame import MainFrame
+
+log = logging.getLogger(__name__)
+
+ENABLED_SETTING = "agent_changes.enabled"
+#: seconds a prompt waits for its checkpoint at most (then it is typed anyway)
+GATE_TIMEOUT_S = 20.0
+
+
+class AgentHooks:
+    """The hooks of one window. ``changed(root, new_checkpoint)`` asks the pane to refresh."""
+
+    def __init__(self, frame: MainFrame, changed: Callable[[Path, bool], None]) -> None:
+        self.frame = frame
+        self.app = frame.app
+        self.changed = changed
+        self.known: dict[str, bool] = {}  # root key -> the project has a checkpoint
+        self._asking: set[str] = set()
+        self._indexes: dict[str, tuple[Any, Callable[[TreeEvent], None]]] = {}
+        self._events: dict[str, list[TreeEvent]] = {}
+        self._subs: list[Any] = []
+        self._terminal: Any = None
+        self._bridge: Any = None
+        self.closed = False
+
+    # -- set-up -------------------------------------------------------------------------------
+    def enabled(self) -> bool:
+        return bool(self.app.settings.get(ENABLED_SETTING, True))
+
+    def hook(self) -> None:
+        """After every subsystem is installed (the terminal and the bridge are others)."""
+        ext = self.frame.ext
+        if ext.has("terminal"):
+            term = ext.get("terminal")
+            if hasattr(term, "on_turn_end"):
+                self._terminal = term
+                term.before_prompt = self.before_prompt
+                self._subs.append(term.on_turn_end(self.turn_ended))
+        if ext.has("claude_bridge"):
+            bridge = ext.get("claude_bridge")
+            listeners = getattr(bridge, "open_diff_listeners", None)
+            if listeners is not None:
+                self._bridge = bridge
+                listeners.append(self.open_diff)
+
+    def close(self) -> None:
+        self.closed = True
+        term, self._terminal = self._terminal, None
+        if term is not None and term.before_prompt == self.before_prompt:
+            term.before_prompt = None
+        bridge, self._bridge = self._bridge, None
+        if bridge is not None and self.open_diff in bridge.open_diff_listeners:
+            bridge.open_diff_listeners.remove(self.open_diff)
+        for sub in self._subs:
+            sub.dispose()
+        self._subs.clear()
+        for idx, fn in self._indexes.values():
+            if fn in idx.listeners:
+                idx.listeners.remove(fn)
+        self._indexes.clear()
+
+    # -- checkpoints ------------------------------------------------------------------------
+    def new_checkpoint(
+        self,
+        root: Path,
+        origin: Origin,
+        label: str = "",
+        then: Callable[[Checkpoint | None], None] | None = None,
+    ) -> None:
+        """Take a checkpoint on the runtime; ``then(cp or None)`` on the GUI thread."""
+        svc = self.app.agent_changes
+
+        def done(cp: Checkpoint) -> None:
+            self.known[path_key(root)] = True
+            if not self.closed:
+                self.watch(root)
+                self.changed(root, True)
+            if then is not None:
+                then(cp)
+
+        def failed(exc: BaseException) -> None:
+            log.warning("agent changes: no checkpoint for %s: %s", root, exc)
+            if then is not None:
+                then(None)
+
+        run_async(
+            self.app.runtime,
+            self.app.dispatcher,
+            svc.new_checkpoint(root, label=label, origin=origin),
+            on_done=done,
+            on_error=failed,
+        )
+
+    def before_prompt(
+        self, _terminal_id: str, root: Path | None, text: str, proceed: Callable[[], None]
+    ) -> None:
+        """The prompt hook: a ``prompt`` checkpoint, awaited, then the prompt is typed."""
+        if root is None or not self.enabled():
+            proceed()
+            return
+        timer = self.app.dispatcher.call_later(GATE_TIMEOUT_S, proceed)
+
+        def then(_cp: Checkpoint | None) -> None:
+            timer.cancel()
+            proceed()
+
+        self.new_checkpoint(root, "prompt", prompt_label(text), then)
+
+    def turn_ended(self, _terminal_id: str, root: Path | None) -> None:
+        """The turn-end hook (heuristic): a ``turn_end`` checkpoint."""
+        if root is not None and self.enabled() and not self.closed:
+            self.new_checkpoint(root, "turn_end")
+
+    # -- openDiff ---------------------------------------------------------------------------
+    def open_diff(self, root: Path, path: Path, data: bytes | None, as_of_ms: int) -> None:
+        """The openDiff hook: the file's bytes before Claude Code's proposed change."""
+        if not self.enabled():
+            return
+        run_async(
+            self.app.runtime,
+            self.app.dispatcher,
+            self.app.agent_changes.record_pre_image(root, path, data, "source", as_of_ms=as_of_ms),
+            on_error=lambda e: log.warning("agent changes: pre-image not recorded: %s", e),
+        )
+
+    # -- the watcher ------------------------------------------------------------------------
+    def watch(self, root: Path) -> None:
+        """Subscribe to the tree events of ``root``'s project index (once per index)."""
+        key = path_key(root)
+        idx = self.app.index_of(root)
+        old = self._indexes.get(key)
+        if idx is None or (old is not None and old[0] is idx):
+            return
+        if old is not None and old[1] in old[0].listeners:
+            old[0].listeners.remove(old[1])
+
+        def listener(ev: TreeEvent) -> None:
+            queue = self._events.setdefault(key, [])
+            queue.append(ev)
+            if len(queue) == 1:
+                self.app.dispatcher.post(lambda: self._drain(root, idx))
+
+        idx.listeners.append(listener)
+        self._indexes[key] = (idx, listener)
+
+    def connected(self, root: Path) -> bool:
+        bridge = self._bridge
+        b = bridge.bridge_of(root) if bridge is not None else None
+        return b is not None and bool(b.connected)
+
+    def _drain(self, root: Path, idx: Any) -> None:
+        key = path_key(root)
+        events = self._events.pop(key, [])
+        if self.closed or not events:
+            return
+        paths, rescan = tree_note_paths(events, idx.is_ignored)
+        enabled, connected = self.enabled(), self.connected(root)
+        if paths and enabled and connected and key not in self.known:
+            self._ask_known(root, paths)  # after a restart: does it have a checkpoint?
+            paths = []
+        known = self.known.get(key, False)
+        if paths and should_note(enabled=enabled, connected=connected, has_checkpoint=known):
+            self.app.agent_changes.note_changed(root, *paths)
+            self.changed(root, False)
+        if rescan:
+            self.changed(root, False)
+
+    def _ask_known(self, root: Path, paths: list[Path]) -> None:
+        key = path_key(root)
+        if key in self._asking:
+            return
+        self._asking.add(key)
+
+        def done(cps: list[Checkpoint]) -> None:
+            self._asking.discard(key)
+            self.known[key] = self.known.get(key, False) or bool(cps)
+            if self.known[key] and not self.closed and self.connected(root):
+                self.app.agent_changes.note_changed(root, *paths)
+                self.changed(root, False)
+
+        def failed(_exc: BaseException) -> None:
+            self._asking.discard(key)
+
+        run_async(
+            self.app.runtime,
+            self.app.dispatcher,
+            self.app.agent_changes.checkpoints(root),
+            on_done=done,
+            on_error=failed,
+        )
