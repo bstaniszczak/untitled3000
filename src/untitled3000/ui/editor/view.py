@@ -109,7 +109,10 @@ class EditorView(stc.StyledTextCtrl):
         super().__init__(parent, style=wx.BORDER_NONE)
         # the sticky scroll panel is a sibling raised over this window: without this every
         # paint and scroll of the editor draws over it (wx.CLIP_SIBLINGS is not passed on)
-        platform.clip_siblings(int(self.GetHandle()))
+        # Windows only: elsewhere nothing is to set, and asking a window that was just
+        # created for its handle is not free there
+        if platform.IS_WINDOWS:
+            platform.clip_siblings(int(self.GetHandle()))
         if owner is None:
             owner = DocumentOwner[EditorView](buffer)
         elif owner.buffer is not buffer:
