@@ -383,6 +383,13 @@ def test_layout_ignore_whitespace_nav_and_unknown_ops(
     assert texts == ["line 9", "nine"]  # the whitespace-only change is gone
     h.ctl.nav("change", -1)
     assert h.ops("nav")[-1] == {"op": "nav", "what": "change", "dir": -1}
+    h.ctl.find("show")
+    h.ctl.find("prev")
+    h.ctl.find("bogus")
+    assert h.ops("find") == [
+        {"op": "find", "action": "show"},
+        {"op": "find", "action": "prev"},
+    ]
     h.page({"op": "frobnicate", "req": 9})
     assert h.result(9)["ok"] is False
     h.page({"op": "frobnicate"})  # without req: ignored

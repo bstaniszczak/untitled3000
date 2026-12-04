@@ -49,6 +49,7 @@ STYLE_WAIT = 0.15  # s: send init without syntax runs when styling takes longer
 REFRESH_DELAY = 0.3  # s: debounce of repository / save notifications
 LAYOUTS = ("unified", "split")
 NAV_WHAT = ("change", "comment", "hunk")
+FIND_ACTIONS = ("show", "next", "prev", "close")
 #: page messages that name rows / lines of the shown document: they carry the ``version``
 #: of the ``init`` they refer to and are refused for another one
 VERSIONED_OPS = frozenset(
@@ -537,6 +538,12 @@ class DiffController:
     def nav(self, what: str, direction: int) -> None:
         if what in NAV_WHAT:
             self.send({"op": "nav", "what": what, "dir": 1 if direction >= 0 else -1})
+
+    def find(self, action: str) -> None:
+        """``find.show`` / ``find.next`` / ``find.prev`` on a diff tab: the page's find bar
+        (the page searches its own model: it is virtualised)."""
+        if action in FIND_ACTIONS:
+            self.send({"op": "find", "action": action})
 
     def set_layout(self, layout: str | None = None) -> None:
         """``diff.toggle_layout`` (None: the other one)."""
