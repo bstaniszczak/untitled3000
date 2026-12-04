@@ -345,6 +345,20 @@ class AgentChanges:
             log.exception("agent changes: reading the history limits failed")
             return False
 
+    @property
+    def max_files(self) -> int:
+        """Files one checkpoint tracks (beyond: ``ChangeSet.truncated``)."""
+        return self._max_files
+
+    @property
+    def history_exclude(self) -> tuple[str, ...]:
+        """``history.exclude``: the paths the review never tracks (gitignore-style)."""
+        try:
+            return tuple(self.history.limits().exclude)
+        except Exception:
+            log.exception("agent changes: reading the history limits failed")
+            return ()
+
     # ------------------------------------------------------------------ plumbing
 
     async def _w[T](self, fn: Callable[[], T]) -> T:
@@ -1042,13 +1056,17 @@ class AgentChanges:
         self._prune_sync(chain)
 
     def note_changed(
-        self, project_root: str | os.PathLike[str], *paths: str | os.PathLike[str]
+        self,
+        project_root: str | os.PathLike[str],
+        *paths: str | os.PathLike[str],
+        checkpoint_id: str | None = None,
     ) -> None:
         """A watcher (or the editor) saw ``paths`` change on disk: noted against the
         project's newest checkpoint, their pre-image is found when the changes are listed.
-        Any thread; returns at once (applied in order on the writer thread). Paths outside
-        the project, in its local state or ``.git`` folder, or excluded by
-        ``history.exclude`` are ignored."""
+        ``checkpoint_id``: against that checkpoint instead, while it exists (a scan for the
+        changes since it, which was the newest when the scan began). Any thread; returns at
+        once (applied in order on the writer thread). Paths outside the project, in its
+        local state or ``.git`` folder, or excluded by ``history.exclude`` are ignored."""
         try:
             root = hp.display_path(project_root)
             items = [hp.display_path(p) for p in paths]
@@ -1058,20 +1076,28 @@ class AgentChanges:
         if not items:
             return
         with contextlib.suppress(RuntimeError):  # shut down
-            self._writer.submit(self._note_sync, root, items)
+            self._writer.submit(self._note_sync, root, items, checkpoint_id)
 
-    def _note_sync(self, root: str, paths: list[str]) -> None:
+    def _note_sync(self, root: str, paths: list[str], checkpoint_id: str | None = None) -> None:
         try:
             chain = self._chain_sync(root)
             spec = self._spec_now()
             with self._lock:
                 if not chain.items:
                     return
-                data = chain.items[-1]
+                at = chain.index(checkpoint_id) if checkpoint_id is not None else None
+                data = chain.items[at if at is not None else -1]  # pruned: the newest
+                overflow = data.overflow
+                changed = False
                 for p in paths:
                     if ac.tracked_rel(p, root, spec) is not None:
-                        data.note(ac.file_key(p), p, self._max_files)
-            self._mark(data.checkpoint.id)
+                        key = ac.file_key(p)
+                        before = data.files.get(key)
+                        data.note(key, p, self._max_files)
+                        changed = changed or data.files.get(key) is not before
+                changed = changed or data.overflow != overflow
+            if changed:  # a file noted again (a scan finds it every time) writes nothing
+                self._mark(data.checkpoint.id)
         except Exception:
             log.exception("agent changes: noting a change failed")
 

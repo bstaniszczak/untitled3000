@@ -356,3 +356,31 @@ def test_messages_name_the_real_cause() -> None:
     assert ar.none_reason("", dirty_tab=False) == ar.REVERT_NOTHING
     got = ar.revert_summary(3, 0, 0, 0, in_tabs=2)
     assert got == "Agent changes: 3 reverted (2 in open tabs: changed in the editor, not saved)"
+
+
+def test_scan_and_note_scans_since_the_newest_checkpoint() -> None:
+    from untitled3000.services.agent_changes.scan import ScanResult
+
+    class NoteStore:
+        def __init__(self, cps: list[Checkpoint]) -> None:
+            self.cps, self.notes = cps, []
+
+        async def checkpoints(self, _root: Any) -> list[Checkpoint]:
+            return self.cps
+
+        def note_changed(self, root: Any, *paths: Any, checkpoint_id: str = "") -> None:
+            self.notes.append((root, paths, checkpoint_id))
+
+    asked: list[int] = []
+
+    async def scan(since: int) -> ScanResult:
+        asked.append(since)
+        return ScanResult(("/p/a.py",), False, "walk")
+
+    store: Any = NoteStore([CP2, CP])  # newest first
+    got = asyncio.run(work.scan_and_note(store, Path("/p"), scan))
+    assert got == work.ScanOutcome(CP2.id, False, 1)
+    assert asked == [CP2.time_ms] and store.notes == [(Path("/p"), ("/p/a.py",), CP2.id)]
+    empty: Any = NoteStore([])
+    assert asyncio.run(work.scan_and_note(empty, Path("/p"), scan)) == work.ScanOutcome(None)
+    assert asked == [CP2.time_ms]  # no checkpoint: nothing to scan since

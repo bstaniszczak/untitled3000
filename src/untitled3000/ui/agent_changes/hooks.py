@@ -17,6 +17,12 @@ come back through the Dispatcher):
 * **turn end** — ``TerminalManager.on_turn_end`` (a heuristic, ``TurnWatch``): Claude Code
   looks idle again after a prompt the editor submitted → a ``turn_end`` checkpoint.
 
+A project whose tree is not watched (WSL, a share, ``files.watch.force_polling``, a failed
+native watch: no tree events) is **scanned** instead (:meth:`AgentHooks.unwatched_scan`,
+``services/agent_changes/scan.py``): before the turn-end checkpoint and when the pane lists
+the changes; the files modified since the newest checkpoint are noted under the watcher's
+rule (``should_note``, the index's ignore rule, the store's exclusions).
+
 ``agent_changes.enabled`` false turns all four off.
 """
 
@@ -28,14 +34,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from untitled3000.core.agent_changes import MAX_FILES
 from untitled3000.core.agent_review import prompt_label, should_note, tree_note_paths
+from untitled3000.core.agent_scan import needs_scan
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.paths import path_key
 from untitled3000.core.watch import Rescan
+from untitled3000.ui.agent_changes import work
 
 if TYPE_CHECKING:
     from untitled3000.core.agent_changes import Checkpoint, Origin
     from untitled3000.core.watch import TreeEvent
+    from untitled3000.services.agent_changes.scan import ScanResult
     from untitled3000.ui.main_frame import MainFrame
 
 log = logging.getLogger(__name__)
@@ -66,6 +76,8 @@ class AgentHooks:
         self._settings_sub: Any = None
         self.attached = False  # the hooks are in place (agent_changes.enabled)
         self.closed = False
+        #: checkpoints whose range a scan could not cover completely (the pane says so)
+        self.scan_cut: set[str] = set()
 
     # -- set-up -------------------------------------------------------------------------------
     def enabled(self) -> bool:
@@ -154,11 +166,20 @@ class AgentHooks:
         origin: Origin,
         label: str = "",
         then: Callable[[Checkpoint | None], None] | None = None,
+        scan: work.Scan | None = None,
     ) -> None:
-        """Take a checkpoint on the runtime; ``then(cp or None)`` on the GUI thread."""
+        """Take a checkpoint on the runtime; ``then(cp or None)`` on the GUI thread.
+        ``scan`` (an unwatched project): look for changed files first and note them against
+        the checkpoint that is the newest until then (:func:`work.checkpoint_after_scan`)."""
         svc = self.app.agent_changes
 
-        def done(cp: Checkpoint) -> None:
+        def done(cp: Checkpoint | None) -> None:
+            if cp is None:  # skipped: a newer checkpoint came during the scan
+                if not self.closed:
+                    self.changed(root, False)
+                if then is not None:
+                    then(None)
+                return
             self.known[path_key(root)] = True
             if not self.closed:
                 self.watch(root)
@@ -171,11 +192,25 @@ class AgentHooks:
             if then is not None:
                 then(None)
 
+        if scan is None:
+            run_async(
+                self.app.runtime,
+                self.app.dispatcher,
+                svc.new_checkpoint(root, label=label, origin=origin),
+                on_done=done,
+                on_error=failed,
+            )
+            return
+
+        def scanned(result: tuple[Checkpoint | None, work.ScanOutcome]) -> None:
+            self.scanned(result[1])
+            done(result[0])
+
         run_async(
             self.app.runtime,
             self.app.dispatcher,
-            svc.new_checkpoint(root, label=label, origin=origin),
-            on_done=done,
+            work.checkpoint_after_scan(svc, root, scan, label=label, origin=origin),
+            on_done=scanned,
             on_error=failed,
         )
 
@@ -199,9 +234,53 @@ class AgentHooks:
             raise
 
     def turn_ended(self, _terminal_id: str, root: Path | None) -> None:
-        """The turn-end hook (heuristic): a ``turn_end`` checkpoint."""
+        """The turn-end hook (heuristic): a ``turn_end`` checkpoint — in a project whose
+        tree is not watched after a scan for what the turn changed."""
         if root is not None and self.enabled() and not self.closed:
-            self.new_checkpoint(root, "turn_end")
+            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
+
+    # -- projects without tree events --------------------------------------------------------
+    def unwatched_scan(self, root: Path) -> work.Scan | None:
+        """The scan for files modified since a time, for a project whose tree watch is set
+        up but not native (WSL, a network share, ``force_polling``, a failed watch). None —
+        nothing to scan: a watched project (its events are the source), a watch not set up
+        yet, no index, the hooks off, or nothing would be noted (``should_note``: no Claude
+        Code session of this project connected; the checkpoint is the scan's own start)."""
+        if not self.attached or self.closed:
+            return None
+        idx = self.app.index_of(root)
+        if idx is None or not needs_scan(
+            watch_started=bool(getattr(idx, "watch_started", False)),
+            tree_watched=bool(getattr(idx, "tree_watched", True)),
+        ):
+            return None
+        if not should_note(
+            enabled=self.enabled(), connected=self.connected(root), has_checkpoint=True
+        ):
+            return None
+        store = self.app.agent_changes
+        rules = getattr(idx, "rules", None)
+        patterns = (*getattr(rules, "excludes", ()), *getattr(store, "history_exclude", ()))
+        max_files = int(getattr(store, "max_files", MAX_FILES))
+        ignored = idx.is_ignored
+
+        async def scan(since_ms: int) -> ScanResult:
+            from untitled3000.services.agent_changes.scan import modified_since
+
+            return await modified_since(
+                root, since_ms, ignored=ignored, patterns=patterns, max_files=max_files
+            )
+
+        return scan
+
+    def scanned(self, outcome: work.ScanOutcome) -> None:
+        """Remember whether the range of the scanned checkpoint was covered (GUI thread)."""
+        if outcome.checkpoint_id is None:
+            return
+        if outcome.complete:
+            self.scan_cut.discard(outcome.checkpoint_id)
+        else:
+            self.scan_cut.add(outcome.checkpoint_id)
 
     # -- openDiff ---------------------------------------------------------------------------
     def open_diff(self, root: Path, path: Path, data: bytes | None, as_of_ms: int) -> None:

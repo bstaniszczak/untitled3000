@@ -65,8 +65,9 @@ class Store:
         self.calls.append(("pre", root, path, data, kind, kw.get("as_of_ms")))
         return True
 
-    def note_changed(self, root: Any, *paths: Any) -> None:
+    def note_changed(self, root: Any, *paths: Any, checkpoint_id: str | None = None) -> None:
         self.calls.append(("note", root, tuple(paths)))
+        self.noted_at = checkpoint_id
 
     async def checkpoints(self, root: Any) -> list[Checkpoint]:
         return list(self.cps)
@@ -337,3 +338,85 @@ def test_open_diff_reads_only_files_the_store_would_keep() -> None:
     assert pre_image_cap(2048) == 2048 * 1024
     assert pre_image_cap("nonsense") == 2048 * 1024
     assert pre_image_cap(-5) == 0
+
+
+# -- projects without tree events -------------------------------------------------------------
+class UnwatchedIndex(Index):
+    """A WSL / network project: the tree watch is set up but not native."""
+
+    def __init__(self, watched: bool = False) -> None:
+        super().__init__()
+        self.watch_started = True
+        self.tree_watched = watched
+        self.rules = type("R", (), {"excludes": ("node_modules",)})()
+
+
+def _scanning(monkeypatch: Any, result: Any) -> list[tuple[Any, ...]]:
+    from untitled3000.services.agent_changes import scan as scan_mod
+
+    calls: list[tuple[Any, ...]] = []
+
+    async def fake(root: Any, since_ms: int, **kw: Any) -> Any:
+        calls.append((root, since_ms, kw))
+        return result
+
+    monkeypatch.setattr(scan_mod, "modified_since", fake)
+    return calls
+
+
+PROMPT = Checkpoint("cp-7-0123456789ab", 7, str(ROOT), "", "prompt")
+
+
+def test_turn_end_of_an_unwatched_project_notes_the_scan_first(monkeypatch: Any) -> None:
+    from untitled3000.services.agent_changes.scan import ScanResult
+
+    h, store, term, _bridge, app, changed = _hooks(cps=[PROMPT])
+    app.index = UnwatchedIndex()
+    calls = _scanning(monkeypatch, ScanResult((str(ROOT / "a.py"),), True, "wsl"))
+    term.turn[0]("t1", ROOT)
+    # the notes go to the prompt checkpoint: queued before the turn-end one is taken
+    assert store.calls == [
+        ("note", ROOT, (str(ROOT / "a.py"),)),
+        ("checkpoint", ROOT, "", "turn_end"),
+    ]
+    root, since, kw = calls[0]
+    assert root == ROOT and since == 7  # since the newest checkpoint
+    assert kw["ignored"] == app.index.is_ignored and "node_modules" in kw["patterns"]
+    assert store.noted_at == PROMPT.id  # the scan's checkpoint, not whatever is newest later
+    assert changed[-1] == (ROOT, True) and not h.scan_cut
+
+
+def test_a_cut_scan_is_remembered_until_a_complete_one(monkeypatch: Any) -> None:
+    from untitled3000.services.agent_changes.scan import ScanResult
+    from untitled3000.ui.agent_changes.work import ScanOutcome
+
+    h, _store, term, _bridge, app, _changed = _hooks(cps=[PROMPT])
+    app.index = UnwatchedIndex()
+    _scanning(monkeypatch, ScanResult((), False, "walk", "bound reached"))
+    term.turn[0]("t1", ROOT)
+    assert h.scan_cut == {PROMPT.id}
+    h.scanned(ScanOutcome(PROMPT.id, True))
+    assert not h.scan_cut
+
+
+def test_a_watched_or_unconnected_project_is_not_scanned(monkeypatch: Any) -> None:
+    from untitled3000.services.agent_changes.scan import ScanResult
+
+    calls = _scanning(monkeypatch, ScanResult((str(ROOT / "a.py"),)))
+    h, store, term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    app.index = UnwatchedIndex(watched=True)  # a native watch: its events are the source
+    assert h.unwatched_scan(ROOT) is None
+    term.turn[0]("t1", ROOT)
+    assert store.calls == [("checkpoint", ROOT, "", "turn_end")]
+    unwatched = UnwatchedIndex()
+    app.index = unwatched
+    bridge.bridge.connected = False  # nothing would be noted
+    assert h.unwatched_scan(ROOT) is None
+    unwatched.watch_started = False  # the watch is still being set up
+    bridge.bridge.connected = True
+    assert h.unwatched_scan(ROOT) is None
+    unwatched.watch_started = True
+    assert h.unwatched_scan(ROOT) is not None
+    app.settings.set_enabled(False)
+    assert h.unwatched_scan(ROOT) is None
+    assert calls == []

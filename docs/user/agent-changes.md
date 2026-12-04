@@ -38,7 +38,8 @@ pane at the bottom. On top: **Since** — the checkpoint the list starts from, n
 - The buttons and the right-click menu: **Accept file**, **Revert file**, **Accept all**,
   **Revert all**, **New checkpoint**, **Refresh**.
 - Notes at the top say when there is no checkpoint yet, when more than 1000 files changed
-  (only the first 1000 are listed) and when local history is off.
+  (only the first 1000 are listed), when the search for changed files in a WSL or network
+  project stopped early (see Limits) and when local history is off.
 
 ## Accept or revert
 
@@ -86,8 +87,16 @@ status bar.
   memory only, so after a restart those files can no longer be reverted (they stay listed).
 - A file whose content at the checkpoint is not known (e.g. inside a git submodule, or a
   file that was not tracked and not read) is listed without a revert.
-- Network shares and WSL projects send no file events: changes there show up only through
-  Claude Code's diff tabs and the next checkpoint.
+- **WSL projects and network shares** send no file events. There the editor looks for
+  files modified since the newest checkpoint instead: when Claude Code finishes a turn and
+  whenever the pane refreshes (so the list does not update by itself while Claude Code
+  works — press **Refresh**). In WSL the search runs inside the distribution (`find`);
+  elsewhere it walks the folder, at most 5 seconds and 100 000 entries — when a search
+  stops early, a note says the list may be incomplete. Deleted files are not found this
+  way. A WSL project folder that is no git repository itself (e.g. a folder holding
+  several repositories) has no git content to compare with: a changed file is listed, but
+  without the old side of the diff and without revert, unless the local history has a
+  version of it from before the checkpoint — or it was already changed in an earlier turn.
 
 ## This or Claude Code's rewind?
 

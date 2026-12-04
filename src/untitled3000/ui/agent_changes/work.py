@@ -1,5 +1,12 @@
 """The runtime side of the "Agent changes" pane (no wx): listing, accepting and reverting
-whole files. Coroutines for the ``AsyncRuntime``; the GUI part is ``review.py``.
+whole files, and the scan of a project whose tree is not watched. Coroutines for the
+``AsyncRuntime``; the GUI part is ``review.py``.
+
+**Scan** (``docs/dev/agent-changes.md``, "Projects without file events"):
+:func:`scan_and_note` looks for files modified since the project's newest checkpoint and
+notes them (``note_changed``: queued on the store's FIFO writer, so a listing or a new
+checkpoint asked after it sees them); :func:`checkpoint_after_scan` does that first and
+then takes the checkpoint — unless a newer checkpoint (a prompt) came meanwhile.
 
 **Revert** follows the store's one call order (``docs/dev/agent-changes.md``, "Accept and
 revert"): :func:`plan_reverts` reads, right before planning, the bytes about to be
@@ -16,20 +23,31 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from untitled3000.core import agent_review as ar
 from untitled3000.core import history_ui
-from untitled3000.core.agent_changes import REASON_STALE, UNHASHED, Change, Checkpoint, RevertPlan
+from untitled3000.core.agent_changes import (
+    REASON_STALE,
+    UNHASHED,
+    Change,
+    Checkpoint,
+    Origin,
+    RevertPlan,
+)
 from untitled3000.core.diffdoc import from_texts
 from untitled3000.core.textfile import TextFormat, write_bytes_file
 
 if TYPE_CHECKING:
     from untitled3000.core.agent_changes import ChangeSet
     from untitled3000.services.agent_changes import AgentChanges
+    from untitled3000.services.agent_changes.scan import ScanResult
+
+#: a scan of an unwatched project: the files modified after a time (ms, the editor's clock)
+type Scan = Callable[[int], Awaitable[ScanResult]]
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +104,50 @@ async def list_rows(
                 log.debug("agent changes: no line counts for %s", change.path, exc_info=True)
         rows.append(ar.row_for(change, str(root), counts))
     return cps, cs, rows
+
+
+# -- the scan of an unwatched project ---------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class ScanOutcome:
+    """A scan since checkpoint ``checkpoint_id`` (the newest then; None: the project has no
+    checkpoint, nothing was scanned): ``complete`` False = a bound was hit, ``noted`` files."""
+
+    checkpoint_id: str | None
+    complete: bool = True
+    noted: int = 0
+
+
+async def scan_and_note(store: AgentChanges, root: Path, scan: Scan) -> ScanOutcome:
+    """Scan for the files modified since the project's newest checkpoint and note them
+    against that checkpoint — also when another one (a prompt) was taken during the scan:
+    what changed after that one is found by the next scan, since it."""
+    cps = await store.checkpoints(root)
+    if not cps:
+        return ScanOutcome(None)
+    newest = cps[0]
+    result = await scan(newest.time_ms)
+    if result.paths:
+        store.note_changed(root, *result.paths, checkpoint_id=newest.id)
+    return ScanOutcome(newest.id, result.complete, len(result.paths))
+
+
+async def checkpoint_after_scan(
+    store: AgentChanges, root: Path, scan: Scan, *, label: str = "", origin: Origin = "turn_end"
+) -> tuple[Checkpoint | None, ScanOutcome]:
+    """:func:`scan_and_note`, then a new checkpoint: the notes are queued first, so they
+    belong to the checkpoint that was the newest (the store applies them in order). When
+    another checkpoint (a prompt) was taken during the scan, none is taken: it would fall
+    in the middle of the next turn."""
+    try:
+        outcome = await scan_and_note(store, root, scan)
+    except Exception:
+        log.exception("agent changes: the scan before a checkpoint failed")
+        outcome = ScanOutcome(None, complete=False)
+    if outcome.checkpoint_id is not None:
+        cps = await store.checkpoints(root)
+        if cps and cps[0].id != outcome.checkpoint_id:
+            return None, outcome
+    return await store.new_checkpoint(root, label=label, origin=origin), outcome
 
 
 # -- accept ----------------------------------------------------------------------------------
