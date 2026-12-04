@@ -53,6 +53,8 @@
 - [Claude Code](user/claude-code.md) — Claude Code in the terminal connected to the editor:
   it sees your selection and problems, opens files, proposes changes in diff tabs (accept /
   reject); the connection status, WSL projects, privacy (local only, a token per session)
+- [Agent changes](user/agent-changes.md) — the files Claude Code changed since a checkpoint:
+  diff per file, accept or revert a file, all files or one hunk
 - [Claude actions](user/claude-actions.md) — right-click a function → *Claude ▸ Explain
   this / Write tests / …*, the prompt box (Ctrl+Shift+A), your own prompt presets; sent to
   Claude Code running in the terminal, with the code as an at-mention
@@ -79,7 +81,7 @@
   (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
 - [Threading and the async bridge](dev/threading.md)
 - [Local history (the store)](dev/local-history.md) — snapshots of files in the data folder: layout, schema, API, limits
-- [Agent changes review (the model and the store)](dev/agent-changes.md) — checkpoints, pre-images, git facts, accept / revert
+- [Agent changes review](dev/agent-changes.md) — checkpoints, pre-images, git facts, accept / revert; the hooks, the diff source, the pane
 - [Platform modules](dev/platform.md) — the only OS-specific code (ctypes): Win32 helpers,
   POSIX file systems and PTYs, the credential stores behind plugin secrets
 - [Testing and benchmarks](dev/testing.md)

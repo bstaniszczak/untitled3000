@@ -9,6 +9,22 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Agent changes: review what Claude Code changed.** The editor takes a checkpoint before
+  every prompt it sends to Claude Code (and, a heuristic, when Claude Code looks finished
+  with it), notes the files that change while Claude Code of the project is connected, and
+  records the old content of files Claude Code proposes to change. The new **Agent
+  changes** pane (*Agent: Show Changes*; Claude menu → *Agent Changes*) lists the files
+  changed since a checkpoint (chooser, newest first) with kind and +/- lines; Enter opens a
+  diff tab (checkpoint ↔ current text) with *Accept hunk / lines* and *Revert hunk /
+  lines*. Accept / Revert a file or all files from the pane: every revert goes through the
+  store's revert plan; an open file changes in its tab (one undo step, not saved), any
+  other file is written with the replaced text kept in local history, files the agent
+  created are deleted after one question. New commands `agent.new_checkpoint`,
+  `agent.show_changes`, `agent.open_diff`, `agent.accept_file`, `agent.revert_file`,
+  `agent.accept_all`, `agent.revert_all`, `agent.accept_hunk`, `agent.revert_hunk`; new
+  setting `agent_changes.enabled` (default `true`); new context keys
+  `agent_changes_pane`, `agent_diff`, `agent_has_changes`; new diff-view capabilities and
+  page ops `keep` / `undo`. See docs/user/agent-changes.md.
 - **Restore one hunk or some lines from local history.** A history diff tab now has
   *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
   right-click menu): the old text goes back into the file's tab, one undo step, nothing

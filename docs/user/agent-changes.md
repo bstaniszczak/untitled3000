@@ -1,0 +1,89 @@
+# Agent changes: review what Claude Code changed
+
+When Claude Code (running in the editor's terminal, see [Claude Code](claude-code.md))
+changes your files, the **Agent changes** pane lists every file changed since a
+**checkpoint**. Open a file as a diff — its content at the checkpoint against its text now —
+and **accept** or **revert** the change: the whole file, all files, or one hunk / some lines.
+Everything stays on your computer.
+
+## Checkpoints
+
+A checkpoint is a snapshot of where the project stood. The list always says "changed since
+this checkpoint". One is taken:
+
+- **before every prompt the editor sends to Claude Code** (the prompt box, *Claude ▸ Explain
+  this* and the other presets): the editor takes the checkpoint first and types the prompt
+  only after it is stored (a prompt is never lost: if the checkpoint takes longer than 20
+  seconds or fails, the prompt is sent anyway);
+- **when Claude Code looks finished** with a prompt the editor sent — back at its empty
+  prompt, nothing printed for a moment. This is a guess from what the terminal shows, the
+  same one that decides when a waiting prompt is typed; a long pause in the middle of a
+  turn can look like an end;
+- **when you ask**: *Agent: New Checkpoint* (Claude menu → *New Checkpoint*, or the pane's
+  button). Use it before you type a prompt into Claude Code's terminal yourself — the
+  editor does not see those.
+
+The newest 20 checkpoints per project are kept (`agent_changes.keep_checkpoints`). The
+setting `agent_changes.enabled` (default `true`) turns the automatic checkpoints and the
+file watching off; the pane and your own checkpoints keep working.
+
+## The pane
+
+*Agent: Show Changes* (Claude menu → *Agent Changes*, View menu → *Agent Changes*) shows the
+pane at the bottom. On top: **Since** — the checkpoint the list starts from, newest first
+(time, why it was taken, the start of the prompt). Each row: the file, *added* / *modified*
+/ *deleted*, lines added / removed, and — when a revert is not possible — why.
+
+- **Enter** or a **double click** opens the file's diff tab (`DIFF: name (agent 14:02)`).
+- The buttons and the right-click menu: **Accept file**, **Revert file**, **Accept all**,
+  **Revert all**, **New checkpoint**, **Refresh**.
+- Notes at the top say when there is no checkpoint yet, when more than 1000 files changed
+  (only the first 1000 are listed) and when local history is off.
+
+## Accept or revert
+
+**Accept** means "this change is fine": the file leaves the list and stays as it is. In a
+diff tab, *Accept hunk* / *Accept lines* accept part of a file; the rest stays listed.
+
+**Revert** puts the file back the way it was at the checkpoint:
+
+- a file **open in a tab** changes in the tab — one undo step, not saved (Save writes it,
+  Undo takes it back), like restoring from local history;
+- a file that is **not open** is written on disk; the text it replaces is kept in the
+  local history first (*Local History: Show File History* finds it as *Before discard*);
+- a file the agent **created** is deleted (to the recycle bin where there is one) after one
+  question for all such files;
+- in a diff tab, *Revert hunk* / *Revert lines* put back just those lines, into the file's
+  tab (a file that is not open is opened first), nothing saved.
+
+The editor asks before a revert when Claude Code is still working on the last prompt (its
+next edit could undo yours), and when the content to restore comes from the local history
+and may be older than the checkpoint. A file that changed since the list was made is not
+touched (refresh and try again). Failures are listed in the pane, the summary goes to the
+status bar.
+
+## Limits
+
+- **Who changed what.** Besides what Claude Code proposes in its diff tabs, the editor sees
+  changes through the file watcher while Claude Code of the project is connected. The
+  watcher cannot tell Claude Code's writes from those of other tools (a build, a formatter,
+  git): everything that changed is listed. Ignored files (the project's `exclude` list and
+  `.gitignore`) are left out.
+- **Revert goes back to the checkpoint**, including the edits *you* made to that file after
+  it. Use the hunk / line revert in the diff tab to keep yours.
+- **Local history off** (`history.enabled` false): the content before a change is kept in
+  memory only, so after a restart those files can no longer be reverted (they stay listed).
+- A file whose content at the checkpoint is not known (e.g. inside a git submodule, or a
+  file that was not tracked and not read) is listed without a revert.
+- Network shares and WSL projects send no file events: changes there show up only through
+  Claude Code's diff tabs and the next checkpoint.
+
+## This or Claude Code's rewind?
+
+Claude Code's own `/rewind` (Esc Esc) restores its conversation and the files it edited
+through its own tools. Use it when you want to undo a whole turn and go on from there in
+the conversation. Use the Agent changes pane to **review** files one by one, to keep part
+of a change, to see changes made by commands Claude Code ran (which its rewind does not
+track), and to see your own edits next to the agent's.
+
+Developer notes: [the model, the store and the UI](../dev/agent-changes.md).
