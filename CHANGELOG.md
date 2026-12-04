@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
 ### Added
 - **Code Review errors stay in the Problems pane.** A failed approve / submit / comment /
   reply / resolve / merge / checkout / create appears as a *Code Review* entry (message,
