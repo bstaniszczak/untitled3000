@@ -140,7 +140,11 @@ class AgentHooks:
             timer.cancel()
             proceed()
 
-        self.new_checkpoint(root, "prompt", prompt_label(text), then)
+        try:
+            self.new_checkpoint(root, "prompt", prompt_label(text), then)
+        except Exception:
+            timer.cancel()  # the manager types the prompt itself
+            raise
 
     def turn_ended(self, _terminal_id: str, root: Path | None) -> None:
         """The turn-end hook (heuristic): a ``turn_end`` checkpoint."""

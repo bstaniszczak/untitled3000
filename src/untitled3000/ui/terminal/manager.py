@@ -132,6 +132,7 @@ class Terminal:
     modes: ModeTracker = field(default_factory=_mode_tracker)
     waiting: _Waiting | None = None  # the one prompt waiting for a busy Claude Code
     gating: bool = False  # a prompt waits for the before-prompt gate (a checkpoint)
+    gate_id: int = 0  # the current gate (a late proceed() of an older one does nothing)
     turn: TurnWatch | None = None  # the editor's last prompt: its turn has not ended yet
     echo_at: float = 0.0  # time.monotonic() of the last output (submit after a paste)
     hooks_pending: int = 0
@@ -1392,11 +1393,20 @@ class TerminalManager:
         if gate is None:
             press(0)
             return
+        t.gate_id += 1
+        token = t.gate_id
         t.gating = True
+        used = False
 
         def proceed() -> None:
-            if not t.gating:
-                return  # once
+            # one-shot, and only for this gate: a timer or a late answer of an older gate
+            # must neither type its prompt again nor release a newer gate
+            nonlocal used
+            if used:
+                return
+            used = True
+            if t.gate_id != token or not t.gating:
+                return
             t.gating = False
             if alive():
                 busy()
