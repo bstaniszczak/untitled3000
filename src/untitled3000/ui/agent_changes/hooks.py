@@ -55,8 +55,12 @@ class AgentHooks:
         self._indexes: dict[str, tuple[Any, Callable[[TreeEvent], None]]] = {}
         self._events: dict[str, list[TreeEvent]] = {}
         self._subs: list[Any] = []
+        self._wanted: dict[str, Path] = {}  # root key -> root: projects whose index to watch
         self._terminal: Any = None
         self._bridge: Any = None
+        self._turn_sub: Any = None
+        self._settings_sub: Any = None
+        self.attached = False  # the hooks are in place (agent_changes.enabled)
         self.closed = False
 
     # -- set-up -------------------------------------------------------------------------------
@@ -64,36 +68,59 @@ class AgentHooks:
         return bool(self.app.settings.get(ENABLED_SETTING, True))
 
     def hook(self) -> None:
-        """After every subsystem is installed (the terminal and the bridge are others)."""
+        """After every subsystem is installed (the terminal and the bridge are others).
+        The hooks are attached only while ``agent_changes.enabled`` is true; off, the
+        terminal, the bridge and the watcher run exactly as without the review."""
         ext = self.frame.ext
-        if ext.has("terminal"):
-            term = ext.get("terminal")
-            if hasattr(term, "on_turn_end"):
-                self._terminal = term
-                term.before_prompt = self.before_prompt
-                self._subs.append(term.on_turn_end(self.turn_ended))
-        if ext.has("claude_bridge"):
-            bridge = ext.get("claude_bridge")
-            listeners = getattr(bridge, "open_diff_listeners", None)
-            if listeners is not None:
-                self._bridge = bridge
-                listeners.append(self.open_diff)
+        if ext.has("terminal") and hasattr(ext.get("terminal"), "on_turn_end"):
+            self._terminal = ext.get("terminal")
+        if ext.has("claude_bridge") and hasattr(ext.get("claude_bridge"), "open_diff_listeners"):
+            self._bridge = ext.get("claude_bridge")
+        self._settings_sub = self.app.settings.subscribe(self._settings_changed)
+        self.sync_enabled()
 
-    def close(self) -> None:
-        self.closed = True
-        term, self._terminal = self._terminal, None
+    def _settings_changed(self, keys: set[str]) -> None:
+        if ENABLED_SETTING in keys or any(ENABLED_SETTING.startswith(k + ".") for k in keys):
+            self.sync_enabled()
+
+    def sync_enabled(self) -> None:
+        """Attach or detach the hooks to follow the setting."""
+        on = self.enabled() and not self.closed
+        if on == self.attached:
+            return
+        self.attached = on
+        term, bridge = self._terminal, self._bridge
+        if on:
+            if term is not None:
+                term.before_prompt = self.before_prompt
+                self._turn_sub = term.on_turn_end(self.turn_ended)
+            if bridge is not None:
+                bridge.open_diff_listeners.append(self.open_diff)
+            for root in list(self._wanted):
+                self.watch(root)
+            return
         if term is not None and term.before_prompt == self.before_prompt:
             term.before_prompt = None
-        bridge, self._bridge = self._bridge, None
+        if self._turn_sub is not None:
+            self._turn_sub.dispose()
+            self._turn_sub = None
         if bridge is not None and self.open_diff in bridge.open_diff_listeners:
             bridge.open_diff_listeners.remove(self.open_diff)
-        for sub in self._subs:
-            sub.dispose()
-        self._subs.clear()
         for idx, fn in self._indexes.values():
             if fn in idx.listeners:
                 idx.listeners.remove(fn)
         self._indexes.clear()
+        self._events.clear()
+
+    def close(self) -> None:
+        self.closed = True
+        self.sync_enabled()
+        if self._settings_sub is not None:
+            self._settings_sub.dispose()
+            self._settings_sub = None
+        for sub in self._subs:
+            sub.dispose()
+        self._subs.clear()
 
     # -- checkpoints ------------------------------------------------------------------------
     def new_checkpoint(
@@ -165,8 +192,12 @@ class AgentHooks:
 
     # -- the watcher ------------------------------------------------------------------------
     def watch(self, root: Path) -> None:
-        """Subscribe to the tree events of ``root``'s project index (once per index)."""
+        """Subscribe to the tree events of ``root``'s project index (once per index; only
+        while the review is enabled — the project is remembered for later)."""
         key = path_key(root)
+        self._wanted[key] = root
+        if not self.attached:
+            return
         idx = self.app.index_of(root)
         old = self._indexes.get(key)
         if idx is None or (old is not None and old[0] is idx):

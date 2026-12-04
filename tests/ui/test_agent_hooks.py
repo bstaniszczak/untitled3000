@@ -75,9 +75,19 @@ class Store:
 class Settings:
     def __init__(self, enabled: bool = True) -> None:
         self.enabled = enabled
+        self.subs: list[Any] = []
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.enabled if key == "agent_changes.enabled" else default
+
+    def subscribe(self, fn: Any) -> Any:
+        self.subs.append(fn)
+        return type("D", (), {"dispose": lambda self: None})()
+
+    def set_enabled(self, on: bool) -> None:
+        self.enabled = on
+        for fn in self.subs:
+            fn({"agent_changes.enabled"})
 
 
 class Index:
@@ -109,7 +119,8 @@ class Terminals:
 
     def on_turn_end(self, fn: Any) -> Any:
         self.turn.append(fn)
-        return type("D", (), {"dispose": lambda self: None})()
+        turn = self.turn
+        return type("D", (), {"dispose": lambda self: turn.remove(fn)})()
 
 
 class Ext:
@@ -202,14 +213,27 @@ def test_prompt_gate_takes_the_checkpoint_before_typing() -> None:
     assert app.index.listeners  # and its tree events are watched
 
 
-def test_prompt_gate_disabled_or_no_project_types_at_once() -> None:
-    h, store, term, *_ = _hooks(enabled=False)
+def test_no_project_types_at_once() -> None:
+    h, store, term, *_ = _hooks()
     typed: list[int] = []
-    term.before_prompt("t1", ROOT, "hi", lambda: typed.append(1))
     term.before_prompt("t1", None, "hi", lambda: typed.append(2))
-    assert typed == [1, 2] and store.calls == []
+    assert typed == [2] and store.calls == []
     h.close()
-    assert term.before_prompt is None
+    assert term.before_prompt is None and term.turn == []
+
+
+def test_disabled_attaches_nothing_and_follows_the_setting() -> None:
+    h, store, term, bridge, app, _changed = _hooks(enabled=False)
+    h.watch(ROOT)
+    assert term.before_prompt is None and term.turn == []
+    assert bridge.open_diff_listeners == [] and app.index.listeners == []
+    app.settings.set_enabled(True)
+    assert term.before_prompt == h.before_prompt and len(term.turn) == 1
+    assert bridge.open_diff_listeners == [h.open_diff] and len(app.index.listeners) == 1
+    app.settings.set_enabled(False)
+    assert term.before_prompt is None and term.turn == []
+    assert bridge.open_diff_listeners == [] and app.index.listeners == []
+    assert store.calls == []
 
 
 def test_open_diff_records_a_source_pre_image() -> None:
