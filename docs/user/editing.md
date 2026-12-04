@@ -203,8 +203,9 @@ plugin is not running (yet), the tab says so and offers **Open as Text**.
 ## View
 
 - **Minimap** pane (right by default; dock or float it like any pane): shows the active tab;
-  click or drag to scroll, the wheel scrolls the editor. Empty for files above
-  `files.large_file_threshold_mb`. **View: Toggle Minimap Pane**.
+  click or drag to scroll (the highlighted viewport follows the pointer; press inside it
+  to grab it where you pressed, outside to centre it there), the wheel scrolls the editor.
+  Empty for files above `files.large_file_threshold_mb`. **View: Toggle Minimap Pane**.
 - **Sticky scroll**: see [Sticky scroll](#sticky-scroll). **View: Toggle Sticky Scroll**.
 - Per-tab toggles (palette or View menu): line numbers, whitespace, word wrap, indent guides;
   **View: Set Syntax…**, **View: Set Indentation…**.

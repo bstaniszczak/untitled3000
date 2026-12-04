@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 import wx
 import wx.stc as stc
 
+from untitled3000.core.minimap_drag import MinimapGeometry
 from untitled3000.core.theme import Theme
 from untitled3000.ui.deferred import post_alive
 from untitled3000.ui.editor import decorations, git_decor, styling
@@ -82,6 +83,7 @@ class Minimap(stc.StyledTextCtrl):
         self.editor: EditorView | None = None
         self._styled: tuple[Theme, str, str] | None = None  # (theme, face, syntax) applied
         self._dragging = False
+        self._grab = 0.0  # px from the viewport highlight's top to the pressed point
         self._last_range: tuple[int, int] | None = None
         self._own_doc = self.GetDocPointer()  # empty document shown when nothing is attached
         self.AddRefDocument(self._own_doc)
@@ -150,15 +152,15 @@ class Minimap(stc.StyledTextCtrl):
         if ed is None or not ed:
             return
         total = ed.GetLineCount()
-        ed_top = ed.DocLineFromVisible(ed.GetFirstVisibleLine())
+        geo = self._geometry()
+        if geo is None:
+            return
+        ed_first = ed.GetFirstVisibleLine()
+        ed_top = ed.DocLineFromVisible(ed_first)
         ed_rows = max(1, ed.LinesOnScreen())
-        ed_bottom = min(total - 1, ed.DocLineFromVisible(ed.GetFirstVisibleLine() + ed_rows - 1))
+        ed_bottom = min(total - 1, ed.DocLineFromVisible(ed_first + ed_rows - 1))
         mm_rows = max(1, self.LinesOnScreen())
-        if total <= mm_rows:
-            first = 0
-        else:
-            span = max(1, total - ed_rows)
-            first = round(min(ed_top, span) * (total - mm_rows) / span)
+        first = geo.minimap_first(geo.fraction_for_editor(ed_first))
         if self.GetFirstVisibleLine() != first:
             self.SetFirstVisibleLine(first)
         # only lines the minimap shows can carry the highlight; a folded region of the editor
@@ -172,14 +174,41 @@ class Minimap(stc.StyledTextCtrl):
             for line in range(lo, hi + 1):
                 self.MarkerAdd(line, VIEWPORT_MARKER)
 
-    def _scroll_editor_to_y(self, y: int) -> None:
+    def _geometry(self) -> MinimapGeometry | None:
         ed = self.editor
         if ed is None or not ed:
+            return None
+        total = ed.GetLineCount()
+        ed_total = ed.VisibleFromDocLine(total - 1) + max(1, ed.WrapCount(total - 1))
+        return MinimapGeometry(
+            total_lines=total,
+            mm_rows=max(1, self.LinesOnScreen()),
+            ed_total=ed_total,
+            ed_rows=max(1, ed.LinesOnScreen()),
+            line_h=max(1, self.TextHeight(0)),
+        )
+
+    def _begin_drag(self, y: int) -> None:
+        """Press: grab the viewport highlight where it was pressed (nothing moves), or, when
+        pressed outside it, put its centre under the mouse."""
+        ed, geo = self.editor, self._geometry()
+        if ed is None or geo is None:
             return
-        line = self.GetFirstVisibleLine() + max(0, y) // max(1, self.TextHeight(0))
-        line = max(0, min(ed.GetLineCount() - 1, line))
-        visible = ed.VisibleFromDocLine(line)
-        ed.SetFirstVisibleLine(max(0, visible - ed.LinesOnScreen() // 2))
+        f = geo.fraction_for_editor(ed.GetFirstVisibleLine())
+        inside = geo.inside_viewport(y, f)
+        self._grab = geo.grab_offset(y, f)
+        if not inside:
+            self._drag_editor_to(y)
+
+    def _drag_editor_to(self, y: int) -> None:
+        """Proportional drag: the editor's position comes from the mouse fraction along the
+        track (the inverse of :meth:`sync`), never from the line under the mouse."""
+        ed, geo = self.editor, self._geometry()
+        if ed is None or geo is None:
+            return
+        first, _ = geo.drag(y, self._grab)
+        if ed.GetFirstVisibleLine() != first:
+            ed.SetFirstVisibleLine(first)
         self.sync()
 
     # -- events -----------------------------------------------------------------------------
@@ -187,7 +216,7 @@ class Minimap(stc.StyledTextCtrl):
         self._dragging = True
         if not self.HasCapture():
             self.CaptureMouse()
-        self._scroll_editor_to_y(evt.GetY())
+        self._begin_drag(evt.GetY())
 
     def _on_left_up(self, evt: wx.MouseEvent) -> None:
         self._dragging = False
@@ -196,7 +225,7 @@ class Minimap(stc.StyledTextCtrl):
 
     def _on_motion(self, evt: wx.MouseEvent) -> None:
         if self._dragging and evt.LeftIsDown():
-            self._scroll_editor_to_y(evt.GetY())
+            self._drag_editor_to(evt.GetY())
 
     def _on_wheel(self, evt: wx.MouseEvent) -> None:
         if self.editor is None or not self.editor:

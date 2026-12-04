@@ -19,6 +19,12 @@ minor versions may still change settings, commands and the plugin API.
   view a change to the editor buffer). The history diff's text form now has git-style
   hunk headers.
 
+### Fixed
+- **Dragging in the minimap scrolls smoothly.** The editor's position now follows the mouse
+  proportionally along the minimap (as in Sublime Text) instead of jumping to the line under
+  the pointer, which moved dozens of lines per pixel in long files. Pressing inside the
+  highlighted viewport grabs it where you pressed; pressing outside centres it on the pointer.
+
 ## [0.8.0] - 2026-12-04
 
 ### Added
