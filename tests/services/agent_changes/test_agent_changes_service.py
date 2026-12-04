@@ -893,3 +893,27 @@ def test_only_versions_that_were_on_disk_serve_as_history_pre_images(env: Env, p
         assert c.pre_image.kind == "history" and c.pre_image.snapshot_id == saved
 
     run(go())
+
+
+def test_files_of_an_untracked_folder_are_captured(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    init_repo(proj)
+    write(proj / "a.txt", "A\n")
+    commit_all(proj, "first")
+    write(proj / "scratch" / "notes.txt", "S1\n")
+    write(proj / "scratch" / "deep" / "more.txt", "M1\n")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(proj / "scratch" / "notes.txt", "S2\n")
+        write(proj / "scratch" / "deep" / "more.txt", "M2\n")
+        e.svc.note_changed(proj, proj / "scratch" / "notes.txt")
+        e.svc.note_changed(proj, proj / "scratch" / "deep" / "more.txt")
+        ch = by_path(await e.svc.changes(cp))
+        assert ch["notes.txt"].pre_image.kind == "disk"
+        assert await e.svc.pre_image_bytes(ch["notes.txt"]) == b"S1\n"
+        assert await e.svc.pre_image_bytes(ch["more.txt"]) == b"M1\n"
+
+    run(go())

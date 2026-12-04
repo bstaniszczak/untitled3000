@@ -71,7 +71,9 @@ a second edit is the result of the first, not the checkpoint's content.
 32 MiB, each within `history.max_file_kb`): every file of the previous checkpoint (noted
 ones first — that makes the range "previous ↔ this one" exact; same bytes as there reuse its
 stored version) and the files git lists as changed or untracked (they have no exact
-source otherwise; ignored files are not read). **Hand the prompt to the agent only after
+source otherwise; the files of a wholly untracked folder, which status lists as `dir/`, come
+from `git ls-files --others --exclude-standard -- <dir>` within the same caps; ignored files
+are not read). **Hand the prompt to the agent only after
 `new_checkpoint` returned**: a file it changes meanwhile would be captured changed.
 
 ### Listing changes

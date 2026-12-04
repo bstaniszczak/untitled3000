@@ -682,6 +682,27 @@ class AgentChanges:
             for e in st.entries
             if e.kind != "ignored" and not e.path.endswith("/") and e.submodule is None
         ]
+        # a wholly untracked folder is listed as "dir/": its files are captured too
+        folders = [e.path for e in st.entries if e.kind == "untracked" and e.path.endswith("/")]
+        for folder in folders:
+            if len(capture) >= CAPTURE_MAX_FILES:
+                break
+            try:
+                out = await repo.git(
+                    "ls-files",
+                    "-z",
+                    "--others",
+                    "--exclude-standard",
+                    "--",
+                    ":(literal)" + folder,
+                    timeout=STATUS_TIMEOUT,
+                )
+            except GitException as e:
+                log.info("agent changes: listing %s failed: %s", folder, e)
+                continue
+            for raw in out.stdout.split(b"\0"):
+                if raw and len(capture) < CAPTURE_MAX_FILES:
+                    capture.append(raw.decode("utf-8", "surrogateescape"))
         facts = GitFacts(hp.display_path(repo.root), st.branch.oid, dirty, complete)
         return facts, capture
 
