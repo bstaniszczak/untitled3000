@@ -115,7 +115,7 @@ class AgentHooks:
                 self._turn_sub = term.on_turn_end(self.turn_ended)
             if bridge is not None:
                 bridge.open_diff_listeners.append(self.open_diff)
-            for root in list(self._wanted):
+            for root in list(self._wanted.values()):
                 self.watch(root)
             return
         if term is not None and term.before_prompt == self.before_prompt:
