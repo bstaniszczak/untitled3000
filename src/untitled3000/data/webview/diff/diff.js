@@ -1502,7 +1502,8 @@
   function syncHbars() {
     var split = S.L && S.L.mode === "split";
     var sides = split ? [".side.l .code", ".side.r .code"] : [".ln.uni .code"];
-    var cols = split ? [S.cols.left, S.cols.right] : [S.cols.all];
+    var sc = S.cols || { all: 0, left: 0, right: 0 }; // a resize can come before the first measure
+    var cols = split ? [sc.left, sc.right] : [sc.all];
     var any = false;
     for (var i = 0; i < 2; i++) {
       var bar = hbars[i];
