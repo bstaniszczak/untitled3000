@@ -145,7 +145,7 @@ A command listed in the manifest must be **implemented** at activation (with
 `when` win. A command registered at activation but *not* in the manifest becomes a normal
 command of yours (visible only after activation).
 
-## The API (`untitled3000.api`, `VERSION = "1.6.0"`)
+## The API (`untitled3000.api`, `VERSION = "1.7.0"`)
 
 The module docstrings are the reference; the overview. **1.1.0** (editor 0.3.0) added save
 participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environment`
@@ -211,6 +211,7 @@ unknown args are reported as a configuration error.
 | `settings_changed` | `keys` (dotted keys, e.g. `{"hello.greeting"}`) |
 | `text_changed` (1.2.0) | `view`, `path` — once per pause in typing ([editor events](#editor-events-api-120)) |
 | `caret_moved` (1.2.0) | `view`, `path`, `pos` (the main caret's character offset; throttled) |
+| `text_edited` (1.7.0) | `view`, `path`, `edit` (a `TextEdit`: one insert / delete; [editor events](#editor-events-api-120)) |
 
 **`Settings`** — `get(key, default=None, *, syntax=None)` (any setting, as the user sees
 it), `get_own(key, default=None)` (`<your name>.<key>`; defaults from the manifest);
@@ -243,7 +244,8 @@ off for this view; restored when your plugin stops);
 the handle — [below](#undo-groups-across-events-api-110));
 scrolling (1.1.0, [below](#scrolling-by-lines-api-110)): `visible_lines() -> (first, last)`,
 `scroll_to_line(line, *, at="top"|"center"|"bottom")`, `scroll_lines(n)`, `page_lines()`,
-`shift_line(line, n) -> line`;
+`shift_line(line, n) -> line`; `point_of(pos) -> ViewPoint | None` (1.7.0, where a position is
+on screen: [below](#where-a-position-is-on-screen-api-170));
 decorations `highlight(key, regions, *, style="box"|"underline"|"squiggle"|"fill"|"text",
 color=None)`, `mark_lines(key, lines, *, color=None)`, `annotate(key, line, text)`,
 `clear_decorations(key=None)`; `get_state() -> dict`, `set_state(state)` (1.2.0,
@@ -1288,6 +1290,82 @@ in every tab of every window:
 - **No cost while nobody listens**: the editor watches its editors for these only from the
   first `on(...)` to the last subscription disposed. Handlers run after the edit / move
   (never inside it) on the GUI thread — keep them quick, do slow work with `run_async`.
+
+- **`text_edited`** (API 1.7.0) — **every edit**, one event each, in order: `event.view`,
+  `event.path`, `event.edit`, an `api.TextEdit(kind, pos, length, lines, origin)`:
+  `kind` `"insert"` / `"delete"` (a replacement is a delete and an insert), `pos` the
+  character offset where it happened **at that moment** (later edits may have moved the
+  text: use it for where and what kind, do not read the text back at `pos`), `length` the
+  characters inserted / removed (the UTF-8 **bytes** instead when the editor cannot count the
+  characters of a deleted text: Scintilla gave none, or it is not valid UTF-8), `lines` the
+  change of the document's line count Scintilla reports (>= 0: an Enter is
+  `kind == "insert" and lines == 1`; deleting a line break is `kind == "delete"` with
+  `lines >= 1`; it is not a count of `
+` characters: typing `
+` after a lone `
+`, or
+  deleting half of a CRLF, reports 0), `origin` `"undo"` / `"redo"` when Scintilla's undo / redo made the edit,
+  else `"user"`. Unlike `text_changed` there is **no debounce**, so deletes, Enter and
+  every key are visible without scanning the text — meant for effects, statistics, sound.
+  - **When it fires**: for typing, deleting, the editor's commands (indent, join lines,
+    paste, auto-pairs, ...) and plugins' own edits (`view.insert`, `replace`, `set_text`);
+    one key can make several events (Enter with auto-indent inserts the break and the
+    indentation). In **large files too** (like the other two events). Events come after
+    the edit, on the next turn of the event loop, never inside Scintilla's notification.
+  - **When it does not**: while the editor loads a document into a tab — opening a file,
+    reloading it from disk, restoring a hot-exit buffer, replaying its undo history —
+    nothing is delivered (those are not edits of the user's; read the text on
+    `file_opened` / `text_changed` if you need it).
+  - **Cost**: nothing is hooked until the first `on("text_edited", ...)`. Per edit the
+    editor converts the byte offset to a character offset by counting only the characters
+    between the edit and the nearest of up to 8 remembered places (the ends of recent
+    edits). Typing, backspace, delete next to the caret and each caret of a multi-caret
+    edit count **nothing**; what costs a count (linear in the distance, inside the
+    notification) is the first edit after listening starts or after a file load (counts from
+    the start of the text once), an edit at a new place far from the remembered ones (a
+    jump, a click elsewhere) and, with more than 8 carets typing together, each key.
+    Then the edit is queued. At most 256 edits per tab wait for one delivery; a
+    burst beyond that (a plugin's replace-all of thousands of ranges) delivers the first
+    256, and the last of them has `edit.dropped` = how many were left out (otherwise 0). After
+    `dropped > 0` anything you derived from the stream is wrong: read `view.text()` again
+    (and `text_changed` follows as usual). A handler that raises is reported in the plugin's log and does not affect the
+    others or typing; a slow one delays the following events and the UI, like any handler
+    on the GUI thread — keep it quick.
+
+### Where a position is on screen (API 1.7.0)
+
+`view.point_of(pos) -> ViewPoint | None` answers "where is this character on screen" (for
+effects drawn near the caret, a popup next to a word):
+
+```python
+p = view.point_of(view.selections()[0].b)      # the caret
+if p is not None:
+    x, y, line_height = p.x, p.y, p.line_height   # pixels, client coordinates of the editor
+```
+
+`pos` is a character offset like everywhere in the API. `x` / `y` is the top-left corner of
+the character cell in the **editor widget's client coordinates** (device pixels; the
+margins on the left are inside, so `x` is already past them). `None` when the position is
+not visible: its row is not fully inside the view (scrolled out vertically or sideways), the
+line is inside a closed fold, the tab is not shown, or `pos` is outside the text (a `pos`
+equal to the text length is the end of the text and is fine). With word wrap the
+position's own display row is used. It costs a few Scintilla calls plus one character-offset
+conversion, which is linear in `pos` (counted from the start of the text): fine near the
+caret, a scan of the text for a position far into a huge file — do not ask for thousands of
+far positions; call it per event, not per pixel. The sticky-scroll header and the minimap
+are separate windows: a position under the header counts as visible here.
+
+### Plugin effects setting
+
+The user setting `editor.plugin_effects` (default `true`) is the one switch for everything
+plugins draw, shake or play on top of the editor (the effect layer, view shake and sounds of
+the editor-side API; nothing reads it in 1.7.0 yet). With the operating system's "reduce
+motion" preference on (Windows: *Animation effects* off) drawn effects and shaking stay off
+even when the setting is `true`; sounds are not affected. The decision lives in
+`core/plugin_effects.py` (`policy(enabled, reduce_motion)`), the OS query in
+`platform.prefers_reduced_motion()` (`True` / `False` on Windows, `None` = unknown on macOS
+and Linux, where the setting alone decides), and `ui/plugins/effects_policy.current(settings)`
+combines them.
 
 ### Tab groups (API 1.2.0)
 

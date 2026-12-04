@@ -127,3 +127,26 @@ def test_is_redirected_sees_links_and_junctions(tmp_path: Path) -> None:
         pytest.skip(f"cannot make a link: {e}")
     assert platform.is_redirected(tmp_path / "link")
     assert not platform.is_redirected(tmp_path / "link" / "x")  # below it: missing
+
+
+def test_prefers_reduced_motion_is_a_bool_or_unknown() -> None:
+    assert platform.prefers_reduced_motion() in (True, False, None)
+
+
+def test_prefers_reduced_motion_unknown_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform, "IS_WINDOWS", False)
+    assert platform.prefers_reduced_motion() is None
+
+
+@pytest.mark.skipif(not platform.IS_WINDOWS, reason="Windows animation setting")
+def test_prefers_reduced_motion_follows_the_animation_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from untitled3000.platform import windows
+
+    monkeypatch.setattr(windows, "client_area_animation", lambda: False)
+    assert platform.prefers_reduced_motion() is True
+    monkeypatch.setattr(windows, "client_area_animation", lambda: True)
+    assert platform.prefers_reduced_motion() is False
+    monkeypatch.setattr(windows, "client_area_animation", lambda: None)
+    assert platform.prefers_reduced_motion() is None

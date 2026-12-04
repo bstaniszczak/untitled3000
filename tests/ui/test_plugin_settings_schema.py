@@ -16,7 +16,7 @@ from untitled3000.core.plugin_manifest import parse_manifest
 
 
 def test_api_declares_the_schema() -> None:
-    assert api.VERSION == "1.6.0"
+    assert tuple(map(int, api.VERSION.split("."))) >= (1, 6, 0)
     assert "schema" in api.Settings.__abstractmethods__
     fields = [f.name for f in dataclasses.fields(api.SettingInfo)]
     assert fields == [

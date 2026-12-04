@@ -32,6 +32,7 @@
     "technology": "directwrite", // text rendering: "directwrite" (smooth, default) | "gdi"
     "minimap": true, // show the minimap (hidden automatically above files.large_file_threshold_mb)
     "minimap_width": 110, // minimap width in pixels
+    "plugin_effects": true, // one switch for everything plugins draw, shake or play on top of the editor (particles, screen shake, sounds); false = they do nothing. With the system's "reduce motion" preference on, drawn effects and shaking stay off anyway (sounds are not affected)
     "sticky_scroll": true, // keep the header lines of the scopes around the first visible line (class, def, if, ...) pinned at the top of the editor; needs a syntax with folding, off in large files
     "sticky_scroll_max_lines": 5, // most header lines sticky scroll pins (1–10; with more scopes the innermost ones are kept)
 

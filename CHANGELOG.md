@@ -18,6 +18,22 @@ minor versions may still change settings, commands and the plugin API.
   `restore` and page op `restore` (a generic "row operation": sources can hand the diff
   view a change to the editor buffer). The history diff's text form now has git-style
   hunk headers.
+- **Plugin API 1.7.0 (additive; nothing existing changes).** New event `text_edited`: one
+  event per edit of a tab's text (insert or delete, with the character offset, the number
+  of characters and line breaks, and whether it came from undo / redo), so deletes and
+  Enter are visible to plugins without scanning the text. It is not debounced, is hooked
+  only while a plugin listens, costs no text scan per key while typing (also with several
+  carets; the first edit after listening starts or after a file load, and a jump to a new
+  far place, count the characters up to that place once), is skipped for file loads / reloads and
+  hot-exit restores, and fires in large files like `text_changed`. New
+  `View.point_of(pos) -> ViewPoint | None`: where a text position is on screen (x, y in the
+  editor's client pixels, and the line height), `None` when it is not visible. New abstract
+  method on `api.View`; new names `TextEdit`, `ViewPoint`, `EditKind`, `EditOrigin`,
+  `Event.edit`.
+- **Setting `editor.plugin_effects`** (default `true`): one switch for everything plugins
+  draw, shake or play on top of the editor (used by the editor-side effects of the next
+  plugin API; nothing reads it yet). The system's "reduce motion" preference (Windows)
+  keeps drawn effects and shaking off regardless.
 
 ### Fixed
 - **Dragging in the minimap scrolls smoothly.** The editor's position now follows the mouse
