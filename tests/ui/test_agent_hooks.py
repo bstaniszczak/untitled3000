@@ -65,8 +65,9 @@ class Store:
         self.calls.append(("pre", root, path, data, kind, kw.get("as_of_ms")))
         return True
 
-    def note_changed(self, root: Any, *paths: Any) -> None:
+    def note_changed(self, root: Any, *paths: Any, checkpoint_id: str | None = None) -> None:
         self.calls.append(("note", root, tuple(paths)))
+        self.noted_at = checkpoint_id
 
     async def checkpoints(self, root: Any) -> list[Checkpoint]:
         return list(self.cps)
@@ -381,6 +382,7 @@ def test_turn_end_of_an_unwatched_project_notes_the_scan_first(monkeypatch: Any)
     root, since, kw = calls[0]
     assert root == ROOT and since == 7  # since the newest checkpoint
     assert kw["ignored"] == app.index.is_ignored and "node_modules" in kw["patterns"]
+    assert store.noted_at == PROMPT.id  # the scan's checkpoint, not whatever is newest later
     assert changed[-1] == (ROOT, True) and not h.scan_cut
 
 

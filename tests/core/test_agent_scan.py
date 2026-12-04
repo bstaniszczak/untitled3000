@@ -58,9 +58,10 @@ def test_prune_names_takes_only_bare_names() -> None:
 
 def test_find_args_prune_and_print_nul_separated() -> None:
     args = sc.find_args(7, ["node_modules"], [".venv"], [".untitled/local"])
-    assert args[0] == "."
+    # global options first: no other file system (/mnt/c, /proc), vanished files no error
+    assert args[:3] == [".", "-xdev", "-ignore_readdir_race"]
     head = args[: args.index("-prune")]
-    assert head[2:4] == ["-name", ".git"]
+    assert head[4:6] == ["-name", ".git"]
     assert "node_modules" in head and "__pycache__" in head
     assert head[head.index("-type") - 1 : head.index("-type") + 7] == [
         "(",
@@ -107,6 +108,18 @@ def test_parse_find_output() -> None:
         (1_764_800_002_000_000_000, "odd 'name' ż.txt"),
     ]
     assert out.skipped == 4
+
+
+def test_text_before_the_clock_or_a_record_costs_nothing() -> None:
+    data = (
+        b"wsl: a localhost proxy configuration was detected\r\n"
+        b"u3k-clock 1764800000000000000\n"
+        b"1764800001.0\t./a\0"
+        b"wsl: another warning\n1764800002.0\t./b\0"
+    )
+    out = sc.parse_find_output(data)
+    assert out.remote_ns == 1_764_800_000_000_000_000
+    assert [r for _t, r in out.entries] == ["a", "b"] and out.skipped == 0
 
 
 def test_a_cut_output_drops_its_partial_record() -> None:

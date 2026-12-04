@@ -128,6 +128,81 @@ def test_find_that_cannot_run_falls_back() -> None:
     assert _find(broken) is None  # pyright: ignore[reportArgumentType]
 
 
+def test_files_vanishing_while_find_runs_are_no_failure() -> None:
+    # the agent deletes temporary files while find walks: exit 1, output still good
+    racy = b"find: './tmp/x.swp': No such file or directory\nfind: './y': Permission denied\n"
+    got = _find(FakeRun(_clock_line() + _rec(5, "a.py"), 1, stderr=racy))
+    assert got is not None and got.complete and list(got.paths) == [ROOT + r"\a.py"]
+    # ... but only when find ran at all (its clock line came first)
+    assert _find(FakeRun(b"", 1, stderr=racy)) is None
+
+
+def test_one_scan_per_project_at_a_time() -> None:
+    started: list[int] = []
+
+    async def go() -> list[ScanResult]:
+        gate = scan.ScanGate()
+        release = asyncio.Event()
+
+        async def slow() -> ScanResult:
+            started.append(1)
+            await release.wait()
+            started.append(-1)  # ended
+            return ScanResult(("x",), True, "walk")
+
+        async def later() -> ScanResult:
+            started.append(2)
+            return ScanResult(("y",), True, "walk")
+
+        a = asyncio.ensure_future(gate.run("p", 1, slow))
+        b = asyncio.ensure_future(gate.run("p", 1, slow))  # the same: shares the first
+        c = asyncio.ensure_future(gate.run("p", 2, later))  # a newer start: after it
+        await asyncio.sleep(0.01)
+        assert started == [1] and gate.running("p")
+        release.set()
+        return list(await asyncio.gather(a, b, c))
+
+    a, b, c = asyncio.run(go())
+    assert a is b and a.paths == ("x",) and c.paths == ("y",)
+    assert started == [1, -1, 2]  # one at a time
+
+
+def test_a_hung_share_holds_one_thread_and_answers_in_time() -> None:
+    import threading
+
+    stuck = threading.Event()
+
+    def hang() -> int:
+        stuck.wait(30)
+        return 1
+
+    async def go() -> tuple[str, str]:
+        with pytest.raises(scan.Hung) as first:
+            await scan.in_pool("hung-share", hang, 0.2)
+        with pytest.raises(scan.Hung) as second:
+            await scan.in_pool("hung-share", lambda: 2, 5)  # not started: one is stuck
+        return str(first.value), str(second.value)
+
+    try:
+        first, second = asyncio.run(go())
+    finally:
+        stuck.set()
+    assert "did not answer" in first and "not finished" in second
+
+
+def test_a_remote_clock_gets_the_wider_slack(tmp_path: Path) -> None:
+    root = tmp_path / "share"
+    a = _write(root / "a.txt", (T - 1_000) * 1_000_000)  # 1 s before the checkpoint
+
+    def scan_as(kind: Any) -> ScanResult:
+        return asyncio.run(
+            scan.modified_since(root, T, ignored=never, max_files=9, path_class=lambda _p: kind)
+        )
+
+    assert scan_as("local").paths == ()  # the same clock: 50 ms
+    assert scan_as("remote").paths == (str(a),)  # a mapped network drive: 2 s
+
+
 def test_modified_since_walks_when_find_cannot_be_used(tmp_path: Path) -> None:
     run = FakeRun(b"", 127)
     got = asyncio.run(
@@ -212,7 +287,11 @@ def test_run_capped_stops_a_flood_and_a_hang() -> None:
     got = asyncio.run(scan.run_capped(_py(hang), dict(os.environ), 1.0, 1024))
     assert got.returncode is None and got.cut.startswith("no answer")
     assert got.stdout == b"u3k-clock 1\n" and got.first_line_ms is not None
-    assert time.monotonic() - t0 < 20
+    # output closed, process alive: the exit is under the same bound
+    quiet = "import os, sys, time; sys.stdout.flush(); os.close(1); time.sleep(60)"
+    got = asyncio.run(scan.run_capped(_py(quiet), dict(os.environ), 1.0, 1024))
+    assert got.returncode is None and got.cut.startswith("no answer")
+    assert time.monotonic() - t0 < 30
 
 
 # -- the whole flow with the real store ----------------------------------------------------------
@@ -279,6 +358,25 @@ def test_a_checkpoint_taken_during_the_scan_skips_the_turn_end(env: Env) -> None
     first, nxt, cp, outcome, cps = asyncio.run(go())
     assert cp is None and outcome.checkpoint_id == first.id
     assert [c.id for c in cps] == [nxt.id, first.id]
+
+
+def test_notes_go_to_the_checkpoint_the_scan_was_for(env: Env) -> None:
+    proj, svc = env.proj, env.svc
+    a, b, c = proj / "a.py", proj / "b.py", proj / "c.py"
+    for f in (a, b, c):
+        f.write_bytes(b"new\n")
+
+    async def go() -> tuple[Any, ...]:
+        scanned = await svc.new_checkpoint(proj, origin="prompt")
+        nxt = await svc.new_checkpoint(proj, origin="prompt")  # taken during the scan
+        svc.note_changed(proj, a, checkpoint_id=scanned.id)
+        svc.note_changed(proj, b)  # the watcher: the newest, as before
+        svc.note_changed(proj, c, checkpoint_id="cp-1-0123456789ab")  # gone: the newest
+        return await svc.changes(scanned), await svc.changes(nxt)
+
+    since_scanned, since_next = asyncio.run(go())
+    assert {Path(x.path).name for x in since_scanned} == {"a.py", "b.py", "c.py"}
+    assert {Path(x.path).name for x in since_next} == {"b.py", "c.py"}
 
 
 def test_noting_a_file_again_writes_nothing(env: Env) -> None:

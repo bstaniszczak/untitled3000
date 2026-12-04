@@ -1056,13 +1056,17 @@ class AgentChanges:
         self._prune_sync(chain)
 
     def note_changed(
-        self, project_root: str | os.PathLike[str], *paths: str | os.PathLike[str]
+        self,
+        project_root: str | os.PathLike[str],
+        *paths: str | os.PathLike[str],
+        checkpoint_id: str | None = None,
     ) -> None:
         """A watcher (or the editor) saw ``paths`` change on disk: noted against the
         project's newest checkpoint, their pre-image is found when the changes are listed.
-        Any thread; returns at once (applied in order on the writer thread). Paths outside
-        the project, in its local state or ``.git`` folder, or excluded by
-        ``history.exclude`` are ignored."""
+        ``checkpoint_id``: against that checkpoint instead, while it exists (a scan for the
+        changes since it, which was the newest when the scan began). Any thread; returns at
+        once (applied in order on the writer thread). Paths outside the project, in its
+        local state or ``.git`` folder, or excluded by ``history.exclude`` are ignored."""
         try:
             root = hp.display_path(project_root)
             items = [hp.display_path(p) for p in paths]
@@ -1072,16 +1076,17 @@ class AgentChanges:
         if not items:
             return
         with contextlib.suppress(RuntimeError):  # shut down
-            self._writer.submit(self._note_sync, root, items)
+            self._writer.submit(self._note_sync, root, items, checkpoint_id)
 
-    def _note_sync(self, root: str, paths: list[str]) -> None:
+    def _note_sync(self, root: str, paths: list[str], checkpoint_id: str | None = None) -> None:
         try:
             chain = self._chain_sync(root)
             spec = self._spec_now()
             with self._lock:
                 if not chain.items:
                     return
-                data = chain.items[-1]
+                at = chain.index(checkpoint_id) if checkpoint_id is not None else None
+                data = chain.items[at if at is not None else -1]  # pruned: the newest
                 overflow = data.overflow
                 changed = False
                 for p in paths:

@@ -130,6 +130,10 @@ def find_args(
     head = ["(", *prune, ")", "-prune", "-o"] if prune else []
     return [
         ".",
+        # global options first: stay on the project's file system (a mount point inside
+        # it — /mnt/c, /proc — is not walked); a file removed while find runs is no error
+        "-xdev",
+        "-ignore_readdir_race",
         *head,
         "-type",
         "f",
@@ -171,8 +175,10 @@ def parse_find_output(data: bytes, *, cut: bool = False) -> FindOutput:
     record may be partial and is dropped."""
     remote: int | None = None
     body = data
-    if data.startswith(CLOCK_TAG):
-        line, _, body = data.partition(b"\n")
+    # the clock line is ours; text before it (a wsl.exe warning) is dropped
+    at = 0 if data.startswith(CLOCK_TAG) else data.find(b"\n" + CLOCK_TAG) + 1
+    if at > 0 or data.startswith(CLOCK_TAG):
+        line, _, body = data[at:].partition(b"\n")
         value = line[len(CLOCK_TAG) :].strip()
         remote = int(value) if value.isdigit() and len(value) >= 10 else None
     records = body.split(b"\0")
@@ -183,7 +189,8 @@ def parse_find_output(data: bytes, *, cut: bool = False) -> FindOutput:
     skipped = 0
     for rec in records:
         stamp, tab, raw = rec.partition(b"\t")
-        mtime = _mtime_ns(stamp) if tab else None
+        # a line of other text before a record (a warning) does not cost the record
+        mtime = _mtime_ns(stamp.rpartition(b"\n")[2]) if tab else None
         if mtime is None:
             skipped += 1
             continue

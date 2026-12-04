@@ -118,15 +118,16 @@ class ScanOutcome:
 
 
 async def scan_and_note(store: AgentChanges, root: Path, scan: Scan) -> ScanOutcome:
-    """Scan for the files modified since the project's newest checkpoint and note them —
-    against the newest checkpoint, like the watcher's notes."""
+    """Scan for the files modified since the project's newest checkpoint and note them
+    against that checkpoint — also when another one (a prompt) was taken during the scan:
+    what changed after that one is found by the next scan, since it."""
     cps = await store.checkpoints(root)
     if not cps:
         return ScanOutcome(None)
     newest = cps[0]
     result = await scan(newest.time_ms)
     if result.paths:
-        store.note_changed(root, *result.paths)
+        store.note_changed(root, *result.paths, checkpoint_id=newest.id)
     return ScanOutcome(newest.id, result.complete, len(result.paths))
 
 
