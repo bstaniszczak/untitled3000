@@ -281,7 +281,8 @@ history on its own threads. `note_changed` only queues. At exit call `wait_idle(
   then send), on the user's command (`manual`), when the agent finished a turn (`turn_end`).
 * **Feed it**: the project's file watcher → `note_changed(root, *paths)` for content
   changes, creations and deletions (the editor's ignore rules may filter first; build
-  outputs that are not in `history.exclude` would otherwise fill the list). The bridge's
+  outputs that are not in `history.exclude` would otherwise fill the list) — or, where the
+  tree is not watched, a scan for modified files ([below](#projects-without-file-events-the-scan)). The bridge's
   `openDiff` → `record_pre_image(root, path, old_bytes or None, "source")` *before* the
   change lands. Before a reload replaces a **clean** buffer →
   `record_pre_image(root, path, buffer_bytes, "buffer", as_of_ms=<its last load / save>)`.
@@ -320,7 +321,7 @@ Each is a few lines calling the store on the runtime; none blocks the GUI thread
 | prompt | `TerminalManager.before_prompt(terminal_id, root, text, proceed)`, called by `_type` — the lowest paste point, so a prompt sent at once and one typed later from the queue both pass — before any key (also the clear keys of `replace`) | `await new_checkpoint(root, label=<prompt head>, origin="prompt")`, then `proceed()` types the prompt (also after a failure or `GATE_TIMEOUT_S` = 20 s). While the gate is open the terminal counts as busy (`Terminal.gating`): a new prompt is queued |
 | openDiff | `ClaudeBridgeService.open_diff_listeners(root, path, bytes, as_of_ms)`, from `DiffController.open`: the bytes of `new_file_path` read in the same executor job as the old text, before the diff tab is shown (Claude Code writes only after Accept) | `record_pre_image(root, path, bytes or None, "source", as_of_ms=<read time>)` — the store drops it when a change was already noted and the read is after the checkpoint |
 | watcher | a listener on the project index's tree events (`ProjectIndex.listeners`: the one tree watch of the project, its ignore predicate = `exclude` + `.gitignore`), subscribed when a workspace is shown and when a checkpoint is taken; events of a burst are drained once per GUI turn | `note_changed(root, *paths)` when `should_note(enabled, connected, has_checkpoint)` — a Claude Code session of *this* project is connected (`bridge_of(root).connected`) and the project has a checkpoint (asked once per project after a restart); `tree_note_paths`: files only, ignored ones out, `Moved` = old + new path, `Rescan` only refreshes the pane |
-| turn end | `TerminalManager.on_turn_end(listener)`: armed when the editor pressed Enter after its prompt (not with `claude.auto_submit` off), checked every 0.25 s with `services/terminal/prompt.TurnWatch` | `new_checkpoint(root, origin="turn_end")` |
+| turn end | `TerminalManager.on_turn_end(listener)`: armed when the editor pressed Enter after its prompt (not with `claude.auto_submit` off), checked every 0.25 s with `services/terminal/prompt.TurnWatch` | `new_checkpoint(root, origin="turn_end")` — in a project without tree events after the scan below |
 
 **The turn end is a heuristic**: over when Claude Code printed something since the submit,
 at least `MIN_TURN_S` (2 s) passed and the idle heuristic (`IdleTracker.state`: quiet
@@ -329,6 +330,68 @@ prompt; a permission dialog keeps it running. A long silent pause inside a turn 
 early (one extra checkpoint: the later changes go to the next range). `turn_pending(root)`
 (a prompt of the editor waits, is being typed or its turn has not ended) is what the revert
 warning uses.
+
+### Projects without file events (the scan)
+
+The watcher row above is the only source of "this file changed" besides openDiff. A
+project whose tree watch is not native — `core.watch` backend `"none"`: a WSL folder
+(`\\wsl.localhost\…`), another network share, `files.watch.force_polling`, a native watch that
+could not be created; `ProjectIndex.tree_watched` False once `watch_started` — gets no event
+at all. For those the review **scans**: the files whose modification time is after the
+newest checkpoint are noted exactly like watcher events. A watched project never scans.
+
+* **When** (`AgentHooks.unwatched_scan`; `core.agent_scan.needs_scan`): before the
+  turn-end checkpoint (`work.checkpoint_after_scan`: scan, `note_changed`, then
+  `new_checkpoint` — the notes are queued on the store's FIFO writer first, so they belong
+  to the checkpoint that was the newest, the prompt one; when a newer checkpoint, the next
+  prompt's, appeared during the scan, the turn-end checkpoint is not taken, it would fall in
+  the next turn) and when the pane lists the changes (`refresh_now`: `work.scan_and_note`
+  before `list_rows`, only while the pane is shown, like every refresh). No timer. Not
+  before a prompt or a manual checkpoint (the prompt gate must stay fast).
+* **The same rule as the watcher**: only while `should_note` holds — the review on, a
+  Claude Code session of *this* project connected; the checkpoint is the scan's own start
+  (the newest; none = no scan). Results go through the index's ignore rule
+  (`idx.is_ignored(path, False)`, the rule of its tree watch: `exclude` + `.gitignore`) and
+  `note_changed` (`tracked_rel`: `.git`, `.untitled/local`, `history.exclude`); at most
+  `max_files` paths. A file noted again (a scan finds it every time) writes nothing.
+* **How** (`services/agent_changes/scan.py`, `modified_since`): a WSL project runs `find`
+  inside the distribution — `wsl_command` (the git runner's wrapper: `cd`, own session,
+  killed with `wsl.exe`) with the constant script `core.agent_scan.FIND_SCRIPT` (`date
+  +%s%N`, then `exec find "$@"`): the project's path travels only as the `cd` argument,
+  names never pass a shell. `find . ( -name .git -o … -o -path */.untitled/local ) -prune -o
+  -type f -mmin -N -printf '%T@\t%p\0'` — pruned: the built-in names, `.untitled/local` and
+  the bare names of the project's `exclude` and `history.exclude` (`node_modules`,
+  `.venv/` …, `prune_names`); `-mmin` (the checkpoint's age + 5 min, in the distribution's
+  own clock) is only a pre-filter. Capped: 15 s, 8 MiB of output, 50 000 records. When
+  `wsl.exe` or `find` cannot be used (no WSL, a `find` without `-printf`, exit codes other
+  than 0 / 1-with-only-"Permission denied"), or the project is no WSL path: a walk
+  (`os.scandir` on a worker thread, links not followed, the same pruning plus every folder
+  the index ignores), at most 100 000 entries and 5 s. Names a Windows path cannot hold
+  (`\ : * ? " < > |`, control characters) or that are no UTF-8 are skipped (logged).
+* **The clock** (`core.agent_scan.threshold_ns`): checkpoint times are the editor's clock,
+  file times the file system's (the WSL VM's clock can drift from Windows'). For WSL the
+  scan's first line is the distribution's clock; the offset = that clock − the editor's
+  clock **when the line arrived** — any delay makes the offset smaller and the threshold
+  earlier: more files, never fewer. A file counts when its mtime > checkpoint + offset −
+  50 ms (`SLACK_MS`: Linux stamps files with the coarse timer tick, a write right after the
+  checkpoint can carry a time a few ms before it). A network share's clock is not measured:
+  offset 0 and 2 s slack (`UNMEASURED_SLACK_MS`); a local disk (`force_polling`): offset 0,
+  50 ms. So a file changed more than the slack before the checkpoint is not reported; one
+  changed just before it can be (then its pre-image usually resolves to the same content —
+  e.g. a `save` version — and it is not listed). A clock correction of the VM between the
+  change and the scan can still hide a change (rare).
+* **Incomplete**: a bound hit (time, output, records, entries, `max_files`) or a failure
+  gives `complete` False: the checkpoint id goes to `AgentHooks.scan_cut` (in memory; a
+  later complete scan of the same checkpoint removes it) and the pane says the list may be
+  incomplete (`agent_review.SCAN_INCOMPLETE`) for every range that includes it
+  (`scan_incomplete`). What was found is noted anyway.
+
+What such a project then shows: without git facts (the project folder is no repository —
+nested repositories are not looked into) a noted file's pre-image is the newest `save` /
+`agent` local-history version before the checkpoint, else `unknown` (listed while it
+exists, no left side in the diff, no revert, accept works; a deleted file with an unknown
+pre-image is not listed). The turn-end checkpoint captures every noted file as `disk`, so a
+file changed again in a later turn has an exact pre-image.
 
 ### The diff source (`ui/diffview/agent.py`, kind `agent`)
 
@@ -411,4 +474,6 @@ event `sent` of a queued prompt is emitted when typing starts, before the gate's
 checkpoint is stored.
 
 Tests: `tests/ui/test_agent_hooks.py`, `test_agent_diff.py`, `test_agent_pane_model.py`
-(no wx: fakes of the store, the terminal, the bridge, the index).
+(no wx: fakes of the store, the terminal, the bridge, the index); the scan:
+`tests/core/test_agent_scan.py`, `tests/services/agent_changes/test_unwatched_scan.py` (a
+fake `wsl.exe` runner: no distribution needed).

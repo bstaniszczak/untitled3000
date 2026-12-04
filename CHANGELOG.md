@@ -57,6 +57,16 @@ minor versions may still change settings, commands and the plugin API.
   keeps drawn effects and shaking off regardless.
 
 ### Fixed
+- **Agent changes in WSL and network projects.** The Agent changes pane said "No files
+  changed since this checkpoint" for every project on a WSL or network path (and with
+  `files.watch.force_polling`): it learns of changed files from file events, and those folders
+  send none. There the editor now looks for files modified since the newest checkpoint —
+  when Claude Code finishes a turn and when the pane refreshes — and lists them like the
+  watched files (same ignore rules, only while Claude Code of the project is connected). In
+  WSL the search runs inside the distribution (`find`, its clock measured so a drifting
+  WSL clock does not hide changes), elsewhere it walks the folder within a time and size
+  bound; when a search stops early the pane says the list may be incomplete. Watched
+  projects behave as before.
 - **Local history of projects on WSL / network paths.** Listing a file's local history
   took several seconds (every time) for a project opened through a WSL or network path
   (`\\wsl.localhost\...`, `\\server\share\...`), and such projects got an empty `index.db`
