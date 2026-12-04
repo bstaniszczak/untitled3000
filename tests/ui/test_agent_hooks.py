@@ -144,9 +144,8 @@ def _hooks(*, enabled: bool = True, connected: bool = True, cps: Any = None) -> 
     term, bridge = Terminals(), BridgeService(connected)
     app = App(store, enabled)
     changed: list[tuple[Path, bool]] = []
-    h = AgentHooks(
-        Frame(app, {"terminal": term, "claude_bridge": bridge}), lambda r, n: changed.append((r, n))
-    )  # type: ignore[arg-type]
+    frame: Any = Frame(app, {"terminal": term, "claude_bridge": bridge})
+    h = AgentHooks(frame, lambda r, n: changed.append((r, n)))
     h.hook()
     return h, store, term, bridge, app, changed
 

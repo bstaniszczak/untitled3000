@@ -28,9 +28,8 @@ CP2 = Checkpoint("cp-1764800001000-0123456789ab", 1_764_800_001_000, "/p", "", "
 
 def _pre(exists: bool | None = True, where: str = "history", reason: str = "") -> PreImage:
     kind = "unknown" if exists is None else "disk"
-    return PreImage(
-        kind, exists, "0" * 64 if exists else None, 1, where if exists else "", reason=reason
-    )  # type: ignore[arg-type]
+    place: Any = where if exists else ""
+    return PreImage(kind, exists, "0" * 64 if exists else None, 1, place, reason=reason)
 
 
 def _change(
@@ -127,6 +126,7 @@ class Store:
         self.plans = plans or {}
         self.accepted: list[tuple[str, bytes | None]] = []
         self.planned_with: list[bytes | None] = []
+        self.change: Change | None = None
 
     async def accept(self, cp: Any, path: str, data: bytes | None, **_kw: Any) -> bool:
         self.accepted.append((path, data))
@@ -140,6 +140,7 @@ class Store:
         return [CP]
 
     async def changes(self, cp: Any, **_kw: Any) -> ChangeSet:
+        assert self.change is not None
         return ChangeSet(cp, changes=(self.change,))
 
     async def pre_image_bytes(self, change: Change) -> bytes | None:
@@ -150,7 +151,7 @@ def test_accept_files_takes_only_what_was_listed(tmp_path: Path) -> None:
     a, b = tmp_path / "a.txt", tmp_path / "b.txt"
     a.write_bytes(b"new a")
     b.write_bytes(b"changed again")
-    store = Store()
+    store: Any = Store()
     failed = asyncio.run(
         work.accept_files(
             store, CP, [_change(a, digest=_sha(b"new a")), _change(b, digest=_sha(b"listed b"))]
