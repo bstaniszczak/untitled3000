@@ -6,6 +6,7 @@ What lives there (ARCHITECTURE §7, docs/dev/sessions.md)::
     .untitled/local/session.json               the project's session (layout, tabs, carets ...)
     .untitled/local/plugin-storage/<p>.json    plugins' per-project storage (trusted folders)
     .untitled/local/history/                   local history of the project's files
+    .untitled/local/agent-changes/             checkpoints of the agent changes review
 
 Hot-exit buffers (``<data>/sessions/<key>/buffers/``), the no-project session, the global
 default layout and the trusted-folders list stay in the user data folder.
@@ -79,6 +80,7 @@ PLUGIN_STORAGE_DIR = "plugin-storage"
 HISTORY_DIR = "history"  # local history (services/local_history)
 #: the files SQLite uses for the history index (none may be a link / junction)
 HISTORY_DB_FILES = ("index.db", "index.db-wal", "index.db-shm", "index.db-journal")
+AGENT_CHANGES_DIR = "agent-changes"  # agent changes review checkpoints (services/agent_changes)
 KEY_FILE = "project-state.key"
 SIGNATURE_KEY = "signature"
 BUFFERS_KEY = "buffers_key"

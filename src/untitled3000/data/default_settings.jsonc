@@ -80,6 +80,11 @@
     "undo_history_mb": 4, // undo/redo history kept with each unsaved tab across restarts (hot exit): at most this many MB of edited text per tab, oldest steps are dropped first; 0 = don't keep it
   },
 
+  "agent_changes": {
+    // --- agent changes review: checkpoints taken before an AI agent changes files, kept in the project's .untitled/local/agent-changes folder or in the editor's data folder; the content before a change is kept in the local history ---
+    "keep_checkpoints": 20, // checkpoints kept per project (the newest ones); older ones are deleted when a new one is taken
+  },
+
   "history": {
     // --- local history: versions of files kept in the project's .untitled/local/history folder, or in the editor's data folder (Local History: Show File History) ---
     "enabled": true, // keep versions of files (on save, before a reload or a revert) so they can be compared and restored; false = keep nothing new

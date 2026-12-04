@@ -1,0 +1,1114 @@
+"""The agent changes review store: checkpoints and pre-images (async, wx-free).
+
+See docs/dev/agent-changes.md. The pure model is ``core/agent_changes.py``.
+
+* **Pre-images live in local history** (``LocalHistory.snapshot(..., "agent",
+  checkpoint_id=...)``). When history keeps nothing (off, or the file is binary / too big
+  for it) they are kept in memory, bounded (:data:`MEMORY_BUDGET`, ``history.max_file_kb``
+  per file) and gone after a restart; ``AgentChanges.history_enabled`` /
+  ``ChangeSet.history_enabled`` tell the UI. A file whose bytes are kept nowhere is still
+  compared by its SHA-256, it just cannot be reverted.
+* **Checkpoints** are small JSON files (``core.agent_changes.to_doc``), one per checkpoint,
+  placed by the rules local history uses: ``<project>/.untitled/local/agent-changes/`` when
+  the project may keep state (``LocalState.store_dir``: eligible, no failed write, no link /
+  junction on the way), else ``<data>/agent-changes/<project-id>/``. A checkpoint written
+  into a project is **signed** with the session signer (``LocalState.signer``); a file
+  there that does not verify (copied in, committed by someone, edited) is ignored — never
+  listed, never deleted — and every value of a file that does is checked again
+  (``core.agent_changes.from_doc``).
+* **Git facts**: ``git status`` of the project's repository is recorded with each
+  checkpoint (the git service's runner; nothing is written to the repository): a file git
+  did not list was clean, its pre-image is the blob at the checkpoint's commit.
+
+Threading: every public coroutine must run on the ``AsyncRuntime`` loop. The model is
+changed on one writer thread (FIFO: a note and a checkpoint are applied in the order they
+were asked) under a lock; file reads and hashing run on the loop's default executor, git
+on the loop, local history on its own threads. :meth:`AgentChanges.note_changed` is a plain
+method, cheap and safe from any thread. No public call raises for an I/O problem (logged,
+answered with a neutral result); a wrong argument value raises ``ValueError``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from pathspec import GitIgnoreSpec
+
+from untitled3000 import platform
+from untitled3000.core import agent_changes as ac
+from untitled3000.core import history_policy as hp
+from untitled3000.core.agent_changes import (
+    Change,
+    ChangeSet,
+    Checkpoint,
+    CheckpointData,
+    FileRecord,
+    GitFacts,
+    Origin,
+    PreImage,
+    PreImageKind,
+)
+from untitled3000.core.async_bridge import DaemonThreadPool
+from untitled3000.core.jsonstore import atomic_write_bytes, load_json
+from untitled3000.core.paths import default_paths, path_key, rel_under
+from untitled3000.core.project_state import AGENT_CHANGES_DIR, SIGNATURE_KEY, LocalState
+from untitled3000.core.settings import Settings
+from untitled3000.services.git import GitException, GitRepo, GitRunner, discover
+from untitled3000.services.git.parsers import parse_status_v2
+from untitled3000.services.local_history import LocalHistory
+
+log = logging.getLogger(__name__)
+
+#: the local-history reason of every version the review keeps
+REASON = "agent"
+#: pre-images kept in memory when local history keeps nothing (all projects together)
+MEMORY_BUDGET = 64 * 1024 * 1024
+#: what a new checkpoint reads to record exact pre-images: the files of the previous
+#: checkpoint (changed ones first), then the files git lists as changed or untracked
+CAPTURE_MAX_FILES = 200
+CAPTURE_MAX_BYTES = 32 * 1024 * 1024
+#: a current file bigger than this is not hashed: it counts as changed
+HASH_LIMIT = 256 * 1024 * 1024
+#: a checkpoint file bigger than this is not read
+MAX_DOC_BYTES = 16 * 1024 * 1024
+#: checkpoint files read per place and project (the newest ones)
+LOAD_MAX_FILES = 200
+STATUS_TIMEOUT = 30.0
+#: concurrent git / history look-ups of one ``changes`` call
+RESOLVE_CONCURRENCY = 8
+
+
+def agent_changes_dir() -> Path:
+    """``<data dir>/agent-changes`` (``U3K_HOME`` aware)."""
+    return default_paths().data_dir / AGENT_CHANGES_DIR
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class _Skip:
+    """A file a checkpoint does not capture (too big, unreadable, a folder)."""
+
+
+SKIP = _Skip()
+
+
+def _read_capped(path: str, max_bytes: int) -> bytes | _Skip | None:
+    """The bytes of ``path``, None when it does not exist, :data:`SKIP` when it is not a
+    regular file, unreadable or bigger than ``max_bytes`` (blocking)."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError, NotADirectoryError:
+        return None
+    except OSError, ValueError:
+        return SKIP
+    if not os.path.isfile(path) or st.st_size > max_bytes:
+        return SKIP
+    try:
+        with open(path, "rb") as f:
+            data = f.read(max_bytes + 1)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return SKIP
+    return SKIP if len(data) > max_bytes else data
+
+
+def digest_file(path: str) -> str | None:
+    """SHA-256 of the file at ``path`` (blocking); None: it does not exist (or is a folder);
+    :data:`~untitled3000.core.agent_changes.UNHASHED`: unreadable or over :data:`HASH_LIMIT`."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError, NotADirectoryError:
+        return None
+    except OSError, ValueError:
+        return ac.UNHASHED
+    if os.path.isdir(path):
+        return None
+    if st.st_size > HASH_LIMIT:
+        return ac.UNHASHED
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            while chunk := f.read(1024 * 1024):
+                h.update(chunk)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return ac.UNHASHED
+    return h.hexdigest()
+
+
+def _same(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> bool:
+    return path_key(a) == path_key(b)
+
+
+def _dump(doc: Mapping[str, Any]) -> bytes:
+    # ensure_ascii: a POSIX file name that is no valid UTF-8 (surrogate escapes) survives
+    return json.dumps(doc, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+
+
+def _log_bad(path: Path, reason: str) -> None:
+    """A checkpoint file that cannot be read is left where it is (it may not be ours)."""
+    log.warning("agent changes: %s ignored: %s", path, reason)
+
+
+@dataclass
+class _Chain:
+    """The checkpoints of one project, oldest first, and the files holding them."""
+
+    root: str
+    items: list[CheckpointData] = field(default_factory=lambda: [])
+    files: dict[str, list[Path]] = field(default_factory=lambda: {})
+    repo: GitRepo | None = None
+    repo_known: bool = False
+
+    def index(self, checkpoint_id: str) -> int | None:
+        for i, d in enumerate(self.items):
+            if d.checkpoint.id == checkpoint_id:
+                return i
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class _Row:
+    key: str
+    path: str
+    base: FileRecord
+    base_owner: CheckpointData
+    target: FileRecord | None = None
+    target_owner: CheckpointData | None = None
+
+
+class AgentChanges:
+    """Checkpoints and pre-images of the agent changes review (see the module docs)."""
+
+    def __init__(
+        self,
+        history: LocalHistory,
+        *,
+        base_dir: Path | None = None,
+        local_state: LocalState | None = None,
+        git_runner: GitRunner | None = None,
+        keep: Callable[[], int] = lambda: ac.DEFAULT_KEEP,
+        max_files: int = ac.MAX_FILES,
+        memory_budget: int = MEMORY_BUDGET,
+        is_redirected: Callable[[str | os.PathLike[str]], bool] = platform.is_redirected,
+        clock: Callable[[], int] = lambda: int(time.time() * 1000),
+    ) -> None:
+        """``history``: the editor's local history (pre-images go there; its limits and
+        exclusion list apply). ``local_state``: decides which projects keep their
+        checkpoints in their own folder (None: all in ``base_dir``, default
+        ``<data>/agent-changes``). ``git_runner``: git facts at a checkpoint (None: none).
+        ``keep()``: checkpoints kept per project, read at every new checkpoint."""
+        self.history = history
+        self.base_dir = base_dir if base_dir is not None else agent_changes_dir()
+        self._local = local_state
+        self._runner = git_runner
+        self._keep = keep
+        self._max_files = max_files
+        self._memory_budget = memory_budget
+        self._is_redirected = is_redirected
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._chains: dict[str, _Chain] = {}  # path_key(root) -> chain
+        self._owner: dict[str, str] = {}  # checkpoint id -> path_key(root)
+        self._memory: dict[str, bytes] = {}  # digest -> bytes
+        self._memory_bytes = 0
+        self._dirty: set[str] = set()
+        self._flush_queued = False
+        self._last_saved = 0
+        self._spec: tuple[tuple[str, ...], GitIgnoreSpec] | None = None
+        self._warned: set[str] = set()
+        self._writer = DaemonThreadPool(1, name="u3k-agent-changes")
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Settings,
+        history: LocalHistory,
+        *,
+        local_state: LocalState | None = None,
+        git_runner: GitRunner | None = None,
+        base_dir: Path | None = None,
+    ) -> AgentChanges:
+        return cls(
+            history,
+            base_dir=base_dir,
+            local_state=local_state,
+            git_runner=git_runner,
+            keep=lambda: ac.keep_from(settings.get),
+        )
+
+    def shutdown(self) -> None:
+        """Stop the writer thread (call :meth:`flush` first to keep the last notes)."""
+        self._writer.shutdown(wait=False)
+
+    @property
+    def history_enabled(self) -> bool:
+        """Local history keeps versions: pre-images survive a restart. False: revert is
+        limited (memory only)."""
+        try:
+            return self.history.limits().enabled
+        except Exception:
+            log.exception("agent changes: reading the history limits failed")
+            return False
+
+    # ------------------------------------------------------------------ plumbing
+
+    async def _w[T](self, fn: Callable[[], T]) -> T:
+        """``fn`` on the writer thread (the only thread that loads chains)."""
+        return await asyncio.get_running_loop().run_in_executor(self._writer, fn)
+
+    async def _io[T](self, fn: Callable[[], T]) -> T:
+        return await asyncio.get_running_loop().run_in_executor(None, fn)
+
+    def _warn_once(self, what: str, exc: BaseException) -> None:
+        if what not in self._warned:
+            self._warned.add(what)
+            log.warning("agent changes: %s: %s", what, exc)
+
+    def _spec_now(self) -> GitIgnoreSpec | None:
+        try:
+            limits = self.history.limits()
+        except Exception:
+            log.exception("agent changes: reading the history limits failed")
+            return None
+        cached = self._spec
+        if cached is None or cached[0] != limits.exclude:
+            cached = (limits.exclude, hp.compile_exclude(limits.exclude))
+            self._spec = cached
+        return cached[1]
+
+    def _max_file_bytes(self) -> int:
+        try:
+            return self.history.limits().max_file_bytes
+        except Exception:
+            return 0
+
+    def _keep_now(self) -> int:
+        try:
+            return max(1, int(self._keep()))
+        except Exception:
+            log.exception("agent changes: reading agent_changes.keep_checkpoints failed")
+            return ac.DEFAULT_KEEP
+
+    def _data_of(self, checkpoint_id: str) -> CheckpointData | None:
+        """The checkpoint's data (call with the lock held)."""
+        key = self._owner.get(checkpoint_id)
+        chain = self._chains.get(key) if key is not None else None
+        if chain is None:
+            return None
+        i = chain.index(checkpoint_id)
+        return chain.items[i] if i is not None else None
+
+    def _chain_of(self, checkpoint_id: str) -> _Chain | None:
+        with self._lock:
+            key = self._owner.get(checkpoint_id)
+            return self._chains.get(key) if key is not None else None
+
+    # ------------------------------------------------------------------ places
+
+    def _project_dir(self, root: str, *, writing: bool) -> Path | None:
+        if self._local is None:
+            return None
+        try:
+            return self._local.store_dir(Path(root), AGENT_CHANGES_DIR, writing=writing)
+        except Exception:
+            log.exception("agent changes: choosing the store location failed")
+            return None
+
+    def _data_dir(self, root: str) -> Path:
+        return self.base_dir / hp.project_id(root)
+
+    # ------------------------------------------------------------------ loading (writer)
+
+    def _chain_sync(self, root: str) -> _Chain:
+        """The project's chain, loaded from disk on first use (writer thread only)."""
+        key = path_key(root)
+        with self._lock:
+            chain = self._chains.get(key)
+        if chain is not None:
+            return chain
+        loaded = self._load_sync(root)
+        chain = _Chain(root)
+        ordered = sorted(
+            loaded.values(), key=lambda v: (v[0].checkpoint.time_ms, v[0].checkpoint.id)
+        )
+        with self._lock:
+            chain.items = [d for d, _ in ordered]
+            chain.files = {d.checkpoint.id: paths for d, paths in ordered}
+            for d in chain.items:
+                self._owner[d.checkpoint.id] = key
+            self._chains[key] = chain
+        return chain
+
+    def _load_sync(self, root: str) -> dict[str, tuple[CheckpointData, list[Path]]]:
+        """Every checkpoint of ``root`` on disk (the project's folder first, then the data
+        folder); one found in both places: the copy saved last wins."""
+        found: dict[str, tuple[CheckpointData, list[Path]]] = {}
+        places: list[tuple[Path, bool]] = []
+        proj = self._project_dir(root, writing=False)
+        if proj is not None:
+            places.append((proj, True))
+        places.append((self._data_dir(root), False))
+        for folder, foreign in places:
+            for f in self._listing(folder):
+                data = self._read_doc(f, root, foreign=foreign)
+                if data is None or f.stem != data.checkpoint.id:
+                    continue
+                cur = found.get(data.checkpoint.id)
+                if cur is None:
+                    found[data.checkpoint.id] = (data, [f])
+                else:
+                    best = data if data.saved_ms > cur[0].saved_ms else cur[0]
+                    found[data.checkpoint.id] = (best, [*cur[1], f])
+        return found
+
+    @staticmethod
+    def _listing(folder: Path) -> list[Path]:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return []
+        ids = [n[:-5] for n in names if n.endswith(".json") and ac.valid_checkpoint_id(n[:-5])]
+        ids.sort(key=lambda i: (ac.id_time(i), i), reverse=True)
+        return [folder / f"{i}.json" for i in ids[:LOAD_MAX_FILES]]
+
+    def _read_doc(self, f: Path, root: str, *, foreign: bool) -> CheckpointData | None:
+        """A checkpoint file. ``foreign`` (in the project folder): no link / junction, and
+        signed by this installation — anything else is not ours and ignored."""
+        if foreign and self._is_redirected(f):
+            log.warning("agent changes: %s is a link or junction: ignored", f)
+            return None
+        doc = load_json(f, max_bytes=MAX_DOC_BYTES, max_depth=8, on_bad=_log_bad)
+        if doc is None:
+            return None
+        if foreign and (
+            self._local is None or not isinstance(doc, dict) or not self._local.signer.verify(doc)  # pyright: ignore[reportUnknownArgumentType]
+        ):
+            log.info("agent changes: %s was not written by this editor: ignored", f)
+            return None
+        return ac.from_doc(doc, root, max_files=self._max_files)
+
+    # ------------------------------------------------------------------ writing (writer)
+
+    def _mark(self, checkpoint_id: str) -> None:
+        """The checkpoint changed: write it soon (one write per burst)."""
+        with self._lock:
+            self._dirty.add(checkpoint_id)
+            if self._flush_queued:
+                return
+            self._flush_queued = True
+        try:
+            self._writer.submit(self._flush_sync)
+        except RuntimeError:  # shut down
+            with self._lock:
+                self._flush_queued = False
+
+    def _saved_stamp(self) -> int:
+        self._last_saved = max(self._clock(), self._last_saved + 1)
+        return self._last_saved
+
+    def _flush_sync(self) -> None:
+        jobs: list[tuple[_Chain, str, dict[str, Any]]] = []
+        with self._lock:
+            self._flush_queued = False
+            ids = sorted(self._dirty)
+            self._dirty.clear()
+            for i in ids:
+                key = self._owner.get(i)
+                chain = self._chains.get(key) if key is not None else None
+                data = self._data_of(i)
+                if chain is None or data is None:
+                    continue
+                data.saved_ms = self._saved_stamp()
+                jobs.append((chain, i, ac.to_doc(data)))
+        for chain, i, doc in jobs:
+            try:
+                self._write_sync(chain, i, doc)
+            except Exception:
+                log.exception("agent changes: writing checkpoint %s failed", i)
+
+    def _write_sync(self, chain: _Chain, checkpoint_id: str, doc: dict[str, Any]) -> None:
+        """Write one checkpoint: signed into the project's folder when it may keep state,
+        else (no signature, a write failed, a link) into the data folder."""
+        root = chain.root
+        name = f"{checkpoint_id}.json"
+        target: Path | None = None
+        proj = self._project_dir(root, writing=True)
+        if proj is not None and self._local is not None:
+            sig = self._local.signer.sign(doc)
+            if sig is not None:
+                f = proj / name
+                try:
+                    self._local.ensure(Path(root), AGENT_CHANGES_DIR)
+                    if self._is_redirected(f):
+                        raise OSError(f"{f} is a link or junction: not written")
+                    atomic_write_bytes(f, _dump({**doc, SIGNATURE_KEY: sig}))
+                    target = f
+                except OSError as e:
+                    # the project folder cannot be written: the data folder from now on
+                    self._local.failed(Path(root), e)
+        if target is None:
+            f = self._data_dir(root) / name
+            try:
+                atomic_write_bytes(f, _dump(doc))
+                target = f
+            except OSError as e:
+                self._warn_once(f"cannot write {f.parent}", e)
+                return
+        with self._lock:
+            paths = chain.files.setdefault(checkpoint_id, [])
+            if target not in paths:
+                paths.append(target)
+
+    def _prune_sync(self, chain: _Chain) -> int:
+        """Drop all but the newest ``keep()`` checkpoints and delete their files."""
+        keep = self._keep_now()
+        with self._lock:
+            drop = set(ac.prune_plan([d.checkpoint for d in chain.items], keep))
+            if not drop:
+                return 0
+            chain.items = [d for d in chain.items if d.checkpoint.id not in drop]
+            doomed = [f for i in drop for f in chain.files.pop(i, [])]
+            for i in drop:
+                self._owner.pop(i, None)
+                self._dirty.discard(i)
+            self._gc_memory_locked()
+        for f in doomed:
+            try:
+                f.unlink()  # a link (put there meanwhile) is removed, not followed
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                log.warning("agent changes: cannot delete %s: %s", f, e)
+        return len(drop)
+
+    def _gc_memory_locked(self) -> None:
+        used = {
+            r.pre.digest
+            for chain in self._chains.values()
+            for d in chain.items
+            for r in d.files.values()
+            if r.pre is not None and r.pre.where == "memory"
+        }
+        for digest in [d for d in self._memory if d not in used]:
+            self._memory_bytes -= len(self._memory.pop(digest))
+
+    # ------------------------------------------------------------------ pre-images
+
+    def _remember(self, digest: str, data: bytes) -> bool:
+        """Keep ``data`` in memory (within ``history.max_file_kb`` and the budget)."""
+        per_file = self._max_file_bytes()
+        with self._lock:
+            if digest in self._memory:
+                return True
+            if len(data) > per_file or self._memory_bytes + len(data) > self._memory_budget:
+                return False
+            self._memory[digest] = data
+            self._memory_bytes += len(data)
+            return True
+
+    async def _store(
+        self,
+        cp: Checkpoint,
+        path: str,
+        data: bytes,
+        kind: PreImageKind,
+        *,
+        encoding_info: Mapping[str, Any] | None = None,
+        history: bool = True,
+    ) -> PreImage:
+        """Keep ``data`` as a pre-image of ``path``: in local history (``history`` and it is
+        on and takes the file), else in memory, else nowhere (digest only)."""
+        digest = _sha(data)
+        if history and self.history_enabled:
+            try:
+                sid = await self.history.snapshot(
+                    path, data, REASON, checkpoint_id=cp.id, encoding_info=encoding_info
+                )
+            except Exception:
+                log.exception("agent changes: keeping a version failed")
+                sid = None
+            if sid is not None:
+                return PreImage(kind, True, digest, len(data), "history", snapshot_id=sid)
+        if self._remember(digest, data):
+            return PreImage(kind, True, digest, len(data), "memory")
+        return PreImage(kind, True, digest, len(data), "", reason=ac.REASON_NOT_KEPT)
+
+    def _present(self, pre: PreImage) -> PreImage:
+        """``pre`` as the UI sees it: memory that is gone (a restart) cannot be restored."""
+        if pre.where == "memory":
+            with self._lock:
+                there = pre.digest in self._memory
+            if not there:
+                return replace(pre, where="", reason=ac.REASON_LOST)
+        return pre
+
+    async def _image_bytes(self, checkpoint_id: str, pre: PreImage) -> bytes | None:
+        if not pre.known or not pre.exists or pre.digest is None:
+            return None
+        data: bytes | None = None
+        try:
+            if pre.where == "memory":
+                with self._lock:
+                    data = self._memory.get(pre.digest)
+            elif pre.where == "history" and pre.snapshot_id is not None:
+                data = await self.history.read(pre.snapshot_id)
+            elif pre.where == "git" and pre.git_oid is not None and pre.git_path is not None:
+                chain = self._chain_of(checkpoint_id)
+                with self._lock:
+                    owner = self._data_of(checkpoint_id)
+                    git = owner.git if owner is not None else None
+                repo = await self._repo(chain) if chain is not None else None
+                # only from the repository the facts were taken in (the project's now)
+                if repo is not None and git is not None and _same(repo.root, git.repo_root):
+                    data = await repo.show(pre.git_oid, pre.git_path, filters=True)
+        except GitException as e:
+            log.info("agent changes: reading a git blob failed: %s", e)
+            return None
+        except Exception:
+            log.exception("agent changes: reading a pre-image failed")
+            return None
+        if data is None or _sha(data) != pre.digest:
+            return None  # gone (pruned) or not what was recorded
+        return data
+
+    # ------------------------------------------------------------------ git
+
+    async def _repo(self, chain: _Chain, *, refresh: bool = False) -> GitRepo | None:
+        """The repository holding the project (loop thread; cached per project)."""
+        if self._runner is None:
+            return None
+        if chain.repo_known and not refresh:
+            return chain.repo
+        try:
+            loc = await discover(chain.root, self._runner)
+        except Exception as e:
+            log.info("agent changes: no git repository for %s: %s", chain.root, e)
+            loc = None
+        chain.repo = GitRepo(self._runner, *loc) if loc is not None else None
+        chain.repo_known = True
+        return chain.repo
+
+    async def _git_facts(self, chain: _Chain) -> tuple[GitFacts | None, list[str]]:
+        """``git status`` now: the facts to keep and the paths of changed / untracked files
+        (repository-relative) worth capturing."""
+        repo = await self._repo(chain, refresh=True)
+        if repo is None:
+            return None, []
+        try:
+            out = await repo.git(
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--untracked-files=normal",
+                "--ignored=matching",
+                timeout=STATUS_TIMEOUT,
+            )
+            st = parse_status_v2(out.stdout)
+        except GitException as e:
+            log.info("agent changes: git status failed in %s: %s", repo.root, e)
+            return None, []
+        except Exception:
+            log.exception("agent changes: git status failed")
+            return None, []
+        dirty, complete = ac.git_dirty((e.path, e.orig_path) for e in st.entries)
+        capture = [
+            e.path
+            for e in st.entries
+            if e.kind != "ignored" and not e.path.endswith("/") and e.submodule is None
+        ]
+        facts = GitFacts(hp.display_path(repo.root), st.branch.oid, dirty, complete)
+        return facts, capture
+
+    async def _git_blob(self, repo: GitRepo, head: str, rel: str) -> tuple[str, bytes] | None:
+        """The blob of ``rel`` at ``head`` (with the checkout conversions), looked up by the
+        exact name first, then by a name differing only in case (a Windows / macOS file
+        system keeps the name the user typed). None: not in that commit."""
+        data = await repo.show(head, rel, filters=True)
+        if data is not None:
+            return rel, data
+        parent, _, _name = rel.rpartition("/")
+        if any(p.startswith("-") for p in rel.split("/")):
+            raise GitException(f"{rel}: not looked up by case")
+        args = ["ls-tree", "-z", "--name-only", head]
+        if parent:
+            args.append(parent + "/")
+        out = await repo.git(*args)
+        want = rel.casefold()
+        for raw in out.stdout.split(b"\0"):
+            name = raw.decode("utf-8", "surrogateescape")
+            if name and name != rel and name.casefold() == want:
+                data = await repo.show(head, name, filters=True)
+                return (name, data) if data is not None else None
+        return None
+
+    # ------------------------------------------------------------------ resolving
+
+    async def _resolve(self, chain: _Chain, owner: CheckpointData, path: str) -> PreImage:
+        """A noted file's content at ``owner``'s checkpoint, found afterwards: the git blob
+        when git said the file was clean then (``git_blob``; not in that commit = it did not
+        exist), else the newest local-history version before the checkpoint (``history``),
+        else ``unknown``."""
+        git = owner.git
+        if git is not None and self._runner is not None:
+            rel = rel_under(path, git.repo_root)
+            if rel and git.clean(rel):
+                repo = await self._repo(chain)
+                if repo is not None and _same(repo.root, git.repo_root):
+                    if git.head is None:  # no commit yet and not untracked: it did not exist
+                        return PreImage.absent("git_blob")
+                    try:
+                        found = await self._git_blob(repo, git.head, rel)
+                    except GitException as e:
+                        log.info("agent changes: git blob of %s: %s", rel, e)
+                    else:
+                        if found is None:
+                            return PreImage.absent("git_blob")
+                        name, data = found
+                        return PreImage(
+                            "git_blob",
+                            True,
+                            _sha(data),
+                            len(data),
+                            "git",
+                            git_oid=git.head,
+                            git_path=name,
+                        )
+        try:
+            entry = await self.history.latest(path, before=owner.checkpoint.time_ms + 1)
+            data = await self.history.read(entry.id) if entry is not None else None
+        except Exception:
+            log.exception("agent changes: reading local history failed")
+            entry = data = None
+        if entry is not None and data is not None and _sha(data) == entry.blob:
+            return PreImage("history", True, entry.blob, len(data), "history", snapshot_id=entry.id)
+        return PreImage.unknown()
+
+    def _store_resolved(self, found: list[tuple[str, str, PreImage]]) -> None:
+        touched: set[str] = set()
+        with self._lock:
+            for cp_id, key, pre in found:
+                data = self._data_of(cp_id)
+                if data is not None and data.resolve(key, pre):
+                    touched.add(cp_id)
+        for cp_id in touched:
+            self._mark(cp_id)
+
+    # ------------------------------------------------------------------ API
+
+    async def new_checkpoint(
+        self, project_root: str | os.PathLike[str], *, label: str = "", origin: Origin = "manual"
+    ) -> Checkpoint:
+        """Take a checkpoint of the project now and make it the newest: record ``git
+        status``, and the exact content (``disk``) of the files of the previous checkpoint
+        and of the files git lists as changed or untracked (bounded). Hand the prompt to the
+        agent only after this returned — a file the agent changes meanwhile would be
+        captured changed. Older checkpoints beyond ``agent_changes.keep_checkpoints`` are
+        pruned."""
+        if origin not in ac.ORIGINS:
+            raise ValueError(f"unknown checkpoint origin {origin!r}")
+        root = hp.display_path(project_root)
+        chain = await self._w(lambda: self._chain_sync(root))
+        with self._lock:
+            last = chain.items[-1].checkpoint.time_ms if chain.items else 0
+        t = max(self._clock(), last + 1)
+        cp = Checkpoint(ac.new_checkpoint_id(t), t, root, label[: ac.MAX_LABEL_CHARS], origin)
+        git, dirty = await self._git_facts(chain)
+        plan = await self._w(lambda: self._capture_plan(chain, git, dirty))
+        max_file = self._max_file_bytes()
+
+        def read_all() -> list[bytes | _Skip | None]:
+            total = 0
+            out: list[bytes | _Skip | None] = []
+            for _key, path, _prev in plan:
+                got = _read_capped(path, max_file) if total < CAPTURE_MAX_BYTES else SKIP
+                if isinstance(got, bytes):
+                    total += len(got)
+                out.append(got)
+            return out
+
+        reads = await self._io(read_all)
+        data = CheckpointData(cp, git)
+        for (key, path, prev), got in zip(plan, reads, strict=True):
+            if isinstance(got, _Skip):
+                continue
+            if got is None:
+                pre = PreImage.absent("disk")
+            else:
+                digest = _sha(got)
+                if (
+                    prev is not None
+                    and prev.exists
+                    and prev.digest == digest
+                    and prev.where in ("history", "git")
+                ):
+                    pre = replace(prev, kind="disk", reason="")  # same bytes: same storage
+                else:
+                    pre = await self._store(cp, path, got, "disk")
+            data.files[key] = FileRecord(path, pre)
+        await self._w(lambda: self._publish(chain, data))
+        return cp
+
+    def _capture_plan(
+        self, chain: _Chain, git: GitFacts | None, dirty: list[str]
+    ) -> list[tuple[str, str, PreImage | None]]:
+        """What a new checkpoint reads: every file of the previous one (changed ones first,
+        with its pre-image there for reuse), then git's changed / untracked files."""
+        spec = self._spec_now()
+        out: list[tuple[str, str, PreImage | None]] = []
+        seen: set[str] = set()
+        with self._lock:
+            prev = chain.items[-1] if chain.items else None
+            records = sorted(prev.files.items(), key=lambda kv: not kv[1].noted) if prev else []
+            for key, rec in records:
+                out.append((key, rec.path, rec.pre))
+                seen.add(key)
+        if git is not None:
+            for rel in dirty:
+                parts = rel.split("/")
+                if not all(parts):
+                    continue
+                path = hp.display_path(Path(git.repo_root).joinpath(*parts))
+                key = hp.store_key(path)
+                if key in seen or ac.tracked_rel(path, chain.root, spec) is None:
+                    continue
+                out.append((key, path, None))
+                seen.add(key)
+        return out[:CAPTURE_MAX_FILES]
+
+    def _publish(self, chain: _Chain, data: CheckpointData) -> None:
+        key = path_key(chain.root)
+        with self._lock:
+            chain.items.append(data)
+            chain.items.sort(key=lambda d: (d.checkpoint.time_ms, d.checkpoint.id))
+            self._owner[data.checkpoint.id] = key
+        self._mark(data.checkpoint.id)
+        self._prune_sync(chain)
+
+    def note_changed(
+        self, project_root: str | os.PathLike[str], *paths: str | os.PathLike[str]
+    ) -> None:
+        """A watcher (or the editor) saw ``paths`` change on disk: noted against the
+        project's newest checkpoint, their pre-image is found when the changes are listed.
+        Any thread; returns at once (applied in order on the writer thread). Paths outside
+        the project, in its local state or ``.git`` folder, or excluded by
+        ``history.exclude`` are ignored."""
+        try:
+            root = hp.display_path(project_root)
+            items = [hp.display_path(p) for p in paths]
+        except (ValueError, OSError, TypeError) as e:
+            log.info("agent changes: note ignored: %s", e)
+            return
+        if not items:
+            return
+        with contextlib.suppress(RuntimeError):  # shut down
+            self._writer.submit(self._note_sync, root, items)
+
+    def _note_sync(self, root: str, paths: list[str]) -> None:
+        try:
+            chain = self._chain_sync(root)
+            spec = self._spec_now()
+            with self._lock:
+                if not chain.items:
+                    return
+                data = chain.items[-1]
+                for p in paths:
+                    if ac.tracked_rel(p, root, spec) is not None:
+                        data.note(hp.store_key(p), p, self._max_files)
+            self._mark(data.checkpoint.id)
+        except Exception:
+            log.exception("agent changes: noting a change failed")
+
+    async def record_pre_image(
+        self,
+        project_root: str | os.PathLike[str],
+        path: str | os.PathLike[str],
+        data: bytes | None,
+        kind: PreImageKind = "source",
+        *,
+        as_of_ms: int | None = None,
+        encoding_info: Mapping[str, Any] | None = None,
+    ) -> bool:
+        """``data`` is ``path``'s content before a change (None: the file did not exist),
+        from ``kind``: ``source`` (the agent's protocol, e.g. the old side of a proposed
+        diff), ``buffer`` (the editor's clean buffer), ``disk`` (read by the caller). Kept
+        for the project's newest checkpoint when it describes the file there: before a
+        change of the file was noted, or with ``as_of_ms`` (when the content was the
+        file's, e.g. a clean buffer's last load / save) not after the checkpoint; and only
+        when nothing better is known (``core.agent_changes.RANK``). True: kept."""
+        if kind not in ac.RECORDABLE:
+            raise ValueError(f"not a recordable pre-image kind: {kind!r}")
+        root = hp.display_path(project_root)
+        p = hp.display_path(path)
+        key = hp.store_key(p)
+
+        def check() -> Checkpoint | None:
+            chain = self._chain_sync(root)
+            if ac.tracked_rel(p, root, self._spec_now()) is None:
+                return None
+            with self._lock:
+                if not chain.items:
+                    return None
+                newest = chain.items[-1]
+                return newest.checkpoint if newest.would_record(key, kind, as_of_ms) else None
+
+        target = await self._w(check)
+        if target is None:
+            return False
+        pre = (
+            PreImage.absent(kind)
+            if data is None
+            else await self._store(target, p, data, kind, encoding_info=encoding_info)
+        )
+
+        def apply() -> bool:
+            with self._lock:
+                d = self._data_of(target.id)
+                ok = d is not None and d.record(
+                    key, p, pre, as_of_ms=as_of_ms, max_files=self._max_files
+                )
+            if ok:
+                self._mark(target.id)
+            return ok
+
+        return await self._w(apply)
+
+    async def changes(
+        self,
+        checkpoint: Checkpoint,
+        *,
+        until: Checkpoint | None = None,
+        current: Mapping[str | os.PathLike[str], bytes | None] | None = None,
+    ) -> ChangeSet:
+        """The files changed since ``checkpoint`` (until the checkpoint ``until`` of the same
+        project, None = now), sorted by path. "Now" is the disk, read and hashed off the
+        loop — or ``current`` (path → bytes, None = absent) for the files the caller knows.
+        A file changed and changed back is not listed. Pre-images found on the way (git,
+        history) are kept. An unknown checkpoint (pruned meanwhile) gives an empty set."""
+        try:
+            return await self._changes(checkpoint, until, current)
+        except Exception:
+            log.exception("agent changes: listing the changes failed")
+            return ChangeSet(checkpoint, until, history_enabled=self.history_enabled)
+
+    async def _changes(
+        self,
+        checkpoint: Checkpoint,
+        until: Checkpoint | None,
+        current: Mapping[str | os.PathLike[str], bytes | None] | None,
+    ) -> ChangeSet:
+        hist = self.history_enabled
+
+        def plan() -> tuple[_Chain, list[_Row], bool] | None:
+            chain = self._chain_sync(checkpoint.project_root)
+            with self._lock:
+                start = chain.index(checkpoint.id)
+                if start is None:
+                    return None
+                stop: int | None = None
+                if until is not None:
+                    stop = chain.index(until.id)
+                    if stop is None or stop <= start:
+                        return None
+                rows: list[_Row] = []
+                cands = ac.candidates(chain.items, start, stop)
+                for key, path in sorted(cands.items()):
+                    base = ac.record_at(chain.items, start, key)
+                    if base is None:  # cannot happen: a candidate has a record in range
+                        continue
+                    tgt = ac.record_at(chain.items, stop, key) if stop is not None else None
+                    rows.append(
+                        _Row(
+                            key,
+                            path,
+                            base[1],
+                            chain.items[base[0]],
+                            tgt[1] if tgt else None,
+                            chain.items[tgt[0]] if tgt else None,
+                        )
+                    )
+                truncated = any(d.overflow for d in chain.items[start:stop])
+                return chain, rows, truncated
+
+        planned = await self._w(plan)
+        if planned is None:
+            return ChangeSet(checkpoint, until, history_enabled=hist)
+        chain, rows, truncated = planned
+        given = {hp.store_key(k): v for k, v in (current or {}).items()}
+        need = [r for r in rows if r.target is None and r.key not in given]
+        digests: dict[str, str | None] = await self._io(
+            lambda: {r.key: digest_file(r.path) for r in need}
+        )
+        for k, v in given.items():
+            digests[k] = None if v is None else _sha(v)
+
+        found: list[tuple[str, str, PreImage]] = []
+        gate = asyncio.Semaphore(RESOLVE_CONCURRENCY)
+
+        async def pre_of(rec: FileRecord, owner: CheckpointData, key: str) -> PreImage:
+            if rec.pre is not None and rec.pre.known:
+                return rec.pre
+            async with gate:
+                pre = await self._resolve(chain, owner, rec.path)
+            if pre.known:
+                found.append((owner.checkpoint.id, key, pre))
+            return pre
+
+        async def row(r: _Row) -> Change | None:
+            base = await pre_of(r.base, r.base_owner, r.key)
+            target: PreImage | None = None
+            if r.target is not None and r.target_owner is not None:
+                target = await pre_of(r.target, r.target_owner, r.key)
+                cur = (
+                    ac.UNHASHED
+                    if not target.known
+                    else (target.digest or ac.UNHASHED)
+                    if target.exists
+                    else None
+                )
+            else:
+                cur = digests.get(r.key, ac.UNHASHED)
+            kind = ac.change_kind(base, cur)
+            if kind is None:
+                return None
+            return Change(
+                r.path,
+                kind,
+                self._present(base),
+                r.base_owner.checkpoint.id,
+                cur if target is None else None,
+                self._present(target) if target is not None else None,
+                r.target_owner.checkpoint.id if r.target_owner is not None else None,
+            )
+
+        results = await asyncio.gather(*(row(r) for r in rows))
+        if found:
+            await self._w(lambda: self._store_resolved(found))
+        out = [c for c in results if c is not None]
+        return ChangeSet(
+            checkpoint,
+            until,
+            tuple(out[: self._max_files]),
+            truncated or len(out) > self._max_files,
+            hist,
+        )
+
+    async def pre_image_bytes(self, change: Change) -> bytes | None:
+        """The bytes of ``change.pre_image`` (checked against its digest). None: the file
+        did not exist (revert = delete it; see ``pre_image.exists``), the pre-image is
+        unknown, or its bytes are gone (pruned from local history, memory after a
+        restart)."""
+        return await self._image_bytes(change.checkpoint_id, change.pre_image)
+
+    async def target_bytes(self, change: Change) -> bytes | None:
+        """The bytes of ``change.target`` (a range's end); None as for
+        :meth:`pre_image_bytes`, and when the change ends at the disk (``target`` None:
+        read the file)."""
+        if change.target is None or change.target_checkpoint_id is None:
+            return None
+        return await self._image_bytes(change.target_checkpoint_id, change.target)
+
+    async def accept(
+        self,
+        checkpoint: Checkpoint,
+        path: str | os.PathLike[str],
+        new_baseline: bytes | None,
+        *,
+        encoding_info: Mapping[str, Any] | None = None,
+    ) -> bool:
+        """The user accepts (part of) the change of ``path``: its baseline at ``checkpoint``
+        becomes ``new_baseline`` — the current text for the whole file, the old text with
+        the accepted hunks applied for some of them; None = the file no longer exists
+        (accepting a deletion). The file leaves the review once the disk equals the
+        baseline. A baseline equal to the file on disk is kept in local history; a merged
+        text that never was on disk only in memory (it is no version of the file), its
+        digest always. True: done."""
+        root = checkpoint.project_root
+        p = hp.display_path(path)
+        key = hp.store_key(p)
+
+        def check() -> bool:
+            chain = self._chain_sync(root)
+            if ac.tracked_rel(p, root, self._spec_now()) is None:
+                return False
+            with self._lock:
+                return chain.index(checkpoint.id) is not None
+
+        if not await self._w(check):
+            return False
+        if new_baseline is None:
+            pre = PreImage.absent("accepted")
+        else:
+            on_disk = await self._io(lambda: digest_file(p))
+            pre = await self._store(
+                checkpoint,
+                p,
+                new_baseline,
+                "accepted",
+                encoding_info=encoding_info,
+                history=on_disk == _sha(new_baseline),
+            )
+
+        def apply() -> bool:
+            with self._lock:
+                d = self._data_of(checkpoint.id)
+                ok = d is not None and d.accept(key, p, pre, self._max_files)
+            if ok:
+                self._mark(checkpoint.id)
+            return ok
+
+        return await self._w(apply)
+
+    async def checkpoints(self, project_root: str | os.PathLike[str]) -> list[Checkpoint]:
+        """The project's checkpoints, newest first."""
+        root = hp.display_path(project_root)
+
+        def work() -> list[Checkpoint]:
+            chain = self._chain_sync(root)
+            with self._lock:
+                return [d.checkpoint for d in reversed(chain.items)]
+
+        try:
+            return await self._w(work)
+        except Exception:
+            log.exception("agent changes: listing checkpoints failed")
+            return []
+
+    async def prune(self, project_root: str | os.PathLike[str]) -> int:
+        """Drop the project's checkpoints beyond ``agent_changes.keep_checkpoints`` now (also
+        done after every new checkpoint). Their local-history versions stay; history prunes
+        them by its own rules. Returns how many were dropped."""
+        root = hp.display_path(project_root)
+        return await self._w(lambda: self._prune_sync(self._chain_sync(root)))
+
+    async def flush(self) -> None:
+        """Write every changed checkpoint now (at exit, in tests)."""
+        await self._w(self._flush_sync)
+
+    def wait_idle(self, timeout: float) -> bool:
+        """Block until the writer finished what was asked so far (at exit; any thread but
+        the writer). True: done in time."""
+        try:
+            fut = self._writer.submit(self._flush_sync)
+        except RuntimeError:
+            return True
+        with contextlib.suppress(Exception):
+            fut.result(timeout=max(0.0, timeout))
+            return True
+        return False
