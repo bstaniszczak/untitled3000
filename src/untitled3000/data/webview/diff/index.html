@@ -36,6 +36,14 @@
   <div id="vbox"><div id="selbar" hidden></div></div>
 </div>
 <div id="hbars"><div class="hbar" id="hbar-0" hidden><div></div></div><div class="hbar" id="hbar-1" hidden><div></div></div></div>
+<div id="find" role="search" hidden>
+  <input type="text" id="find-q" placeholder="Find" spellcheck="false" autocomplete="off" aria-label="Find in the diff">
+  <span id="find-n" class="muted" aria-live="polite"></span>
+  <button type="button" id="find-case" title="Match case" aria-label="Match case" aria-pressed="false">Aa</button>
+  <button type="button" id="find-prev" title="Previous match (Shift+Enter)" aria-label="Previous match">&#8593;</button>
+  <button type="button" id="find-next" title="Next match (Enter)" aria-label="Next match">&#8595;</button>
+  <button type="button" id="find-close" title="Close (Esc)" aria-label="Close">&#10005;</button>
+</div>
 <div id="toast" hidden></div>
 <script src="model.js"></script>
 <script src="diff.js"></script>

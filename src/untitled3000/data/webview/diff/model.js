@@ -403,6 +403,77 @@
     return out.join("\n");
   }
 
+  // -- find ------------------------------------------------------------------------------------
+  /** Lower-cased text with the same UTF-16 length (offsets must stay valid): characters
+   * whose lower case is longer (e.g. "İ") are kept as they are. */
+  function foldCase(s) {
+    var l = s.toLowerCase();
+    if (l.length === s.length) return l;
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i).toLowerCase();
+      out += c.length === 1 ? c : s.charAt(i);
+    }
+    return out;
+  }
+
+  /**
+   * Plain substring search over the text of every row of the layout (the model, not the DOM,
+   * so rows that are not rendered are searched too; gap rows hold no text). One pass, no
+   * overlapping matches per row, only the first MAX_TEXT characters of a row (what the page
+   * shows). Split layout: a context row is one match (side "both": shown on both sides), a
+   * removed / added row one match on its side ("old" / "new"); unified: side "".
+   * → {list: [[line, row, start, side], ...] in line order, truncated}.
+   */
+  function findMatches(layout, query, caseSensitive, limit) {
+    var list = [];
+    var q = query == null ? "" : String(query);
+    var max = limit > 0 ? limit : 100000;
+    if (!q) return { list: list, truncated: false };
+    if (!caseSensitive) q = foldCase(q);
+    var rows = layout.rows;
+    function scan(line, r, side) {
+      var row = rows[r];
+      if (!row || row[ROW_KIND] === "gap") return;
+      var text = row[ROW_TEXT];
+      if (text == null) return;
+      text = String(text);
+      if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT);
+      if (!caseSensitive) text = foldCase(text);
+      var at = text.indexOf(q);
+      while (at >= 0 && list.length < max) {
+        list.push([line, r, at, side]);
+        at = text.indexOf(q, at + q.length);
+      }
+    }
+    for (var line = 0; line < layout.n && list.length < max; line++) {
+      if (!layout.pairs) {
+        scan(line, line, "");
+        continue;
+      }
+      var p = layout.pairs[line];
+      if (p[0] === p[1]) scan(line, p[0], "both");
+      else {
+        if (p[0] >= 0) scan(line, p[0], "old");
+        if (p[1] >= 0) scan(line, p[1], "new");
+      }
+    }
+    return { list: list, truncated: list.length >= max };
+  }
+
+  /** Index of the first match on line `line` or below (wraps to 0); -1 without matches. */
+  function matchFrom(list, line) {
+    if (!list.length) return -1;
+    var lo = 0;
+    var hi = list.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (list[mid][0] < line) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < list.length ? lo : 0;
+  }
+
   // -- times -----------------------------------------------------------------------------------
   function relTime(iso, nowMs) {
     var t = Date.parse(iso);
@@ -470,6 +541,8 @@
     commentRange: commentRange,
     suggestionLines: suggestionLines,
     linesText: linesText,
+    findMatches: findMatches,
+    matchFrom: matchFrom,
     relTime: relTime,
     styleSheet: styleSheet,
   };

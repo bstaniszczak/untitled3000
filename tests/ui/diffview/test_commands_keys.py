@@ -3,10 +3,15 @@ docstrings, and the default keymap sends the diff keys to them while ``diff_focu
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
 from untitled3000.core import webview as rules
 from untitled3000.core.keymap import Keymap, KeyResolver, load_bindings
 from untitled3000.core.paths import package_data_dir
-from untitled3000.ui.commands import diff_cmds
+from untitled3000.ui.commands import diff_cmds, find_cmds
 from untitled3000.ui.context_keys import CONTEXT_KEYS
 
 COMMANDS = {
@@ -77,3 +82,41 @@ def test_no_ctrl_alt_letters() -> None:
         if b.command.startswith("diff."):
             first = b.keys[0]
             assert not ("ctrl+alt+" in first and len(first.rsplit("+", 1)[-1]) == 1), b
+
+
+class _Tab:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+        self.focused = 0
+        self.controller = self
+        self.page = self
+
+    def find(self, action: str) -> None:
+        self.sent.append(action)
+
+    def focus_page(self) -> None:
+        self.focused += 1
+
+
+def test_find_commands_work_on_a_diff_tab_and_keep_the_editor_behaviour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    infos = {c.id: c for c in find_cmds.commands}
+    tab: _Tab | None = _Tab()
+    monkeypatch.setattr(find_cmds, "_diff_tab", lambda _ctx: tab)
+    ctx: Any = SimpleNamespace(view=None, window=None)
+
+    def enabled(cid: str, c: Any) -> bool:
+        check = infos[cid].is_enabled
+        assert check is not None
+        return check(c)
+
+    for cid, action in (("find.show", "show"), ("find.next", "next"), ("find.prev", "prev")):
+        assert enabled(cid, ctx)  # a diff tab, no editor view
+        infos[cid].func(ctx)
+        assert tab is not None and tab.sent[-1] == action
+    assert tab is not None and tab.focused == 1  # only find.show moves the focus into the page
+    assert not enabled("find.show_replace", ctx)  # replace stays editor-only
+    tab = None
+    assert not enabled("find.show", ctx)  # neither a view nor a diff tab
+    assert enabled("find.next", SimpleNamespace(view=object(), window=None))

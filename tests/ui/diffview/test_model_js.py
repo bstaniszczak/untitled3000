@@ -175,6 +175,65 @@ def test_heights_index() -> None:
     assert got == [0, 100, 150, 350, 0, 0, 1, 1, 2, 2, 0, True, False, 170, 370, 1]
 
 
+FIND_ROWS = [
+    [" ", 1, 1, 0, 0, "Foo bar foo", [], []],
+    ["-", 2, None, 0, 0, "old FOO", [], []],
+    ["+", None, 2, 0, 0, "new foofoo", [], []],
+    ["gap", None, None, None, 0, "", [5, 5], []],
+    [" ", 3, 3, 0, 0, "tail", [], []],
+]
+
+
+def test_find_matches_unified_case_and_rows_without_text() -> None:
+    got = run(
+        """
+        const L = new M.Layout(data, null, 'unified');
+        const ci = M.findMatches(L, 'foo', false);
+        const cs = M.findMatches(L, 'foo', true);
+        return [ci.list, cs.list, M.findMatches(L, '', false).list,
+                M.findMatches(L, 'gap', false).list, M.findMatches(L, 'o', false, 3)];
+        """,
+        FIND_ROWS,
+    )
+    assert got[0] == [[0, 0, 0, ""], [0, 0, 8, ""], [1, 1, 4, ""], [2, 2, 4, ""], [2, 2, 7, ""]]
+    assert got[1] == [[0, 0, 8, ""], [2, 2, 4, ""], [2, 2, 7, ""]]  # case-sensitive; no overlap
+    assert got[2] == [] and got[3] == []  # empty query; a gap row holds no text
+    assert len(got[4]["list"]) == 3 and got[4]["truncated"] is True
+
+
+def test_find_matches_split_counts_a_context_row_once() -> None:
+    got = run(
+        """
+        const L = new M.Layout(data, null, 'split');
+        return [L.pairs, M.findMatches(L, 'foo', false).list];
+        """,
+        FIND_ROWS,
+    )
+    assert got[0] == [[0, 0], [1, 2], [3, 3], [4, 4]]
+    assert got[1] == [
+        [0, 0, 0, "both"],
+        [0, 0, 8, "both"],
+        [1, 1, 4, "old"],
+        [1, 2, 4, "new"],
+        [1, 2, 7, "new"],
+    ]
+
+
+def test_find_matches_fold_case_keeps_utf16_offsets() -> None:
+    rows = [[" ", 1, 1, 0, 0, "İx Éx", [], []]]  # "İ" lower-cases to two units
+    got = run("return M.findMatches(new M.Layout(data, null, 'unified'), 'x', false).list;", rows)
+    assert got == [[0, 0, 1, ""], [0, 0, 4, ""]]
+
+
+def test_match_from_picks_the_first_match_at_or_below_a_line_and_wraps() -> None:
+    got = run(
+        "const l = [[0], [0], [3], [7]];"
+        " return [M.matchFrom(l, 0), M.matchFrom(l, 1), M.matchFrom(l, 3), M.matchFrom(l, 4),"
+        " M.matchFrom(l, 8), M.matchFrom([], 2)];"
+    )
+    assert got == [0, 2, 2, 3, 0, -1]
+
+
 def test_navigation_targets() -> None:
     rows = [[k, None, None, None, 0, "", [], []] for k in " +- -+  -"]
     got = run(

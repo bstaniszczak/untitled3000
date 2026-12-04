@@ -396,6 +396,29 @@ def test_nav_and_reveal_answer_with_status(diff: DiffPage) -> None:
     assert diff.wait_op("status", lambda m: m["text"] == "Line 5000 is not in this diff")
 
 
+def test_find_searches_rows_that_are_not_rendered(diff: DiffPage) -> None:
+    diff.init(docs.big_init(5000))
+    diff.send({"op": "find", "action": "show"})
+    diff.until("document.activeElement.id", lambda v: v == "find-q")
+    diff.js(
+        "var q = document.getElementById('find-q'); q.value = 'extra_4640';"
+        " q.dispatchEvent(new Event('input', {bubbles: true}));"
+    )
+    diff.until("diffview.stats().find.matches", lambda n: n == 1)
+    # the match is far below the first screen: the page scrolled there and highlighted it
+    diff.until("diffview.stats().find.marks", lambda n: n >= 1)
+    assert diff.stats()["domLines"] < 1000
+    assert diff.probe("document.getElementById('find-n').textContent") == "1 / 1"
+    diff.send({"op": "layout", "layout": "split"})
+    diff.until(
+        "diffview.stats().find", lambda f: f["matches"] == 1 and f["marks"] >= 1 and f["open"]
+    )
+    diff.send({"op": "find", "action": "close"})
+    diff.until("diffview.stats().find", lambda f: not f["open"] and f["marks"] == 0)
+    diff.send({"op": "find", "action": "next"})  # the query is still there: searches again
+    diff.until("diffview.stats().find", lambda f: f["matches"] == 1 and f["marks"] >= 1)
+
+
 def test_threads_orphans_review_bar_and_viewed(diff: DiffPage) -> None:
     msg = docs.pr_init()
     diff.init(msg)

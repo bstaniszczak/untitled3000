@@ -252,6 +252,7 @@ Page -> host: `u3k.post(msg)`. Requests from the page that change something carr
 | `viewed` | `viewed` | |
 | `layout` | `layout` | From `diff.toggle_layout`. |
 | `nav` | `what`: `change`/`comment`/`hunk`, `dir`: 1 / -1 | From the commands (Alt+F5 …); the page moves its cursor row and scrolls it to the centre; answers `{"op": "status", "text"}` ("Change 3 of 7", "No more comments"). |
+| `find` | `action`: `show`/`next`/`prev`/`close` | From `find.show` / `find.next` / `find.prev` while a diff tab is active (Ctrl+F, F3, Shift+F3). The page owns the find bar (`#find`): it searches its model (`DiffModel.findMatches`: substring, rows of both sides, linear, no DOM), wraps the matches of rendered chunks in `<mark class="fm">` when a chunk renders, keeps the query over `init` and layout switches, and moves the cursor to the current match. Gap rows hold no text and are not searched. |
 | `reveal` | `side`, `line` | Scroll to a line (opened from a thread in the review pane, from the editor): the cursor goes there, centred. Not in the doc → `{"op": "status", "text": "Line N is not in this diff"}`. |
 | `rendered` | `req`, `html` | Answer to `render` (composer preview). |
 | `result` | `req`, `ok`, `error`, `cancelled`? | Answer to a request. `cancelled: true` (W3): the user said no to a question (discard) — `ok` is false and the page shows no error. |

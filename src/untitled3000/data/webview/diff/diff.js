@@ -86,6 +86,8 @@
     version: null, // the shown init's version: every message carries it (rows refer to it)
     submit: null, // the review submit panel {verdict, body, req, err}
     stats: { initMs: 0, paintMs: 0, inits: 0 },
+    // find (Ctrl+F): the query survives a reload / layout switch; `list` = DiffModel.findMatches
+    find: { open: false, active: false, query: "", cs: false, list: [], by: {}, cur: -1, curRow: -1, truncated: false, timer: 0 },
   };
 
   var ro =
@@ -150,6 +152,9 @@
         break;
       case "reveal":
         reveal(msg.side, msg.line);
+        break;
+      case "find":
+        onFind(msg.action);
         break;
       case "compose":
         selectionComment(); // diff.comment_selection: like the c key
@@ -272,6 +277,7 @@
     renderHead();
     S.L = new M.Layout(S.rows, S.split, S.layout);
     rebuild(true);
+    findRefresh();
     if (pos) restorePosition(pos, true);
     else scroller.scrollTop = 0;
     if (S.cursor >= S.L.n) S.cursor = S.L.n - 1;
@@ -619,6 +625,7 @@
     S.rendered[ci] = el;
     fillComposers(el);
     decorateIn(el);
+    highlightIn(el);
     if (ro) ro.observe(el);
   }
 
@@ -1550,6 +1557,7 @@
     resetSx();
     renderLayoutButtons();
     rebuild(true);
+    findRefresh();
     S.sel = null;
     restorePosition(pos, false);
     update();
@@ -2277,6 +2285,264 @@
     post({ op: "copy", text: text });
   });
 
+  // -- find (Ctrl+F) -----------------------------------------------------------------------------------
+  // The page is virtualised, so the engine's own find cannot see most of it: the search runs
+  // over the rows of the model (DiffModel.findMatches: linear, no DOM); the matches of the
+  // rendered chunks are wrapped in <mark class="fm"> when a chunk is rendered (highlightIn).
+  // Rows that are not loaded (gap rows of a patch-only document) hold no text: not searched.
+  var FIND_LIMIT = 100000;
+  var findBar = $("find");
+  var findInput = $("find-q");
+  var findCount = $("find-n");
+  var findCase = $("find-case");
+
+  function placeFind() {
+    findBar.style.top = Math.round(scroller.getBoundingClientRect().top + 6) + "px";
+  }
+
+  function findCounter() {
+    var F = S.find;
+    var text = "";
+    if (F.query) {
+      text = F.list.length ? F.cur + 1 + " / " + F.list.length + (F.truncated ? "+" : "") : "No results";
+    }
+    findCount.textContent = text;
+    findInput.classList.toggle("nomatch", !!F.query && !F.list.length);
+  }
+
+  function clearMarks() {
+    var marks = vbox.querySelectorAll("mark.fm");
+    for (var i = 0; i < marks.length; i++) {
+      var p = marks[i].parentNode;
+      p.replaceChild(document.createTextNode(marks[i].textContent), marks[i]);
+      p.normalize();
+    }
+  }
+
+  /** The matches of the query again (after a new query, document or layout). */
+  function findCompute() {
+    var F = S.find;
+    var r = S.L && F.query ? M.findMatches(S.L, F.query, F.cs, FIND_LIMIT) : { list: [], truncated: false };
+    F.list = r.list;
+    F.truncated = r.truncated;
+    F.by = {};
+    for (var i = 0; i < F.list.length; i++) {
+      var line = F.list[i][0];
+      (F.by[line] || (F.by[line] = [])).push(i);
+    }
+  }
+
+  /** Where a search starts: the current match, else the cursor, else the top of the view. */
+  function findStartLine() {
+    var F = S.find;
+    if (F.curRow >= 0 && S.L) {
+      var l = S.L.lineOf(F.curRow, null);
+      if (l >= 0) return l;
+    }
+    if (S.cursor >= 0) return S.cursor;
+    return S.heights ? Math.max(0, topLine().line) : 0;
+  }
+
+  /** After a reload / layout switch: search again, keep the place; no scrolling and no marks
+   *  here (the chunks are rendered afterwards and highlight themselves). */
+  function findRefresh() {
+    var F = S.find;
+    if (!F.query || !F.active) return;
+    findCompute();
+    F.cur = M.matchFrom(F.list, findStartLine());
+    F.curRow = F.cur >= 0 ? F.list[F.cur][1] : -1;
+    findCounter();
+  }
+
+  function highlightIn(el) {
+    var F = S.find;
+    if (!F.list.length) return;
+    var lines = el.querySelectorAll(".ln");
+    for (var i = 0; i < lines.length; i++) {
+      var idx = F.by[+lines[i].getAttribute("data-l")];
+      if (!idx) continue;
+      var txs = lines[i].querySelectorAll(".tx");
+      for (var j = 0; j < txs.length; j++) {
+        var sd = S.L.mode === "split" ? txs[j].closest(".side") : null;
+        var side = sd ? sd.getAttribute("data-side") : "";
+        var mine = idx.filter(function (k) {
+          var s = F.list[k][3];
+          return s === "" || s === "both" || s === side;
+        });
+        if (mine.length) markRanges(txs[j], mine);
+      }
+    }
+  }
+
+  /** Wrap the matches `ids` (indexes into S.find.list, in text order) of one code element. */
+  function markRanges(tx, ids) {
+    var F = S.find;
+    var len = F.query.length;
+    var walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    var pos = 0;
+    var mi = 0;
+    nodes.forEach(function (node) {
+      var t = node.nodeValue;
+      var a = pos;
+      var b = pos + t.length;
+      pos = b;
+      while (mi < ids.length && F.list[ids[mi]][2] + len <= a) mi++;
+      var frag = null;
+      var at = 0;
+      var j = mi;
+      while (j < ids.length && F.list[ids[j]][2] < b) {
+        var start = F.list[ids[j]][2];
+        var s = Math.max(start, a) - a;
+        var e = Math.min(start + len, b) - a;
+        frag = frag || document.createDocumentFragment();
+        if (s > at) frag.appendChild(document.createTextNode(t.slice(at, s)));
+        var mark = document.createElement("mark");
+        mark.className = ids[j] === F.cur ? "fm cur" : "fm";
+        mark.setAttribute("data-m", String(ids[j]));
+        mark.textContent = t.slice(s, e);
+        frag.appendChild(mark);
+        at = e;
+        if (start + len > b) break; // goes on in the next text node
+        j++;
+      }
+      if (frag) {
+        if (at < t.length) frag.appendChild(document.createTextNode(t.slice(at)));
+        node.parentNode.replaceChild(frag, node);
+      }
+    });
+  }
+
+  function findMarks() {
+    clearMarks();
+    Object.keys(S.rendered).forEach(function (k) {
+      highlightIn(S.rendered[k]);
+    });
+  }
+
+  function markCurrent() {
+    var F = S.find;
+    var old = vbox.querySelectorAll("mark.fm.cur");
+    for (var i = 0; i < old.length; i++) old[i].classList.remove("cur");
+    if (F.cur < 0) return;
+    var now = vbox.querySelectorAll('mark.fm[data-m="' + F.cur + '"]');
+    for (var j = 0; j < now.length; j++) now[j].classList.add("cur");
+  }
+
+  /** Make match `i` the current one: marks, counter, scrolled into view, the cursor on its line. */
+  function findGoto(i, reveal) {
+    var F = S.find;
+    F.cur = i;
+    F.curRow = i >= 0 ? F.list[i][1] : -1;
+    markCurrent();
+    findCounter();
+    if (i < 0 || !reveal || !S.L) return;
+    var m = F.list[i];
+    var y = vbox.offsetTop + lineTop(m[0]);
+    if (y < scroller.scrollTop + S.H || y + 3 * S.H > scroller.scrollTop + scroller.clientHeight) scrollToLine(m[0], "center");
+    setCursor(m[0], m[3] === "old" || m[3] === "new" ? m[3] : undefined);
+    S.sel = null;
+    decorate();
+    sendCursor();
+    sendSelection();
+  }
+
+  /** Search for the typed query and go to the first match from the current place. */
+  function runFind(reveal) {
+    var F = S.find;
+    clearTimeout(F.timer);
+    F.timer = 0;
+    F.query = findInput.value;
+    F.active = true;
+    findCompute();
+    findMarks();
+    findGoto(M.matchFrom(F.list, findStartLine()), reveal);
+  }
+
+  function findStep(dir) {
+    var F = S.find;
+    if (!F.query && !findInput.value) {
+      openFind();
+      return;
+    }
+    if (F.timer || !F.active || !F.list.length) runFind(true);
+    else findGoto((F.cur + dir + F.list.length) % F.list.length, true);
+  }
+
+  function openFind() {
+    var F = S.find;
+    var sel = window.getSelection ? String(window.getSelection()) : "";
+    if (sel && sel.length <= 200 && sel.indexOf("\n") < 0 && !typing(document.activeElement)) findInput.value = sel;
+    else if (!findInput.value) findInput.value = F.query;
+    F.open = true;
+    findBar.hidden = false;
+    placeFind();
+    findInput.focus();
+    findInput.select();
+    if (findInput.value) runFind(true);
+    else findCounter();
+  }
+
+  function closeFind() {
+    var F = S.find;
+    clearTimeout(F.timer);
+    F.timer = 0;
+    F.open = false;
+    F.active = false;
+    F.query = findInput.value;
+    F.list = [];
+    F.by = {};
+    F.cur = -1;
+    findBar.hidden = true;
+    clearMarks();
+    scroller.focus();
+  }
+
+  /** `find` from the host: Ctrl+F (show), F3 / Shift+F3 (next / prev), close. */
+  function onFind(action) {
+    if (!S.loaded) return;
+    if (action === "show") openFind();
+    else if (action === "next") findStep(1);
+    else if (action === "prev") findStep(-1);
+    else if (action === "close") closeFind();
+  }
+
+  findInput.addEventListener("input", function () {
+    var F = S.find;
+    clearTimeout(F.timer);
+    F.timer = setTimeout(function () {
+      runFind(true);
+    }, 150);
+  });
+  findInput.addEventListener("keydown", function (e) {
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      findStep(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeFind();
+    }
+  });
+  findCase.addEventListener("click", function () {
+    S.find.cs = !S.find.cs;
+    findCase.classList.toggle("on", S.find.cs);
+    findCase.setAttribute("aria-pressed", S.find.cs ? "true" : "false");
+    runFind(true);
+    findInput.focus();
+  });
+  $("find-prev").addEventListener("click", function () {
+    findStep(-1);
+  });
+  $("find-next").addEventListener("click", function () {
+    findStep(1);
+  });
+  $("find-close").addEventListener("click", closeFind);
+  window.addEventListener("resize", function () {
+    if (S.find.open) placeFind();
+  });
+
   // -- keyboard --------------------------------------------------------------------------------------
   function typing(t) {
     return !!(t && t.closest && t.closest("textarea, input, select, [contenteditable]"));
@@ -2336,7 +2602,8 @@
         moveCursor(S.L.n - 1, e.shiftKey);
         break;
       case "Escape":
-        if (S.sel) setSel(null);
+        if (S.find.open || S.find.active) closeFind();
+        else if (S.sel) setSel(null);
         else if (S.submit) {
           S.submit = null;
           renderReview();
@@ -2448,6 +2715,7 @@
         initMs: S.stats.initMs,
         paintMs: S.stats.paintMs,
         inits: S.stats.inits,
+        find: { open: S.find.open, matches: S.find.list.length, cur: S.find.cur, marks: vbox.querySelectorAll("mark.fm").length },
       };
     },
   };

@@ -226,11 +226,11 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `find.find_under` | Find: Find Next Under Caret | `Ctrl+F3` |  | text | Ctrl+F3: search for the word under the caret / the selection. |
 | `find.find_under_prev` | Find: Find Previous Under Caret | `Ctrl+Shift+F3` |  | text | Ctrl+Shift+F3: like Find Next Under Caret, but backwards. |
 | `find.in_files` | Find: Find in Files… | `Ctrl+Shift+F` | `where`: str | None = `None` | window | Search the project (or the folders / globs typed in Where); results in a pane. |
-| `find.next` | Find: Find Next | `F3` |  | window | F3: go to the next match of the find panel's query. |
+| `find.next` | Find: Find Next | `F3` |  | window | F3: go to the next match of the find panel's query (a diff tab: of the find bar's). |
 | `find.next_result` | Find: Next Result (Find in Files) | `F4` |  | window | F4: open the next Find in Files result. |
-| `find.prev` | Find: Find Previous | `Shift+F3` |  | window | Shift+F3: go to the previous match of the find panel's query. |
+| `find.prev` | Find: Find Previous | `Shift+F3` |  | window | Shift+F3: go to the previous match of the find panel's query (a diff tab: of the find bar's). |
 | `find.prev_result` | Find: Previous Result (Find in Files) | `Shift+F4` |  | window | Shift+F4: open the previous Find in Files result. |
-| `find.show` | Find: Find… | `Ctrl+F` | `replace`: bool = `False` | window | Open the find panel (with the selection as the query). |
+| `find.show` | Find: Find… | `Ctrl+F` | `replace`: bool = `False` | window | Open the find panel (with the selection as the query). In a diff tab: the find bar of the diff page (top right; plain text, both sides, case toggle; Enter / Shift+Enter step, Esc closes). |
 | `find.show_replace` | Find: Replace… | `Ctrl+H` |  | window | Open the find panel with the replace field. |
 
 ## `forge.*`

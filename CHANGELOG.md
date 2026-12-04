@@ -9,6 +9,11 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Find in the diff view.** Ctrl+F (*Find: Find…*) in a diff tab opens a find bar inside the
+  page (match counter, previous / next, case toggle); F3 / Shift+F3 (*Find: Find Next /
+  Previous*) step through the matches. It searches the text of both sides, including the
+  lines not on screen, highlights all matches in the unified and the split layout, and keeps
+  the query when a live diff refreshes. Plain text only; *Find: Replace…* stays editor-only.
 - **Agent changes: review what Claude Code changed.** The editor takes a checkpoint before
   every prompt it sends to Claude Code (and, a heuristic, when Claude Code looks finished
   with it), notes the files that change while Claude Code of the project is connected, and
