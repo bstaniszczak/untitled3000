@@ -376,24 +376,30 @@ type EditOrigin = Literal["user", "undo", "redo"]
 @dataclass(frozen=True, slots=True)
 class TextEdit:
     """One edit of a view's text, the payload of the ``text_edited`` event
-    (:attr:`Event.edit`). Added in API 1.7.0.
+        (:attr:`Event.edit`). Added in API 1.7.0.
 
-    * ``kind``: ``"insert"`` or ``"delete"`` (a replacement arrives as a delete and an insert).
-    * ``pos``: the character offset where the text was inserted / removed, **as it was
-      when the edit happened**. The view may have changed since (events are delivered after
-      the edit, in order): do not read the text at ``pos`` back, use it for where and what
-      kind.
-    * ``length``: the number of characters inserted / removed (at least 1).
-    * ``lines``: the number of line breaks in the inserted / removed text (0 for an ordinary
-      character, 1 for Enter or a delete that joins two lines; at least 1 for every edit
-      that spans lines). Always >= 0; ``kind`` tells the direction.
-    * ``origin``: ``"undo"`` / ``"redo"`` when the edit is Scintilla's undo / redo of an
-      earlier one, else ``"user"`` (typing, deleting, a command, a plugin's own edit).
-    * ``dropped``: normally 0. The editor delivers at most 256 edits of a tab per turn of the
-      event loop; when more came (a replace-all of thousands of matches), the edits beyond
-      the 256th are **not delivered** and the last delivered edit has ``dropped`` = how many
-      were left out. Anything you derived from the stream is then wrong: read the view's
-      text again (``view.text()``) instead of trusting it."""
+        * ``kind``: ``"insert"`` or ``"delete"`` (a replacement arrives as a delete and an insert).
+        * ``pos``: the character offset where the text was inserted / removed, **as it was
+          when the edit happened**. The view may have changed since (events are delivered after
+          the edit, in order): do not read the text at ``pos`` back, use it for where and what
+          kind.
+        * ``length``: the number of characters inserted / removed (at least 1). Exception: when
+          the editor cannot count the characters of a deleted text (Scintilla gave no text, or it
+          is not valid UTF-8) ``length`` is the number of UTF-8 **bytes** instead.
+        * ``lines``: the change of the document's **line count** that Scintilla reports for the
+          edit, as a number >= 0 (``kind`` tells the direction): 1 for Enter or for a delete that
+          joins two lines. It is *not* a count of ``
+    `` characters: typing ``
+    `` after a lone
+          ``
+    `` (which completes a CRLF) or deleting half of a CRLF reports 0.
+        * ``origin``: ``"undo"`` / ``"redo"`` when the edit is Scintilla's undo / redo of an
+          earlier one, else ``"user"`` (typing, deleting, a command, a plugin's own edit).
+        * ``dropped``: normally 0. The editor delivers at most 256 edits of a tab per turn of the
+          event loop; when more came (a replace-all of thousands of matches), the edits beyond
+          the 256th are **not delivered** and the last delivered edit has ``dropped`` = how many
+          were left out. Anything you derived from the stream is then wrong: read the view's
+          text again (``view.text()``) instead of trusting it."""
 
     kind: EditKind
     pos: int
@@ -671,8 +677,11 @@ class View(abc.ABC):
         in the view (scrolled out, or the position scrolled out sideways behind the
         margins), inside a closed fold, the tab not shown, or ``pos`` outside the text
         (a ``pos`` equal to the length is the end of the text and is fine). With word wrap
-        the position's own display row counts. Cheap (no text is scanned except the
-        character-offset conversion every position of this API needs). Added in API 1.7.0."""
+        the position's own display row counts. The character-offset
+        conversion every position of this API needs is linear in ``pos`` (it counts from the
+        start of the text), so a position far into a huge file costs a scan of the text up to
+        it: call it for positions near the caret, not for thousands of far ones. Added in
+        API 1.7.0."""
 
     # decorations: keyed by your own names; a plugin's decorations vanish when it is disabled
     @abc.abstractmethod

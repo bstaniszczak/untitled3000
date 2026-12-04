@@ -1296,9 +1296,15 @@ in every tab of every window:
   `kind` `"insert"` / `"delete"` (a replacement is a delete and an insert), `pos` the
   character offset where it happened **at that moment** (later edits may have moved the
   text: use it for where and what kind, do not read the text back at `pos`), `length` the
-  characters inserted / removed, `lines` the line breaks in them (>= 0: an Enter is
+  characters inserted / removed (the UTF-8 **bytes** instead when the editor cannot count the
+  characters of a deleted text: Scintilla gave none, or it is not valid UTF-8), `lines` the
+  change of the document's line count Scintilla reports (>= 0: an Enter is
   `kind == "insert" and lines == 1`; deleting a line break is `kind == "delete"` with
-  `lines >= 1`), `origin` `"undo"` / `"redo"` when Scintilla's undo / redo made the edit,
+  `lines >= 1`; it is not a count of `
+` characters: typing `
+` after a lone `
+`, or
+  deleting half of a CRLF, reports 0), `origin` `"undo"` / `"redo"` when Scintilla's undo / redo made the edit,
   else `"user"`. Unlike `text_changed` there is **no debounce**, so deletes, Enter and
   every key are visible without scanning the text — meant for effects, statistics, sound.
   - **When it fires**: for typing, deleting, the editor's commands (indent, join lines,
@@ -1343,8 +1349,10 @@ margins on the left are inside, so `x` is already past them). `None` when the po
 not visible: its row is not fully inside the view (scrolled out vertically or sideways), the
 line is inside a closed fold, the tab is not shown, or `pos` is outside the text (a `pos`
 equal to the text length is the end of the text and is fine). With word wrap the
-position's own display row is used. It costs one character-offset conversion plus a few
-Scintilla calls; call it per event, not per pixel. The sticky-scroll header and the minimap
+position's own display row is used. It costs a few Scintilla calls plus one character-offset
+conversion, which is linear in `pos` (counted from the start of the text): fine near the
+caret, a scan of the text for a position far into a huge file — do not ask for thousands of
+far positions; call it per event, not per pixel. The sticky-scroll header and the minimap
 are separate windows: a position under the header counts as visible here.
 
 ### Plugin effects setting

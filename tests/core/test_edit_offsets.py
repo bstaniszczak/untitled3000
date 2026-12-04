@@ -129,6 +129,7 @@ def test_carets_typing_far_apart_count_nothing_after_the_first_edits() -> None:
     doc = Doc("x" * 600_000)
     offsets = EditOffsets()
     spots = [i * 100_000 for i in range(carets)]
+    warm = -1
     for round_no in range(30):
         for k in range(carets):  # every caret types one character, in order
             at = spots[k]
