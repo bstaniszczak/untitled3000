@@ -22,6 +22,7 @@ come back through the Dispatcher):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -30,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from untitled3000.core.agent_review import prompt_label, should_note, tree_note_paths
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.paths import path_key
+from untitled3000.core.watch import Rescan
 
 if TYPE_CHECKING:
     from untitled3000.core.agent_changes import Checkpoint, Origin
@@ -41,6 +43,8 @@ log = logging.getLogger(__name__)
 ENABLED_SETTING = "agent_changes.enabled"
 #: seconds a prompt waits for its checkpoint at most (then it is typed anyway)
 GATE_TIMEOUT_S = 20.0
+#: tree events of one burst above which the filtering runs off the GUI thread
+BIG_BURST = 500
 
 
 class AgentHooks:
@@ -206,6 +210,10 @@ class AgentHooks:
             old[0].listeners.remove(old[1])
 
         def listener(ev: TreeEvent) -> None:
+            if not self.connected(root):  # nothing will be noted: no work per event
+                if isinstance(ev, Rescan):
+                    self.changed(root, False)
+                return
             queue = self._events.setdefault(key, [])
             queue.append(ev)
             if len(queue) == 1:
@@ -224,7 +232,27 @@ class AgentHooks:
         events = self._events.pop(key, [])
         if self.closed or not events:
             return
-        paths, rescan = tree_note_paths(events, idx.is_ignored)
+        if not (self.enabled() and self.connected(root)):
+            if any(isinstance(ev, Rescan) for ev in events):
+                self.changed(root, False)
+            return
+        if len(events) > BIG_BURST:  # a checkout / install: filter off the GUI thread
+
+            async def work() -> tuple[list[Path], bool]:
+                return await asyncio.to_thread(tree_note_paths, events, idx.is_ignored)
+
+            run_async(
+                self.app.runtime,
+                self.app.dispatcher,
+                work(),
+                on_done=lambda r: self._filtered(root, *r) if not self.closed else None,
+                on_error=lambda e: log.warning("agent changes: filtering events failed: %s", e),
+            )
+            return
+        self._filtered(root, *tree_note_paths(events, idx.is_ignored))
+
+    def _filtered(self, root: Path, paths: list[Path], rescan: bool) -> None:
+        key = path_key(root)
         enabled, connected = self.enabled(), self.connected(root)
         if paths and enabled and connected and key not in self.known:
             self._ask_known(root, paths)  # after a restart: does it have a checkpoint?

@@ -93,8 +93,10 @@ class Settings:
 class Index:
     def __init__(self) -> None:
         self.listeners: list[Any] = []
+        self.asked = 0
 
     def is_ignored(self, path: Path, _is_dir: bool) -> bool:
+        self.asked += 1
         return "build" in path.parts
 
 
@@ -276,3 +278,27 @@ def test_turn_end_takes_a_turn_end_checkpoint() -> None:
     _h, store, term, *_ = _hooks()
     term.turn[0]("t1", ROOT)
     assert store.calls == [("checkpoint", ROOT, "", "turn_end")]
+
+
+def test_without_a_claude_session_tree_events_cost_nothing() -> None:
+    h, store, _term, _bridge, app, changed = _hooks(connected=False)
+    h.new_checkpoint(ROOT, "manual")
+    store.calls.clear()
+    changed.clear()
+    for i in range(100):
+        app.index.listeners[0](Changed(ROOT / f"f{i}.py", 1, 1))
+    assert app.index.asked == 0 and store.calls == [] and changed == []
+    app.index.listeners[0](Rescan(ROOT))
+    assert changed == [(ROOT, False)]  # a rescan still refreshes the pane
+
+
+def test_a_big_burst_is_filtered_off_the_gui_thread() -> None:
+    from untitled3000.ui.agent_changes import hooks as mod
+
+    h, store, _term, _bridge, app, _changed = _hooks()
+    h.new_checkpoint(ROOT, "manual")
+    store.calls.clear()
+    events = [Changed(ROOT / f"f{i}.py", 1, 1) for i in range(mod.BIG_BURST + 1)]
+    h._events[__import__("untitled3000.core.paths", fromlist=["x"]).path_key(ROOT)] = events
+    h._drain(ROOT, app.index)
+    assert store.calls[0][0] == "note" and len(store.calls[0][2]) == mod.BIG_BURST + 1
