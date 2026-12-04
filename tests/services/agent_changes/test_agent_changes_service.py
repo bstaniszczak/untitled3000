@@ -917,3 +917,27 @@ def test_files_of_an_untracked_folder_are_captured(
         assert await e.svc.pre_image_bytes(ch["more.txt"]) == b"M1\n"
 
     run(go())
+
+
+@pytest.mark.parametrize("fold", [True, False])
+def test_a_case_variant_in_git_counts_only_on_a_case_insensitive_fs(
+    tmp_path: Path, proj: Path, git_env: None, monkeypatch: pytest.MonkeyPatch, fold: bool
+) -> None:
+    monkeypatch.setattr(svc_mod, "case_insensitive_fs", lambda root: fold)
+    init_repo(proj)
+    write(proj / "Foo.txt", "F1\n")
+    commit_all(proj, "first")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(proj / "Foo.txt", "F2\n")
+        e.svc.note_changed(proj, proj / "foo.txt")
+        change = by_path(await e.svc.changes(cp))["foo.txt"]
+        assert change.pre_image.kind == "git_blob"
+        if fold:  # foo.txt is Foo.txt
+            assert await e.svc.pre_image_bytes(change) == b"F1\n"
+        else:  # a different name on a case-sensitive file system: it did not exist
+            assert change.pre_image.exists is False
+
+    run(go())

@@ -54,6 +54,16 @@ blob over 32 MiB or any git error gives `unknown` with a reason — never "absen
 would delete the file. Gitlinks are found at resolution time (the folder's entry type in the
 commit), so no list of submodules has to be kept with the checkpoint.
 
+**Case.** Records are keyed by `core.agent_changes.file_key`: `path_key`, case-folded on
+Windows except for WSL paths (`core.paths.is_wsl_path` — a Linux file system, where `Foo.txt`
+and `foo.txt` are two files and keep two records). macOS and Linux keys keep the case: on a
+case-insensitive macOS volume two spellings of one file give two records that read the same
+file (shown twice, never two files merged). Git's case-insensitive lookup is gated on the
+probe (`case_insensitive_fs`: Windows → not WSL; elsewhere `samefile` of a name and its
+swapped-case spelling, once per project), so on a case-sensitive file system a name that
+differs only in case from a committed one is a different file that did not exist. Windows
+folders with per-directory case sensitivity are treated as case-insensitive (known gap).
+
 `source`, `buffer` and `disk` are *recorded* by the caller (`record_pre_image`); `git_blob`
 and `history` are *resolved* when the changes are listed, for a noted file without a
 recorded pre-image, and kept (an `unknown` is looked for again next time).
@@ -162,7 +172,7 @@ a checkpoint would be **listed by the review on its own** and offers *revert*, a
   changed, moved or deleted (not even by pruning). Without a usable key the checkpoint goes
   to the data folder.
 * **Checked anyway** (`from_doc`): format and version, id pattern (and file name = id), the
-  root must be the project's (`path_key`), every file path inside it
+  root must be the project's (`file_key`), every file path inside it
   (`history_policy.safe_entry_path`: no `..`, UNC / device spelling, drive switch), kinds /
   `where` from the known sets and consistent, digests / oids / snapshot ids by pattern, git
   paths as safe relative parts, the repository root must contain or lie in the project, sizes

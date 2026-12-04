@@ -204,13 +204,13 @@ def sample(root: str) -> ac.CheckpointData:
         ac.GitFacts(root, "b" * 40, ("a.txt", "build/"), True),
         saved_ms=1700000000001,
     )
-    data.record(hp.store_key(f(root, "a.txt")), f(root, "a.txt"), disk())
-    data.note(hp.store_key(f(root, "b.txt")), f(root, "b.txt"))
-    data.record(hp.store_key(f(root, "c.txt")), f(root, "c.txt"), ac.PreImage.absent("source"))
+    data.record(ac.file_key(f(root, "a.txt")), f(root, "a.txt"), disk())
+    data.note(ac.file_key(f(root, "b.txt")), f(root, "b.txt"))
+    data.record(ac.file_key(f(root, "c.txt")), f(root, "c.txt"), ac.PreImage.absent("source"))
     blob = ac.PreImage("git_blob", True, D2, 3, "git", git_oid="c" * 40, git_path="d/e.txt")
-    data.record(hp.store_key(f(root, "d/e.txt")), f(root, "d/e.txt"), blob)
+    data.record(ac.file_key(f(root, "d/e.txt")), f(root, "d/e.txt"), blob)
     lost = ac.PreImage("buffer", True, D1, 3, "", reason=ac.REASON_NOT_KEPT)
-    data.record(hp.store_key(f(root, "g.txt")), f(root, "g.txt"), lost)
+    data.record(ac.file_key(f(root, "g.txt")), f(root, "g.txt"), lost)
     return data
 
 
@@ -319,3 +319,26 @@ def test_plan_revert() -> None:
     assert _reason(plan(_change(kept_nowhere), D2)) == ac.REASON_NOT_KEPT
     ranged = _change(disk(), None, target=disk(D2), target_checkpoint_id="cp2")
     assert _reason(plan(ranged, None)) == ac.REASON_RANGE
+
+
+WSL_ROOT = r"\\wsl.localhost\Ubuntu\home\me\p"
+
+
+def test_file_key_keeps_the_case_of_wsl_files() -> None:
+    def key(path: str, windows: bool = True) -> str:
+        return ac.file_key(path, windows=windows)
+
+    assert key(WSL_ROOT + r"\Foo.txt") != key(WSL_ROOT + r"\foo.txt")
+    assert key(r"C:\P\Foo.txt") == key(r"C:\p\foo.txt")
+    assert key("/p/Foo.txt", windows=False) != key("/p/foo.txt", windows=False)
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="WSL paths are Windows paths")
+def test_two_wsl_files_differing_in_case_stay_two_records() -> None:
+    wsl = str(normalize_path(WSL_ROOT))
+    data = ac.CheckpointData(cp(wsl), None)
+    for name in ("Foo.txt", "foo.txt"):
+        data.record(ac.file_key(f(wsl, name)), f(wsl, name), disk())
+    assert len(data.files) == 2
+    back = ac.from_doc(ac.to_doc(data), wsl)
+    assert back is not None and back.files == data.files

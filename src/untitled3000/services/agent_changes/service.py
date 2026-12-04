@@ -62,7 +62,7 @@ from untitled3000.core.agent_changes import (
 )
 from untitled3000.core.async_bridge import DaemonThreadPool
 from untitled3000.core.jsonstore import atomic_write_bytes, load_json
-from untitled3000.core.paths import default_paths, is_wsl_path, path_key, rel_under
+from untitled3000.core.paths import default_paths, is_wsl_path, rel_under
 from untitled3000.core.project_state import AGENT_CHANGES_DIR, SIGNATURE_KEY, LocalState
 from untitled3000.core.settings import Settings
 from untitled3000.platform import IS_WINDOWS
@@ -183,7 +183,7 @@ def _entry_fields(meta: bytes) -> tuple[str, int | None] | None:
 
 
 def _same(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> bool:
-    return path_key(a) == path_key(b)
+    return ac.file_key(a) == ac.file_key(b)
 
 
 def _dump(doc: Mapping[str, Any]) -> bytes:
@@ -266,8 +266,8 @@ class AgentChanges:
         self._is_redirected = is_redirected
         self._clock = clock
         self._lock = threading.Lock()
-        self._chains: dict[str, _Chain] = {}  # path_key(root) -> chain
-        self._owner: dict[str, str] = {}  # checkpoint id -> path_key(root)
+        self._chains: dict[str, _Chain] = {}  # file_key(root) -> chain
+        self._owner: dict[str, str] = {}  # checkpoint id -> file_key(root)
         self._memory: dict[str, bytes] = {}  # digest -> bytes
         self._memory_bytes = 0
         self._dirty: set[str] = set()
@@ -380,7 +380,7 @@ class AgentChanges:
 
     def _chain_sync(self, root: str) -> _Chain:
         """The project's chain, loaded from disk on first use (writer thread only)."""
-        key = path_key(root)
+        key = ac.file_key(root)
         with self._lock:
             chain = self._chains.get(key)
         if chain is not None:
@@ -927,7 +927,7 @@ class AgentChanges:
                 if not all(parts):
                     continue
                 path = hp.display_path(Path(git.repo_root).joinpath(*parts))
-                key = hp.store_key(path)
+                key = ac.file_key(path)
                 if key in seen or ac.tracked_rel(path, chain.root, spec) is None:
                     continue
                 out.append((key, path, None))
@@ -935,7 +935,7 @@ class AgentChanges:
         return out[:CAPTURE_MAX_FILES]
 
     def _publish(self, chain: _Chain, data: CheckpointData) -> None:
-        key = path_key(chain.root)
+        key = ac.file_key(chain.root)
         with self._lock:
             chain.items.append(data)
             chain.items.sort(key=lambda d: (d.checkpoint.time_ms, d.checkpoint.id))
@@ -972,7 +972,7 @@ class AgentChanges:
                 data = chain.items[-1]
                 for p in paths:
                     if ac.tracked_rel(p, root, spec) is not None:
-                        data.note(hp.store_key(p), p, self._max_files)
+                        data.note(ac.file_key(p), p, self._max_files)
             self._mark(data.checkpoint.id)
         except Exception:
             log.exception("agent changes: noting a change failed")
@@ -998,7 +998,7 @@ class AgentChanges:
             raise ValueError(f"not a recordable pre-image kind: {kind!r}")
         root = hp.display_path(project_root)
         p = hp.display_path(path)
-        key = hp.store_key(p)
+        key = ac.file_key(p)
 
         def check() -> Checkpoint | None:
             chain = self._chain_sync(root)
@@ -1092,7 +1092,7 @@ class AgentChanges:
         if planned is None:
             return ChangeSet(checkpoint, until, history_enabled=hist)
         chain, rows, truncated = planned
-        given = {hp.store_key(k): v for k, v in (current or {}).items()}
+        given = {ac.file_key(k): v for k, v in (current or {}).items()}
         need = [r for r in rows if r.target is None and r.key not in given]
         digests: dict[str, str | None] = await self._io(
             lambda: {r.key: digest_file(r.path) for r in need}
@@ -1203,7 +1203,7 @@ class AgentChanges:
         digest always. True: done."""
         root = checkpoint.project_root
         p = hp.display_path(path)
-        key = hp.store_key(p)
+        key = ac.file_key(p)
 
         def check() -> bool:
             chain = self._chain_sync(root)

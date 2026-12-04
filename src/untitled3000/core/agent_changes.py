@@ -30,6 +30,7 @@ history work; everything that can be decided from values alone lives here:
 
 from __future__ import annotations
 
+import os
 import re
 import secrets
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -39,8 +40,9 @@ from typing import Any, Literal, cast
 from pathspec import GitIgnoreSpec
 
 from untitled3000.core import history_policy as hp
-from untitled3000.core.paths import path_key, rel_under, safe_parts
+from untitled3000.core.paths import is_wsl_path, path_key, rel_under, safe_parts
 from untitled3000.core.project_state import is_local_state_rel
+from untitled3000.platform import IS_WINDOWS
 
 type Origin = Literal["prompt", "manual", "turn_end"]
 #: why a checkpoint was taken: the editor handed a prompt to an agent, the user asked for
@@ -295,6 +297,15 @@ class CheckpointData:
         cur = self.files.get(key)
         self.files[key] = FileRecord(path, pre, noted=cur.noted if cur is not None else False)
         return True
+
+
+def file_key(path: str | os.PathLike[str], *, windows: bool = IS_WINDOWS) -> str:
+    """The key of a file or project root in the review store: :func:`path_key`, case-folded
+    on Windows except under WSL (``\\wsl.localhost\\…``, a Linux file system where
+    ``Foo.txt`` and ``foo.txt`` are two files). Other systems keep the case: a
+    case-insensitive volume on macOS gives one record per spelling the agent used, which
+    all read the same file — never two files merged into one record."""
+    return path_key(path, case_insensitive=windows and not is_wsl_path(path))
 
 
 def better(new: PreImageKind, old: PreImageKind) -> bool:
@@ -642,7 +653,7 @@ def _from_doc(doc: object, root: str, max_files: int) -> CheckpointData | None:
         not valid_checkpoint_id(cid)
         or not hp.valid_time(time_ms)
         or not isinstance(doc_root, str)
-        or path_key(doc_root) != path_key(root)
+        or file_key(doc_root) != file_key(root)
         or not isinstance(label, str)
         or origin not in ORIGINS
     ):
@@ -661,7 +672,7 @@ def _from_doc(doc: object, root: str, max_files: int) -> CheckpointData | None:
         p = cast(str, path)
         if rel_under(p, root) is None:
             return None
-        files[hp.store_key(p)] = FileRecord(p, _pre_from(pre) if pre is not None else None, noted)
+        files[file_key(p)] = FileRecord(p, _pre_from(pre) if pre is not None else None, noted)
     overflow, saved_ms = m.get("overflow", False), m.get("saved_ms", 0)
     if not isinstance(overflow, bool) or not hp.valid_time(saved_ms):
         return None
