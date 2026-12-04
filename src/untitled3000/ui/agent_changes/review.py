@@ -190,7 +190,16 @@ class AgentReview:
             ("Refresh", act("refresh")),
         ]
 
+    def refuse_busy(self) -> bool:
+        """True (and a status message) while an accept / revert runs."""
+        if self.model.busy:
+            self.frame.set_status_message(f"Agent changes: {self.model.busy} - wait for it")
+            return True
+        return False
+
     def run_action(self, name: str, path: str | None = None) -> None:
+        if self.refuse_busy():
+            return
         if name == "accept_file":
             self.accept_file(path)
         elif name == "revert_file":
@@ -303,6 +312,8 @@ class AgentReview:
         self.accept([change])
 
     def accept(self, changes: list[Change]) -> None:
+        if self.refuse_busy():
+            return
         listed = self.changeset.checkpoint if self.changeset is not None else None
         cp, why = ar.accept_target(listed, self.model.checkpoint, changes)
         if cp is None:
@@ -364,6 +375,8 @@ class AgentReview:
     def revert(self, changes: list[Change]) -> None:
         from untitled3000.ui import dialogs
 
+        if self.refuse_busy():
+            return
         if not changes:
             self.frame.set_status_message("Agent changes: nothing to revert")
             return

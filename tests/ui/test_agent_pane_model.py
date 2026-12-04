@@ -333,3 +333,18 @@ def test_accept_goes_to_the_checkpoint_the_changes_were_listed_against() -> None
     other = Change("/p/b.py", "modified", _pre(), CP2.id)
     assert ar.accept_target(CP, CP, [c, other]) == (None, ar.LIST_OUTDATED)
     assert ar.accept_target(None, CP, [c])[0] is None
+
+
+def test_the_file_commands_are_off_while_the_pane_is_busy() -> None:
+    from types import SimpleNamespace
+
+    from untitled3000.ui.agent_changes import commands as cmds
+
+    rv = SimpleNamespace(
+        model=ar.PaneModel(), change_for=lambda: _change("/p/a.py"), active_source=lambda: object()
+    )
+    ext = SimpleNamespace(has=lambda n: n == "agent_changes", get=lambda n: rv)
+    ctx: Any = SimpleNamespace(window=SimpleNamespace(ext=ext, project_root=Path("/p")))
+    assert cmds._has_target(ctx) and cmds._in_agent_diff(ctx)
+    rv.model.busy = "Reverting…"
+    assert not cmds._has_target(ctx) and not cmds._in_agent_diff(ctx)

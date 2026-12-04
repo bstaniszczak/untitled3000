@@ -23,7 +23,7 @@ def _has_project(ctx: CommandContext) -> bool:
 
 def _has_target(ctx: CommandContext) -> bool:
     rv = _review(ctx)
-    return rv is not None and rv.change_for() is not None
+    return rv is not None and not rv.model.busy and rv.change_for() is not None
 
 
 def _has_changes(ctx: CommandContext) -> bool:
@@ -33,7 +33,7 @@ def _has_changes(ctx: CommandContext) -> bool:
 
 def _in_agent_diff(ctx: CommandContext) -> bool:
     rv = _review(ctx)
-    return rv is not None and rv.active_source() is not None
+    return rv is not None and not rv.model.busy and rv.active_source() is not None
 
 
 @commands.command("agent.new_checkpoint", title="Agent: New Checkpoint", is_enabled=_has_project)
