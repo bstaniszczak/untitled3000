@@ -333,3 +333,40 @@ def test_only_the_recording_view_of_a_document_reports_an_edit() -> None:
     owner.journal_paused = True  # a load: told to forget the offsets, not an edit
     first.handler(evt)
     assert got[1] == (first, None)
+
+
+def test_a_handler_that_swaps_the_listener_does_not_hand_the_rest_to_the_new_one(
+    rig: Rig,
+) -> None:
+    a, _b = rig.editors
+    sub = rig.events.listen("text_edited")
+    late: list[api.TextEdit] = []
+
+    def first_handler(ed: Any, edit: api.TextEdit) -> None:
+        rig.got.append((ed.name, edit))
+        if len(rig.got) == 1:  # unload the only listener, load another, mid-delivery
+            sub.dispose()
+            rig.events.listen("text_edited")
+            rig.events._emit_edit = lambda e, ed2: late.append(ed2)  # type: ignore[assignment]
+
+    rig.events._emit_edit = first_handler
+    a.insert(0, "x")
+    a.insert(1, "y")
+    a.insert(2, "z")
+    rig.d.run_pending()
+    assert len(rig.got) == 1 and late == []  # the stale rest went nowhere
+    a.insert(3, "w")  # the new listener hears new edits, with correct offsets
+    rig.d.run_pending()
+    assert [e.pos for e in late] == [3]
+
+
+def test_a_moved_editor_extends_its_pending_edits(rig: Rig) -> None:
+    rig.events.listen("text_edited")
+    a, _b = rig.editors
+    a.insert(0, "x")
+    moved = FakeEditor("a2", text=a.text)
+    rig.events.view_added(moved)  # the new editor exists (hooked) and has an edit of its own
+    moved.insert(1, "y")
+    rig.events.view_moved(a, moved)
+    rig.d.run_pending()
+    assert [(n, e.pos) for n, e in rig.got] == [("a2", 0), ("a2", 1)]  # old first, then new

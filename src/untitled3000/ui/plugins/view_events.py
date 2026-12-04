@@ -222,9 +222,12 @@ class ViewEvents:
         sent = self._caret_sent.pop(id(old), None)
         edits = self._edits.pop(id(old), None)
         self.view_added(new)
-        if edits is not None and edits.pending and self.listeners["text_edited"]:
+        if edits is not None and (edits.pending or edits.dropped) and self.listeners["text_edited"]:
             moved = self._edits_of(new)  # offsets restart: the new editor counts again
-            moved.pending = edits.pending
+            room = MAX_PENDING_EDITS - len(edits.pending)
+            kept = moved.pending[: max(room, 0)]  # edits the new editor already queued: after
+            moved.dropped += edits.dropped + len(moved.pending) - len(kept)
+            moved.pending = edits.pending + kept
             self._schedule_edits(moved)
         if due is not None and self.listeners["text_changed"]:
             self._due[id(new)] = (new, due[1])
@@ -365,13 +368,13 @@ class ViewEvents:
         dropped, st.dropped = st.dropped, 0
         if dropped and edits:  # tell the plugin that the stream has a hole after this edit
             edits[-1] = replace(edits[-1], dropped=dropped)
-        if (
-            self._emit_edit is None
-            or not st.ed
-            or self._edits.get(id(st.ed)) is not st  # unhooked / moved meanwhile
-        ):
-            return
         for edit in edits:
-            if not self.listeners["text_edited"]:
+            if (
+                self._emit_edit is None
+                or not st.ed
+                # unhooked / moved meanwhile (a handler may unload the only listener and load
+                # another one): the rest belongs to nobody who asked for it
+                or self._edits.get(id(st.ed)) is not st
+            ):
                 return
             self._emit_edit(st.ed, edit)
