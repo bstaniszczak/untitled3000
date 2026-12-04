@@ -240,6 +240,15 @@ def delete_question(n: int) -> str:
     )
 
 
+def no_backup_question(n: int) -> str:
+    files = "1 file" if n == 1 else f"{n} files"
+    return (
+        f"{files} cannot be backed up before the revert (local history is off, the file is "
+        "too large for it, or there is no recycle bin): the revert would overwrite or delete "
+        "them for good. Revert anyway?"
+    )
+
+
 STALE_QUESTION = (
     "The content to restore comes from the local history and may be older than the "
     "checkpoint (edits made outside the editor are not in it). Revert anyway?"

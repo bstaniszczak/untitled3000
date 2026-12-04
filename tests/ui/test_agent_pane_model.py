@@ -171,36 +171,101 @@ def test_plan_reverts_uses_the_buffer_else_the_disk(tmp_path: Path) -> None:
     assert [p.plan.action for p in planned] == ["write", "none"]
 
 
-def test_apply_on_disk_writes_records_and_checks(tmp_path: Path) -> None:
+class History:
+    """A fake local history: ``keeps`` False = off / too big (nothing kept)."""
+
+    def __init__(self, keeps: bool = True) -> None:
+        self.keeps = keeps
+        self.kept: list[tuple[Path, bytes]] = []
+
+    async def snapshot(self, path: Path, data: bytes, reason: str) -> Any:
+        assert reason == "revert"
+        if not self.keeps:
+            return None
+        if self.kept and self.kept[-1] == (path, data):
+            return None  # the same bytes as the newest version: already kept
+        self.kept.append((path, data))
+        return f"id-{len(self.kept)}"
+
+    async def timeline(self, path: Path) -> list[Any]:
+        n = len(self.kept)
+        return [type("E", (), {"id": f"id-{n}"})()] if self.keeps and n else []
+
+    async def read(self, snapshot_id: str) -> bytes | None:
+        return self.kept[int(snapshot_id[3:]) - 1][1]
+
+
+def test_apply_on_disk_backs_up_writes_and_checks(tmp_path: Path) -> None:
     a = tmp_path / "sub" / "a.txt"
     a.parent.mkdir()
     a.write_bytes(b"agent")
-    kept: list[tuple[Path, bytes]] = []
+    h = History()
     p = work.Planned(work.Target(_change(a)), RevertPlan("write", b"before"), b"agent")
-    assert asyncio.run(work.apply_on_disk(p, lambda path, data: kept.append((path, data)))) is None
-    assert a.read_bytes() == b"before" and kept == [(a, b"agent")]
+    assert asyncio.run(work.apply_on_disk(p, h)) is None
+    assert a.read_bytes() == b"before" and h.kept == [(a, b"agent")]
     # the file changed after the plan: nothing written
     a.write_bytes(b"user edit")
-    assert asyncio.run(work.apply_on_disk(p, lambda *_: None)) == REASON_STALE
+    assert asyncio.run(work.apply_on_disk(p, h)) == REASON_STALE
     assert a.read_bytes() == b"user edit"
     # a "none" plan is never acted on
     none = work.Planned(work.Target(_change(a)), RevertPlan("none", reason="gone"), b"user edit")
-    assert asyncio.run(work.apply_on_disk(none, lambda *_: None)) == "gone"
+    assert asyncio.run(work.apply_on_disk(none, h)) == "gone"
 
 
-def test_apply_on_disk_restores_a_deleted_file_and_deletes_an_added_one(tmp_path: Path) -> None:
-    gone = tmp_path / "deep" / "gone.txt"
-    p = work.Planned(work.Target(_change(gone, "deleted")), RevertPlan("write", b"back"), None)
-    assert asyncio.run(work.apply_on_disk(p, lambda *_: None)) is None
-    assert gone.read_bytes() == b"back"
+def test_an_existing_identical_version_counts_as_the_backup(tmp_path: Path) -> None:
+    a = tmp_path / "a.txt"
+    a.write_bytes(b"agent")
+    h = History()
+    h.kept.append((a, b"agent"))
+    p = work.Planned(work.Target(_change(a)), RevertPlan("write", b"before"), b"agent")
+    assert asyncio.run(work.apply_on_disk(p, h)) is None and a.read_bytes() == b"before"
+
+
+def test_no_backup_no_write_unless_the_user_agreed(tmp_path: Path) -> None:
+    a = tmp_path / "a.txt"
+    a.write_bytes(b"agent")
+    p = work.Planned(work.Target(_change(a)), RevertPlan("write", b"before"), b"agent")
+    assert asyncio.run(work.apply_on_disk(p, History(keeps=False))) == work.NO_BACKUP
+    assert a.read_bytes() == b"agent"
+    assert asyncio.run(work.apply_on_disk(p, History(keeps=False), without_backup=True)) is None
+    assert a.read_bytes() == b"before"
+
+
+def test_a_permanent_delete_needs_the_users_agreement(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(work, "_trash", lambda _path: False)  # no recycle bin
     new = tmp_path / "new.txt"
     new.write_bytes(b"agent made it")
-    kept: list[bytes] = []
     d = work.Planned(
         work.Target(_change(new, "added", _pre(False))), RevertPlan("delete"), b"agent made it"
     )
-    assert asyncio.run(work.apply_on_disk(d, lambda _p, data: kept.append(data))) is None
-    assert not new.exists() and kept == [b"agent made it"]
+    h = History()
+    assert asyncio.run(work.apply_on_disk(d, h)) == work.NO_BACKUP and new.exists()
+    assert asyncio.run(work.apply_on_disk(d, h, without_backup=True)) is None
+    assert not new.exists() and h.kept[0] == (new, b"agent made it")
+
+
+def test_apply_on_disk_restores_a_deleted_file_and_trashes_an_added_one(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    gone = tmp_path / "deep" / "gone.txt"
+    p = work.Planned(work.Target(_change(gone, "deleted")), RevertPlan("write", b"back"), None)
+    assert asyncio.run(work.apply_on_disk(p, History(keeps=False))) is None  # nothing replaced
+    assert gone.read_bytes() == b"back"
+    trashed: list[Path] = []
+
+    def trash(path: Path) -> bool:
+        trashed.append(path)
+        path.unlink()
+        return True
+
+    monkeypatch.setattr(work, "_trash", trash)
+    new = tmp_path / "new.txt"
+    new.write_bytes(b"agent made it")
+    d = work.Planned(
+        work.Target(_change(new, "added", _pre(False))), RevertPlan("delete"), b"agent made it"
+    )
+    assert asyncio.run(work.apply_on_disk(d, History())) is None
+    assert trashed == [new] and not new.exists()
 
 
 def test_list_rows_counts_lines(tmp_path: Path) -> None:

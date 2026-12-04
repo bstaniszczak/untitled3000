@@ -51,8 +51,13 @@ diff tab, *Accept hunk* / *Accept lines* accept part of a file; the rest stays l
   Undo takes it back), like restoring from local history;
 - a file that is **not open** is written on disk; the text it replaces is kept in the
   local history first (*Local History: Show File History* finds it as *Before discard*);
-- a file the agent **created** is deleted (to the recycle bin where there is one) after one
-  question for all such files;
+- a file the agent **created** is deleted to the recycle bin after one question for all
+  such files;
+- **nothing is overwritten or deleted without a copy**: when the local history cannot keep
+  the content being replaced (history is off, the file is bigger than
+  `history.max_file_kb`, the history failed) or a deleted file cannot go to a recycle bin
+  (network drives, WSL), those files are left alone and you are asked once for all of them
+  whether to revert them anyway, for good;
 - in a diff tab, *Revert hunk* / *Revert lines* put back just those lines, into the file's
   tab (a file that is not open is opened first), nothing saved.
 

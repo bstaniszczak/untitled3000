@@ -419,33 +419,48 @@ class AgentReview:
                     written += 1
             else:
                 on_disk.append(p)
-        rec = self.app.history_recorder
+        history = self.app.history_recorder.history
+        deleted = 0
 
-        def record(path: Path, data: bytes) -> None:
-            rec.record(path, data, history_ui.REVERT)
+        async def disk(
+            todo: list[work.Planned], without_backup: bool
+        ) -> list[tuple[work.Planned, str | None]]:
+            return [
+                (p, await work.apply_on_disk(p, history, without_backup=without_backup))
+                for p in todo
+            ]
 
-        async def disk() -> list[tuple[work.Planned, str | None]]:
-            return [(p, await work.apply_on_disk(p, record)) for p in on_disk]
-
-        def done(results: list[tuple[work.Planned, str | None]]) -> None:
-            deleted = 0
-            nonlocal written
+        def done(results: list[tuple[work.Planned, str | None]], asked_backup: bool) -> None:
+            nonlocal written, deleted, skipped
+            no_backup = [p for p, why in results if why == work.NO_BACKUP]
             for p, why in results:
+                if why == work.NO_BACKUP:
+                    continue
                 if why:
                     failures[p.target.change.path] = why
                 elif p.plan.action == "delete":
                     deleted += 1
                 else:
                     written += 1
+            if no_backup and not asked_backup and self.frame:
+                if dialogs.confirm(
+                    self.frame, ar.no_backup_question(len(no_backup)), action="Revert"
+                ):
+                    run(no_backup, True)
+                    return
+                skipped += len(no_backup)
             self._reverted(written, deleted, skipped, failures)
 
-        run_async(
-            self.app.runtime,
-            self.app.dispatcher,
-            disk(),
-            on_done=done,
-            on_error=self._failed("reverting"),
-        )
+        def run(todo: list[work.Planned], without_backup: bool) -> None:
+            run_async(
+                self.app.runtime,
+                self.app.dispatcher,
+                disk(todo, without_backup),
+                on_done=lambda results: done(results, without_backup),
+                on_error=self._failed("reverting"),
+            )
+
+        run(on_disk, False)
 
     def _revert_buffer(self, p: work.Planned) -> str | None:
         """Put ``plan.data`` into the file's open tab (one undo step, not saved)."""

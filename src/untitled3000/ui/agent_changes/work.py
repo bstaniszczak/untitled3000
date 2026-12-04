@@ -16,12 +16,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 from untitled3000.core import agent_review as ar
+from untitled3000.core import history_ui
 from untitled3000.core.agent_changes import REASON_STALE, UNHASHED, Change, Checkpoint, RevertPlan
 from untitled3000.core.diffdoc import from_texts
 from untitled3000.core.textfile import TextFormat, write_bytes_file
@@ -140,43 +141,78 @@ async def plan_reverts(store: AgentChanges, targets: Sequence[Target]) -> list[P
     return out
 
 
-def _remove(path: Path) -> None:
+#: ``apply_on_disk``: no copy of the bytes it would replace / delete could be kept
+NO_BACKUP = "no backup possible"
+
+
+def _trash(path: Path) -> bool:
+    """Move ``path`` to the recycle bin; False when there is none or it failed."""
     from untitled3000.core.fileops import has_recycle_bin, move_to_trash
 
-    if has_recycle_bin(path):
-        try:
-            move_to_trash(path)
-            return
-        except Exception:
-            log.warning("agent changes: %s not moved to the recycle bin", path, exc_info=True)
-    path.unlink()
+    if not has_recycle_bin(path):
+        return False
+    try:
+        move_to_trash(path)
+    except Exception:
+        log.warning("agent changes: %s not moved to the recycle bin", path, exc_info=True)
+        return False
+    return True
 
 
-async def apply_on_disk(p: Planned, record: Callable[[Path, bytes], None]) -> str | None:
+class Backup(Protocol):
+    """The local history as far as a revert needs it (``LocalHistory``)."""
+
+    async def snapshot(self, path: Path, data: bytes, reason: str) -> Any: ...
+    async def timeline(self, path: Path) -> list[Any]: ...
+    async def read(self, snapshot_id: str) -> bytes | None: ...
+
+
+async def keep_backup(history: Backup, path: Path, data: bytes) -> bool:
+    """Keep ``data`` (what a revert replaces) in the local history as ``revert``, awaited;
+    True when a copy is kept — a new version, or the newest one already holds these bytes.
+    False: history is off, the file is too big / binary for it, or it failed."""
+    try:
+        if await history.snapshot(path, data, history_ui.REVERT) is not None:
+            return True
+        entries = await history.timeline(path)
+        return bool(entries) and await history.read(entries[0].id) == data
+    except Exception:
+        log.warning("agent changes: no backup of %s", path, exc_info=True)
+        return False
+
+
+async def apply_on_disk(p: Planned, history: Backup, *, without_backup: bool = False) -> str | None:
     """Write / delete a file that is not open in a tab (``plan.action`` write / delete).
-    ``record(path, bytes)`` keeps the replaced content in the local history first. Returns
-    why it failed (None: done)."""
+
+    The file must still be the bytes it was planned with. The bytes it replaces are kept
+    in the local history first (awaited); when no copy can be kept, nothing is written and
+    :data:`NO_BACKUP` is returned — unless ``without_backup`` (the user agreed). A delete
+    goes to the recycle bin; a permanent delete (no recycle bin, or it failed) also needs
+    ``without_backup``. Returns why it failed (None: done)."""
     path = Path(p.target.change.path)
     action, data = p.plan.action, p.plan.data
     if action not in ("write", "delete") or (action == "write" and data is None):
         return p.plan.reason or ar.REVERT_NOTHING
-
-    def work() -> str | None:
-        now = _read(path)
+    try:
+        now = await read(path)
         if now != p.current:
             return REASON_STALE
-        if now is not None:
-            record(path, now)
+        if now is not None and not await keep_backup(history, path, now) and not without_backup:
+            return NO_BACKUP
         if action == "delete":
-            if now is not None:
-                _remove(path)
+            if now is None or await asyncio.to_thread(_trash, path):
+                return None
+            if not without_backup:
+                return NO_BACKUP
+            await asyncio.to_thread(path.unlink)
             return None
         assert data is not None
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_bytes_file(path, data, atomic=True)
-        return None
 
-    try:
-        return await asyncio.to_thread(work)
+        def write() -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_bytes_file(path, data, atomic=True)
+
+        await asyncio.to_thread(write)
+        return None
     except OSError as e:
         return str(e) or type(e).__name__
