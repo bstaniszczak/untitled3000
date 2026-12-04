@@ -14,9 +14,12 @@ gets an extra ``EVT_STC_MODIFIED`` / ``EVT_STC_UPDATEUI`` handler that only note
   a selection change counts, an update that changed nothing (same carets and anchors) does
   not.
 * ``text_edited`` (API 1.7.0) — one event per edit (insert / delete), in order, delivered on
-  the next turn of the event loop after the edit. Per key O(1): the notification only reads
+  the next turn of the event loop after the edit. Per key the notification only reads
   what Scintilla hands over, converts the byte offset to a character offset incrementally
-  (``core/edit_offsets.py``) and queues the edit; at most :data:`MAX_PENDING_EDITS` edits
+  (``core/edit_offsets.py``: typing, backspace and each caret of a multi-caret edit count
+  nothing; the first edit after listening starts or after a load, a jump to a new far place
+  and more than 8 carets count the distance once per edit) and queues the edit; at most
+  :data:`MAX_PENDING_EDITS` edits
   per tab wait for one delivery (a burst beyond that is dropped, only the first ones are
   delivered). Not delivered for what the editor does to a whole document while loading it
   (file load / reload / hot-exit restore / undo-history replay: ``journal_paused``); a

@@ -1311,9 +1311,14 @@ in every tab of every window:
     nothing is delivered (those are not edits of the user's; read the text on
     `file_opened` / `text_changed` if you need it).
   - **Cost**: nothing is hooked until the first `on("text_edited", ...)`. Per edit the
-    editor does O(1) work: it counts the characters between the previous edit and this one
-    (the first edit after listening starts, or after a load, counts from the start of the
-    text once), and queues the edit. At most 256 edits per tab wait for one delivery; a
+    editor converts the byte offset to a character offset by counting only the characters
+    between the edit and the nearest of up to 8 remembered places (the ends of recent
+    edits). Typing, backspace, delete next to the caret and each caret of a multi-caret
+    edit count **nothing**; what costs a count (linear in the distance, inside the
+    notification) is the first edit after listening starts or after a file load (counts from
+    the start of the text once), an edit at a new place far from the remembered ones (a
+    jump, a click elsewhere) and, with more than 8 carets typing together, each key.
+    Then the edit is queued. At most 256 edits per tab wait for one delivery; a
     burst beyond that (a plugin's replace-all of thousands of ranges) delivers the first
     256. A handler that raises is reported in the plugin's log and does not affect the
     others or typing; a slow one delays the following events and the UI, like any handler

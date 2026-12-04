@@ -12,8 +12,10 @@ minor versions may still change settings, commands and the plugin API.
 - **Plugin API 1.7.0 (additive; nothing existing changes).** New event `text_edited`: one
   event per edit of a tab's text (insert or delete, with the character offset, the number
   of characters and line breaks, and whether it came from undo / redo), so deletes and
-  Enter are visible to plugins without scanning the text. It is not debounced, costs O(1)
-  per key, is hooked only while a plugin listens, is skipped for file loads / reloads and
+  Enter are visible to plugins without scanning the text. It is not debounced, is hooked
+  only while a plugin listens, costs no text scan per key while typing (also with several
+  carets; the first edit after listening starts or after a file load, and a jump to a new
+  far place, count the characters up to that place once), is skipped for file loads / reloads and
   hot-exit restores, and fires in large files like `text_changed`. New
   `View.point_of(pos) -> ViewPoint | None`: where a text position is on screen (x, y in the
   editor's client pixels, and the line height), `None` when it is not visible. New abstract
