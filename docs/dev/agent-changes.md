@@ -378,8 +378,37 @@ Commands (`commands.py`): `agent.new_checkpoint`, `agent.show_changes`, `agent.o
 `agent_changes_pane`, `agent_diff`, `agent_has_changes`. Menus: Claude → *Agent Changes*,
 *New Checkpoint*; View → *Agent Changes*.
 
-Not wired yet: the `buffer` pre-image before a reload replaces a clean buffer (see "Feed
-it" above) and a range between two checkpoints in the pane.
+Rules of the UI:
+
+* **Hooks follow the setting**: with `agent_changes.enabled` false none is attached (no
+  gate, no turn watch, no openDiff read, no index listener); they attach / detach on a
+  setting change. Each gate has a one-shot token (`Terminal.gate_id`): a late `proceed` of
+  an older gate does nothing; input typed into Claude Code while the gate was open stops
+  the prompt (`failed` event) unless `if_input` is `append`. The watcher drops events at
+  once while Claude Code of the project is not connected; bursts over 500 events are
+  filtered on the runtime. It subscribes when the index is created
+  (`Application.index_listeners`) and when a client connects (`client_listeners`).
+* **No write without a copy**: `work.apply_on_disk` awaits `keep_backup` (a `revert`
+  version, or the newest version already holds the bytes) before writing / deleting;
+  without one (history off, too big, failure) or without a recycle bin for a delete it
+  returns `NO_BACKUP`, and the pane asks once per batch before `without_backup=True`.
+  Each file of a batch is guarded on its own (`apply_all`); any error clears `busy`.
+* **Accept with a dirty tab**: *Accept file* takes the disk's bytes (checked against the
+  listed digest); per-hunk accept is refused while the tab's text differs from the disk
+  (`DIRTY_TAB`) and when the bytes do not decode / encode back exactly (`NOT_EXACT`).
+  Accept stores into the checkpoint the changes were listed against (`accept_target`).
+* **Revert into an open tab** keeps the tab's line endings (`text_for_buffer`); an agent's
+  LF ↔ CRLF conversion is undone exactly only by reverting the closed file. Read-only tabs
+  and tabs with unsaved edits are refused with a reason.
+
+Known limits (not done yet): the `buffer` pre-image before a reload replaces a clean buffer
+(see "Feed it" above); a range between two checkpoints in the pane; the diff tab lists the
+whole checkpoint again on every load (`changes(cp, current=…)` hashes every tracked file —
+slow with about 1000 files); a deleted folder whose files get no per-file events is caught
+only by the next checkpoint's capture; openDiff's pre-image can race a late watcher note
+(the store then keeps whichever its rules allow, more shown, never less); the prompt
+event `sent` of a queued prompt is emitted when typing starts, before the gate's
+checkpoint is stored.
 
 Tests: `tests/ui/test_agent_hooks.py`, `test_agent_diff.py`, `test_agent_pane_model.py`
 (no wx: fakes of the store, the terminal, the bridge, the index).

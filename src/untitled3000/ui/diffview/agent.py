@@ -192,6 +192,17 @@ class AgentDiff:
         if self.on_changed is not None:
             self.on_changed()
 
+    async def _tab_is_saved(self) -> bool:
+        """The open tab's text is what is on disk (encoded with its format)."""
+        text, fmt = self.buffer_text, self.buffer_fmt
+        if text is None or fmt is None:
+            return True
+        disk = await _read(self.file)
+        try:
+            return await asyncio.to_thread(ar.encode, text, fmt) == disk
+        except UnicodeError:
+            return False
+
     async def _accept_rows(
         self, doc: DiffDocument, loaded: Loaded, rows: Sequence[int]
     ) -> BufferEdit:
@@ -202,6 +213,10 @@ class AgentDiff:
             raise ValueError(CHANGED)
         if not self.exact:
             raise ValueError(NOT_EXACT)
+        if self.buffer_text is not None and not await self._tab_is_saved():
+            # the right side is the tab's text: a baseline of it would accept edits that are
+            # not on disk (Accept File takes the disk's bytes instead)
+            raise ValueError(ar.DIRTY_TAB)
         try:
             baseline = await asyncio.to_thread(ar.accepted_baseline, old, new, doc, rows)
             data = None if baseline is None else await asyncio.to_thread(ar.encode, baseline, fmt)

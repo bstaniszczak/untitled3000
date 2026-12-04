@@ -44,11 +44,17 @@ pane at the bottom. On top: **Since** — the checkpoint the list starts from, n
 
 **Accept** means "this change is fine": the file leaves the list and stays as it is. In a
 diff tab, *Accept hunk* / *Accept lines* accept part of a file; the rest stays listed.
+*Accept file* always takes the file as it is **on disk**; *Accept hunk / lines* is refused
+while the file's tab has unsaved edits (save or discard them first), and for a file whose
+content cannot be shown as text exactly (accept the whole file instead).
 
 **Revert** puts the file back the way it was at the checkpoint:
 
 - a file **open in a tab** changes in the tab — one undo step, not saved (Save writes it,
   Undo takes it back), like restoring from local history;
+- a revert into an open tab keeps the tab's line endings: when the agent only changed
+  line endings (LF ↔ CRLF), close the tab and revert the file to get the exact bytes back;
+  a tab with unsaved edits is not reverted into (save or discard them first);
 - a file that is **not open** is written on disk; the text it replaces is kept in the
   local history first (*Local History: Show File History* finds it as *Before discard*);
 - a file the agent **created** is deleted to the recycle bin after one question for all

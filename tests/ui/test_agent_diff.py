@@ -197,3 +197,20 @@ def test_accept_rows_refuses_a_file_that_does_not_round_trip(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="accept the whole file"):
         _run(src.apply_rows("keep", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
     assert store.accepted == []
+
+
+def test_accept_rows_is_refused_while_the_tab_has_unsaved_edits(tmp_path: Path) -> None:
+    src, store = _source(tmp_path, OLD.encode(), NEW.encode())
+    src.buffer_provider = lambda: (NEW + "typed\n", TextFormat())
+    src.sync_buffer()
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    with pytest.raises(ValueError, match="unsaved edits"):
+        _run(src.apply_rows("keep", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
+    assert store.accepted == []
+    src.buffer_provider = lambda: (NEW, TextFormat())  # saved: the same as the disk
+    src.sync_buffer()
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    _run(src.apply_rows("keep", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
+    assert len(store.accepted) == 1
