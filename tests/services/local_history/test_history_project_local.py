@@ -264,6 +264,9 @@ def _foreign(
     h = make(data, proj, state(tmp_path))
     f = proj / "a.py"
     assert run(h.snapshot(f, b"real\n", "save"))
+    # the prune that follows a store's first snapshot runs on the writer thread: wait for it,
+    # or it may take the forged (ancient) rows the caller is about to insert
+    h._writer.submit(lambda: None).result(timeout=30)  # pyright: ignore[reportPrivateUsage]
     con = sqlite3.connect(local_index(proj), isolation_level=None)
     return h, f, con
 
