@@ -170,13 +170,21 @@ a checkpoint would be **listed by the review on its own** and offers *revert*, a
   the session signer (`LocalState.signer`, key in the data folder). A file there that does
   not verify — unsigned, another installation's, edited — is **ignored**: never listed, never
   changed, moved or deleted (not even by pruning). Without a usable key the checkpoint goes
-  to the data folder.
+  to the data folder. The signed body includes a context string (`SIGN_CONTEXT`, not stored
+  in the file), so a signature the same key made for other state (a session) never verifies
+  as a checkpoint.
+* **Bounded.** A checkpoint file in a project folder is read only up to 4 MiB
+  (`PROJECT_DOC_BYTES`; a bigger one of ours is written to the data folder instead). A
+  listing looks at the newest 2000 names and reads at most 64 MiB per place
+  (`LOAD_SCAN_FILES` / `LOAD_SCAN_BYTES`); only files that verify count toward the 200 loaded
+  ones (`LOAD_MAX_FILES`), so newer junk cannot push ours out unless it exceeds those bounds.
 * **Checked anyway** (`from_doc`): format and version, id pattern (and file name = id), the
   root must be the project's (`file_key`), every file path inside it
   (`history_policy.safe_entry_path`: no `..`, UNC / device spelling, drive switch), kinds /
   `where` from the known sets and consistent, digests / oids / snapshot ids by pattern, git
   paths as safe relative parts, the repository root must contain or lie in the project, sizes
-  and counts bounded (16 MiB per file, at most 200 files per place, `MAX_FILES` records, 5000
+  and counts bounded (16 MiB per file in the data folder, 4 MiB in a project, at most
+  200 files per place, `MAX_FILES` records, 5000
   git paths, label 200 / reason 256 characters). Anything off: the whole file is ignored.
 * **Bytes are verified**: `pre_image_bytes` returns bytes only when their SHA-256 equals the
   recorded digest (a replaced history store or git object cannot change what is restored). A

@@ -84,8 +84,18 @@ CAPTURE_MAX_BYTES = 32 * 1024 * 1024
 HASH_LIMIT = 256 * 1024 * 1024
 #: a checkpoint file bigger than this is not read
 MAX_DOC_BYTES = 16 * 1024 * 1024
-#: checkpoint files read per place and project (the newest ones)
+#: ... in the project folder (anyone can put files there); a bigger one is written to the
+#: data folder instead
+PROJECT_DOC_BYTES = 4 * 1024 * 1024
+#: checkpoints loaded per place and project (the newest ones that verify)
 LOAD_MAX_FILES = 200
+#: work bound of one listing: files looked at and bytes read (a project folder full of
+#: files that do not verify cannot stall the load; they never count as loaded ones)
+LOAD_SCAN_FILES = 2000
+LOAD_SCAN_BYTES = 64 * 1024 * 1024
+#: mixed into the signed body: a signature of another kind of state never verifies here
+SIGN_CONTEXT_KEY = "u3k-sign-context"
+SIGN_CONTEXT = "untitled3000 agent-changes checkpoint v1"
 STATUS_TIMEOUT = 30.0
 #: a git blob bigger than this is not read as a pre-image (unknown, with a reason)
 GIT_BLOB_LIMIT = 32 * 1024 * 1024
@@ -408,10 +418,21 @@ class AgentChanges:
             places.append((proj, True))
         places.append((self._data_dir(root), False))
         for folder, foreign in places:
+            loaded, budget = 0, LOAD_SCAN_BYTES
             for f in self._listing(folder):
+                if loaded >= LOAD_MAX_FILES or budget <= 0:
+                    break
+                try:
+                    size = f.lstat().st_size
+                except OSError:
+                    continue
+                budget -= size
+                if size > (PROJECT_DOC_BYTES if foreign else MAX_DOC_BYTES) or budget < 0:
+                    continue
                 data = self._read_doc(f, root, foreign=foreign)
                 if data is None or f.stem != data.checkpoint.id:
                     continue
+                loaded += 1
                 cur = found.get(data.checkpoint.id)
                 if cur is None:
                     found[data.checkpoint.id] = (data, [f])
@@ -428,7 +449,7 @@ class AgentChanges:
             return []
         ids = [n[:-5] for n in names if n.endswith(".json") and ac.valid_checkpoint_id(n[:-5])]
         ids.sort(key=lambda i: (ac.id_time(i), i), reverse=True)
-        return [folder / f"{i}.json" for i in ids[:LOAD_MAX_FILES]]
+        return [folder / f"{i}.json" for i in ids[:LOAD_SCAN_FILES]]
 
     def _read_doc(self, f: Path, root: str, *, foreign: bool) -> CheckpointData | None:
         """A checkpoint file. ``foreign`` (in the project folder): no link / junction, and
@@ -436,11 +457,14 @@ class AgentChanges:
         if foreign and self._is_redirected(f):
             log.warning("agent changes: %s is a link or junction: ignored", f)
             return None
-        doc = load_json(f, max_bytes=MAX_DOC_BYTES, max_depth=8, on_bad=_log_bad)
+        limit = PROJECT_DOC_BYTES if foreign else MAX_DOC_BYTES
+        doc = load_json(f, max_bytes=limit, max_depth=8, on_bad=_log_bad)
         if doc is None:
             return None
         if foreign and (
-            self._local is None or not isinstance(doc, dict) or not self._local.signer.verify(doc)  # pyright: ignore[reportUnknownArgumentType]
+            self._local is None
+            or not isinstance(doc, dict)
+            or not self._local.signer.verify({**doc, SIGN_CONTEXT_KEY: SIGN_CONTEXT})  # pyright: ignore[reportUnknownArgumentType]
         ):
             log.info("agent changes: %s was not written by this editor: ignored", f)
             return None
@@ -493,14 +517,15 @@ class AgentChanges:
         target: Path | None = None
         proj = self._project_dir(root, writing=True)
         if proj is not None and self._local is not None:
-            sig = self._local.signer.sign(doc)
-            if sig is not None:
+            sig = self._local.signer.sign({**doc, SIGN_CONTEXT_KEY: SIGN_CONTEXT})
+            body = _dump({**doc, SIGNATURE_KEY: sig}) if sig is not None else b""
+            if sig is not None and len(body) <= PROJECT_DOC_BYTES:
                 f = proj / name
                 try:
                     self._local.ensure(Path(root), AGENT_CHANGES_DIR)
                     if self._is_redirected(f):
                         raise OSError(f"{f} is a link or junction: not written")
-                    atomic_write_bytes(f, _dump({**doc, SIGNATURE_KEY: sig}))
+                    atomic_write_bytes(f, body)
                     target = f
                 except OSError as e:
                     # the project folder cannot be written: the data folder from now on

@@ -695,7 +695,7 @@ def test_oversized_and_linked_checkpoint_files_are_not_read(
     e = Env(tmp_path, proj)
     big = run(e.svc.new_checkpoint(proj, label="x" * 150))
     run(e.svc.flush())
-    monkeypatch.setattr(svc_mod, "MAX_DOC_BYTES", 100)
+    monkeypatch.setattr(svc_mod, "PROJECT_DOC_BYTES", 100)
     e.restart()
     assert run(e.svc.checkpoints(proj)) == []
     monkeypatch.undo()
@@ -705,6 +705,49 @@ def test_oversized_and_linked_checkpoint_files_are_not_read(
     # a link on the way to the folder: the project's folder is not used at all
     e3 = Env(tmp_path, proj, is_redirected=lambda p: Path(p) == e.project_dir)
     assert run(e3.svc.checkpoints(proj)) == []
+
+
+def test_a_checkpoint_too_big_for_the_project_folder_goes_to_the_data_folder(
+    tmp_path: Path, proj: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(svc_mod, "PROJECT_DOC_BYTES", 100)
+    e = Env(tmp_path, proj)
+    cp = run(e.svc.new_checkpoint(proj, label="x" * 150))
+    run(e.svc.flush())
+    assert not (e.project_dir / f"{cp.id}.json").exists()
+    assert (e.data_dir / project_id(str(proj)) / f"{cp.id}.json").is_file()
+    e.restart()
+    assert [c.id for c in run(e.svc.checkpoints(proj))] == [cp.id]
+
+
+def test_files_that_do_not_verify_cannot_displace_ours(
+    tmp_path: Path, proj: Path, env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(svc_mod, "LOAD_MAX_FILES", 2)
+    ours = run(env.svc.new_checkpoint(proj))
+    run(env.svc.flush())
+    for i in range(5):  # newer than ours, never verify
+        junk = f"cp-{ours.time_ms + 1000 + i}-{i:012x}"
+        (env.project_dir / f"{junk}.json").write_text(json.dumps(_forged(env, proj, junk)))
+    env.restart()
+    assert [c.id for c in run(env.svc.checkpoints(proj))] == [ours.id]
+    # the work of one listing is bounded: with room for only the junk, ours is not reached
+    monkeypatch.setattr(svc_mod, "LOAD_SCAN_FILES", 5)
+    env.restart()
+    assert run(env.svc.checkpoints(proj)) == []
+
+
+def test_a_signature_without_the_checkpoint_context_does_not_verify(proj: Path, env: Env) -> None:
+    ours = run(env.svc.new_checkpoint(proj))
+    run(env.svc.flush())
+    f = env.project_dir / f"{ours.id}.json"
+    doc = json.loads(f.read_text("utf-8"))
+    doc[ps.SIGNATURE_KEY] = env.state.signer.sign(  # same key, signed as other state
+        {k: v for k, v in doc.items() if k != ps.SIGNATURE_KEY}
+    )
+    f.write_text(json.dumps(doc))
+    env.restart()
+    assert run(env.svc.checkpoints(proj)) == []
 
 
 def test_a_pre_image_gone_from_history_is_still_compared(env: Env, proj: Path) -> None:
