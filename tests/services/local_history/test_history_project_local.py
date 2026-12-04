@@ -624,3 +624,76 @@ def test_versions_of_a_wsl_project_are_readable(tmp_path: Path) -> None:
     rid = s.row_id(sid)
     assert rid is not None and s.read(rid) == b"one\n"
     assert [x.path for x in s.files()] == [f]
+
+
+UNC_ROOT = r"\\wsl.localhost\Ubuntu-22.04\home\me\crates"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="WSL paths are Windows paths")
+def test_network_root_never_gets_a_project_store(
+    tmp_path: Path, data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r"""A UNC / WSL root keeps its history in the data folder: no store is built in the
+    project, whatever the drive type says; versions written there by 0.8.0's fallback are
+    listed as before."""
+    from untitled3000.services.local_history import service as service_mod
+
+    f = UNC_ROOT + r"\src\a.py"
+    old = LocalHistory(data, roots=lambda: [UNC_ROOT])  # 0.8.0 fallback: data folder
+    s1 = run(old.snapshot(f, b"v1\n", "save"))
+    assert s1 and not s1.partition(":")[0].endswith(LOCAL_SUFFIX)
+
+    built: list[Path] = []
+    real = service_mod.ProjectStore
+
+    def spy(directory: Path, *a: Any, **kw: Any) -> Any:
+        built.append(directory)
+        return real(directory, *a, **kw)
+
+    monkeypatch.setattr(service_mod, "ProjectStore", spy)
+    h = LocalHistory(data, roots=lambda: [UNC_ROOT], local_state=state(tmp_path))
+    s2 = run(h.snapshot(f, b"v2\n", "save"))
+    assert s2 and not s2.partition(":")[0].endswith(LOCAL_SUFFIX)
+    t = run(h.timeline(f))
+    assert [run(h.read(e.id)) for e in t] == [b"v2\n", b"v1\n"]
+    assert run(h.latest(f)) is not None
+    assert built and all(d.is_relative_to(data) for d in built)
+
+
+def test_history_dir_is_none_for_network_roots(tmp_path: Path) -> None:
+    st = state(tmp_path)
+    for root in (r"\\srv\share\p", r"\\wsl$\Ubuntu\home\p", "//srv/share/p"):
+        assert st.history_dir(Path(root), writing=True) is None
+        assert st.history_dir(Path(root), writing=False) is None
+
+
+def test_failed_read_is_not_repeated(
+    tmp_path: Path, proj: Path, data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = proj / "a.py"
+    first = run(make(data, proj, state(tmp_path)).snapshot(f, b"one\n", "save"))
+    assert first and local_index(proj).is_file()
+    h = make(data, proj, state(tmp_path))
+    opened: list[str] = []
+    real_open = store_mod.ProjectStore._open
+
+    def locked(self: store_mod.ProjectStore) -> Any:
+        if self.untrusted:
+            opened.append(self.id)
+            raise sqlite3.OperationalError("database is locked")
+        return real_open(self)
+
+    monkeypatch.setattr(store_mod.ProjectStore, "_open", locked)
+    assert run(h.timeline(f)) == []
+    n = len(opened)
+    assert n >= 1
+    start = time.monotonic()
+    for _ in range(3):
+        assert run(h.timeline(f)) == []
+        assert run(h.latest(f)) is None
+    assert len(opened) == n and time.monotonic() - start < 2
+    # writes go to the data folder from now on, without touching the project store either
+    sid = run(h.snapshot(f, b"two\n", "save"))
+    assert sid and not sid.partition(":")[0].endswith(LOCAL_SUFFIX)
+    assert len(opened) == n
+    assert [run(h.read(e.id)) for e in run(h.timeline(f))] == [b"two\n"]

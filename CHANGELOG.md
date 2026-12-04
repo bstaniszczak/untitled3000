@@ -52,6 +52,14 @@ minor versions may still change settings, commands and the plugin API.
   keeps drawn effects and shaking off regardless.
 
 ### Fixed
+- **Local history of projects on WSL / network paths.** Listing a file's local history
+  took several seconds (every time) for a project opened through a WSL or network path
+  (`\\wsl.localhost\...`, `\\server\share\...`), and such projects got an empty `index.db`
+  in `.untitled/local/history/`. Their versions now live in the user data folder
+  (`<data>/history/<project-id>/`, where 0.8.0 already put them after a delay; nothing
+  moves, existing versions are listed as before) and the project folder is not touched; an
+  empty `index.db` left by 0.8.0 is ignored (you can delete it). A project store that
+  fails to read in a run (e.g. on a mapped network drive) is not tried again in that run.
 - **Dragging in the minimap scrolls smoothly.** The editor's position now follows the mouse
   proportionally along the minimap (as in Sublime Text) instead of jumping to the line under
   the pointer, which moved dozens of lines per pixel in long files. Pressing inside the

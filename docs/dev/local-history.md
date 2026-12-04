@@ -30,7 +30,18 @@ network shares, drive roots, the home folder, read-only folders). Before a write
 project store cannot be written (`OSError` from `ensure`, or the store's `write_error` after
 a failed `snapshot`: unwritable folder, newer schema, oversized
 index) `LocalState.failed(root)` logs once and *that* snapshot and every later one of the
-project go to the data folder. **The on-disk format is the same in both places** (no
+project go to the data folder. **Network roots** (`paths.is_unc_path` on the root string:
+`\\server\share`, `\\wsl.localhost\...`, `\\wsl$\...`, `\\?\UNC\...`; pure, no file system
+access) never get a project store: `LocalState.history_dir` returns None for reading and
+writing, so nothing is opened, created or waited for (SQLite cannot lock files on SMB / 9P
+shares: every call ended in `database is locked` after the 5 s busy timeout, leaving a
+0-byte `index.db`); an `index.db` already there is never opened or deleted. This is the
+history only: the agent-changes checkpoints (JSON files, `store_dir`) still live in WSL
+projects. A **read** that fails with an SQLite `OperationalError` (not a corrupt index,
+which has its own flow) reaches `LocalState.failed(root, error, reading=True)` through
+`ProjectStore(on_read_error=...)`, and `history_dir` returns None for a root that failed in
+this run, reading included: a mapped network drive costs one timeout per run, not one per
+list. **The on-disk format is the same in both places** (no
 migration, no format change): the project store only has another folder and another store id
 (`<project-id>-p`, so ids of the two places never clash: `LOCAL_SUFFIX`).
 
@@ -39,8 +50,9 @@ that has an index for the file's project (the project's first, the data folder's
 has an `index.db`) and merges: `history_policy.merge_newest_first` sorts by time, newest
 first, and drops an entry of a later place with the same `(time_ms, blob)` as one of an
 earlier place (the same version recorded twice). The project's place is read even after a
-write failure (versions recorded before stay visible) but not when it is a link / junction
-or the project is not eligible; reading never creates a folder. A snapshot id of the project
+write failure that left the store working (e.g. a full disk: versions recorded before stay
+visible) but not after a failure that made it unreadable (`database is locked`, see above),
+a network root, a link / junction or a project that is not eligible; reading never creates a folder. A snapshot id of the project
 place resolves through the open project roots (`<project-id>-p:<row>`), so an id of a project
 that is not open is unknown (`None`). `prune()` / `stats()` cover every data-folder store and
 the project stores of the open projects.
