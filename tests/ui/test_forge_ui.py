@@ -1577,3 +1577,31 @@ def test_gitlab_diff_tab_old_new_and_range(u3k, tmp_path: Path, dlg: Dlg) -> Non
     (call,) = wait_calls(fake, f"PUT {GL}/3/discussions/D2")
     assert call["body"] == {"resolved": True}
     view.SetSavePoint()
+
+
+def test_pane_spinner_and_loading_row(u3k, tmp_path: Path) -> None:
+    from untitled3000.ui.forge import model as fmodel
+
+    r, fake = github(tmp_path)
+    loaded(u3k, r, gh=fake)
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built and pane.rows, timeout=TIMEOUT)
+    assert pump(lambda: not pane.loads.busy, timeout=TIMEOUT)  # idle: no spinner, no timer
+    assert pane._timer is not None and not pane._timer.IsRunning()
+    # a filter not loaded before: the table says "Loading..." in a placeholder row
+    pane.set_filter("closed")
+    assert pane.loads.list_filter == "closed"
+    assert any(t.endswith("Loading…") for t in pane.list_texts())
+    assert pump(lambda: not pane.loads.busy, timeout=TIMEOUT)
+    assert not any(t.endswith("Loading…") for t in pane.list_texts())
+    # activating a row: its first column spins, the symbol comes back when loaded
+    pane.set_filter("open")
+    assert pump(lambda: pane.rows, timeout=TIMEOUT)
+    pane.load_details(8)
+    assert pane.loads.details_number == 8
+    row = next(i for i, (n, _, _) in enumerate(pane._row_info) if n == 8)
+    assert pane.list.GetItemText(row, 0).startswith(tuple(fmodel.SPINNER_FRAMES))
+    assert pump(lambda: not pane.loads.busy, timeout=TIMEOUT)
+    assert not pane.list.GetItemText(row, 0).startswith(tuple(fmodel.SPINNER_FRAMES))
+    assert not pane._timer.IsRunning()

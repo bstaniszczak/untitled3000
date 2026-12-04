@@ -96,6 +96,63 @@ def filter_label(name: str) -> str:
     return next((label for f, label in FILTERS if f == name), name)
 
 
+SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")  # first column while loading
+
+
+class LoadTracker:
+    """What the pane is loading, for its spinner (wx-free). Every ``start_*`` returns a
+    token; ``finish_*(token)`` clears the state only when that token is still the latest,
+    so a stale completion never clears a newer request's spinner."""
+
+    def __init__(self) -> None:
+        self._seq = 0
+        self.details_number: int | None = None  # the request whose content loads
+        self._details_token = 0
+        self.list_filter: str | None = None  # the filter whose list loads
+        self._list_token = 0
+
+    def _next(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def start_details(self, number: int) -> int:
+        self.details_number = number
+        self._details_token = self._next()
+        return self._details_token
+
+    def finish_details(self, token: int) -> bool:
+        """True when ``token`` was the latest load (the spinner stops)."""
+        if token != self._details_token or self.details_number is None:
+            return False
+        self.details_number = None
+        return True
+
+    def start_list(self, filter: str) -> int:
+        self.list_filter = filter
+        self._list_token = self._next()
+        return self._list_token
+
+    def finish_list(self, token: int) -> bool:
+        if token != self._list_token or self.list_filter is None:
+            return False
+        self.list_filter = None
+        return True
+
+    def clear(self) -> None:
+        """Everything in flight belongs to something else now (another repository)."""
+        self._details_token = self._list_token = self._next()
+        self.details_number = self.list_filter = None
+
+    @property
+    def busy(self) -> bool:
+        return self.details_number is not None or self.list_filter is not None
+
+
+def spinner_text(frame: int, rest: str) -> str:
+    """First-column text of a loading row: the spinner glyph in place of the symbol."""
+    return f"{SPINNER_FRAMES[frame % len(SPINNER_FRAMES)]} {rest}"
+
+
 def list_note(
     kind: str | None,
     filter: str,

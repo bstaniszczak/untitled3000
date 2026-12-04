@@ -386,6 +386,7 @@ What the marks and status texts of code review mean, by where you see them.
 | **◆** before the number, bold | **waiting for your review** (see [Review requests waiting for you](#review-requests-waiting-for-you)); these come right after the ● row |
 | `[draft]`, `[merged]`, `[closed]` after the title | a draft, or not open any more |
 | *Loading…* | the first load of this filter; nothing to show yet |
+| spinner instead of the mark | that request is loading (details, discussion, files); the mark returns when it is loaded |
 | *Updating…* | the rows are the last answer for this filter, the fresh one is on its way |
 | *Could not load “Filter”: why* + **Retry** | loading failed (the reason in the error colour, with the CLI's hint); the list stays empty, Retry loads it again |
 | *No pull requests match “Filter”.* | the answer was empty (*Waiting for my review*: *No pull requests of this repository are waiting for your review.*) |
