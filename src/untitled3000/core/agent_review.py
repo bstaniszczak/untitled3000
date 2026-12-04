@@ -40,6 +40,11 @@ HISTORY_OFF = "Local history is off: revert is limited (the content before a cha
 HISTORY_OFF += "in memory only, until the editor closes)."
 REVERT_NOTHING = "nothing to revert"
 DISABLED = "The agent changes review is off (setting agent_changes.enabled)."
+SCAN_INCOMPLETE = (
+    "This folder sends no file events (WSL, a network share): changed files are looked for "
+    "when the list refreshes and when Claude Code finishes a turn, and that search stopped "
+    "early (time limit or too many files). The list may be incomplete."
+)
 
 #: the pane's actions (page buttons / context menu); each is also a command
 ACTIONS = ("accept_file", "revert_file", "accept_all", "revert_all", "new_checkpoint", "refresh")
@@ -218,6 +223,7 @@ def notes(
     truncated: bool,
     history_enabled: bool,
     max_files: int = MAX_FILES,
+    scan_incomplete: bool = False,
 ) -> list[str]:
     out: list[str] = []
     if not enabled:
@@ -227,9 +233,24 @@ def notes(
         return out
     if truncated:
         out.append(f"More than {max_files} files changed: only the first {max_files} are listed.")
+    if scan_incomplete:
+        out.append(SCAN_INCOMPLETE)
     if not history_enabled:
         out.append(HISTORY_OFF)
     return out
+
+
+def scan_incomplete(checkpoints: Sequence[Checkpoint], chosen: str, cut: Iterable[str]) -> bool:
+    """The list since checkpoint ``chosen`` may miss files: a scan of an unwatched project
+    stopped early for it or for a newer one (``checkpoints`` newest first; their ranges
+    together make the list)."""
+    cut_ids = set(cut)
+    for cp in checkpoints:
+        if cp.id in cut_ids:
+            return True
+        if cp.id == chosen:
+            break
+    return False
 
 
 def delete_question(n: int) -> str:
@@ -334,6 +355,7 @@ class PaneModel:
     selected_cp: str | None = None  # None: the newest
     rows: list[FileRow] = field(default_factory=lambda: [])
     truncated: bool = False
+    scan_incomplete: bool = False  # an unwatched project's scan stopped early
     history_enabled: bool = True
     loaded: bool = False  # the first listing arrived
     busy: str = ""  # what runs now ("" = nothing)
@@ -398,6 +420,7 @@ class PaneModel:
                 has_checkpoint=cp is not None,
                 truncated=self.truncated,
                 history_enabled=self.history_enabled,
+                scan_incomplete=self.scan_incomplete,
             ),
             "busy": self.busy,
             "loaded": self.loaded,

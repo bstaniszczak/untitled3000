@@ -104,16 +104,34 @@ class AgentReview:
             return
         self._gen += 1
         gen = self._gen
+        store, chosen, fallback = self.store, self.model.selected_cp, self.fallback()
+        # a project without tree events: look for changed files first (noted before listing)
+        scan = self.hooks.unwatched_scan(root)
+
+        async def listing() -> tuple[work.ScanOutcome | None, Any]:
+            outcome: work.ScanOutcome | None = None
+            if scan is not None:
+                try:
+                    outcome = await work.scan_and_note(store, root, scan)
+                except Exception:
+                    log.exception("agent changes: looking for changed files failed")
+            return outcome, await work.list_rows(store, root, chosen, fallback)
 
         def listed(result: Any) -> None:
+            outcome, (cps, cs, rows) = result
+            if outcome is not None:
+                self.hooks.scanned(outcome)
             if gen != self._gen or not self.frame:
                 return
-            cps, cs, rows = result
             self.model.set_checkpoints(cps)
             self.model.set_rows(
                 rows,
                 truncated=bool(cs and cs.truncated),
                 history_enabled=cs.history_enabled if cs else self.store.history_enabled,
+            )
+            cp = self.model.checkpoint
+            self.model.scan_incomplete = cp is not None and ar.scan_incomplete(
+                cps, cp.id, self.hooks.scan_cut
             )
             self.changeset = cs
             self.by_key = {path_key(c.path): c for c in (cs.changes if cs else ())}
@@ -124,7 +142,7 @@ class AgentReview:
         run_async(
             self.app.runtime,
             self.app.dispatcher,
-            work.list_rows(self.store, root, self.model.selected_cp, self.fallback()),
+            listing(),
             on_done=listed,
             on_error=self._failed("listing the changes"),
         )

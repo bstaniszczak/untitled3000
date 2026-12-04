@@ -345,6 +345,20 @@ class AgentChanges:
             log.exception("agent changes: reading the history limits failed")
             return False
 
+    @property
+    def max_files(self) -> int:
+        """Files one checkpoint tracks (beyond: ``ChangeSet.truncated``)."""
+        return self._max_files
+
+    @property
+    def history_exclude(self) -> tuple[str, ...]:
+        """``history.exclude``: the paths the review never tracks (gitignore-style)."""
+        try:
+            return tuple(self.history.limits().exclude)
+        except Exception:
+            log.exception("agent changes: reading the history limits failed")
+            return ()
+
     # ------------------------------------------------------------------ plumbing
 
     async def _w[T](self, fn: Callable[[], T]) -> T:
@@ -1068,10 +1082,17 @@ class AgentChanges:
                 if not chain.items:
                     return
                 data = chain.items[-1]
+                overflow = data.overflow
+                changed = False
                 for p in paths:
                     if ac.tracked_rel(p, root, spec) is not None:
-                        data.note(ac.file_key(p), p, self._max_files)
-            self._mark(data.checkpoint.id)
+                        key = ac.file_key(p)
+                        before = data.files.get(key)
+                        data.note(key, p, self._max_files)
+                        changed = changed or data.files.get(key) is not before
+                changed = changed or data.overflow != overflow
+            if changed:  # a file noted again (a scan finds it every time) writes nothing
+                self._mark(data.checkpoint.id)
         except Exception:
             log.exception("agent changes: noting a change failed")
 
