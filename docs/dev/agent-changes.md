@@ -342,12 +342,21 @@ newest checkpoint are noted exactly like watcher events. A watched project never
 
 * **When** (`AgentHooks.unwatched_scan`; `core.agent_scan.needs_scan`): before the
   turn-end checkpoint (`work.checkpoint_after_scan`: scan, `note_changed`, then
-  `new_checkpoint` — the notes are queued on the store's FIFO writer first, so they belong
-  to the checkpoint that was the newest, the prompt one; when a newer checkpoint, the next
-  prompt's, appeared during the scan, the turn-end checkpoint is not taken, it would fall in
-  the next turn) and when the pane lists the changes (`refresh_now`: `work.scan_and_note`
+  `new_checkpoint` — the notes are queued on the store's FIFO writer first; when a newer
+  checkpoint, the next prompt's, appeared during the scan, the turn-end checkpoint is not
+  taken, it would fall in the next turn) and when the pane lists the changes (`refresh_now`: `work.scan_and_note`
   before `list_rows`, only while the pane is shown, like every refresh). No timer. Not
   before a prompt or a manual checkpoint (the prompt gate must stay fast).
+* **Which checkpoint**: the notes go to the checkpoint the scan was *for* — the newest when
+  it began (`note_changed(..., checkpoint_id=…)`; pruned meanwhile: the newest). A file the
+  agent changed after a checkpoint taken during the scan is found by the next scan, since
+  that one. The watcher keeps noting against the newest.
+* **One scan per project at a time** (`scan.ScanGate`): a request while one runs waits for
+  it — the same start time gets its result, another one runs after it. Every scan is
+  bounded, so a waiter is too. The walk and the ignore filter run on the scans' own daemon
+  threads (`scan.pool()`, 4), awaited at most their budget + 10 s; a share that hangs inside
+  one call keeps that thread, and the project starts no second one until it ends (the scan
+  answers "incomplete" meanwhile) — the loop's default executor and the exit are never held.
 * **The same rule as the watcher**: only while `should_note` holds — the review on, a
   Claude Code session of *this* project connected; the checkpoint is the scan's own start
   (the newest; none = no scan). Results go through the index's ignore rule
@@ -358,28 +367,34 @@ newest checkpoint are noted exactly like watcher events. A watched project never
   inside the distribution — `wsl_command` (the git runner's wrapper: `cd`, own session,
   killed with `wsl.exe`) with the constant script `core.agent_scan.FIND_SCRIPT` (`date
   +%s%N`, then `exec find "$@"`): the project's path travels only as the `cd` argument,
-  names never pass a shell. `find . ( -name .git -o … -o -path */.untitled/local ) -prune -o
-  -type f -mmin -N -printf '%T@\t%p\0'` — pruned: the built-in names, `.untitled/local` and
+  names never pass a shell. `find . -xdev -ignore_readdir_race ( -name .git -o … -o -path
+  */.untitled/local ) -prune -o -type f -mmin -N -printf '%T@\t%p\0'` — `-xdev`: a mount
+  point inside the project (`/mnt/c`, `/proc`) is not walked; pruned: the built-in names, `.untitled/local` and
   the bare names of the project's `exclude` and `history.exclude` (`node_modules`,
   `.venv/` …, `prune_names`); `-mmin` (the checkpoint's age + 5 min, in the distribution's
   own clock) is only a pre-filter. Capped: 15 s, 8 MiB of output, 50 000 records. When
-  `wsl.exe` or `find` cannot be used (no WSL, a `find` without `-printf`, exit codes other
-  than 0 / 1-with-only-"Permission denied"), or the project is no WSL path: a walk
+  `wsl.exe` or `find` cannot be used (no WSL, a `find` without `-printf`, an exit code
+  other than 0, or 1 unless the clock line came and stderr holds only "Permission denied" /
+  "No such file or directory" lines — files the agent removed while find ran), or the project is no WSL path: a walk
   (`os.scandir` on a worker thread, links not followed, the same pruning plus every folder
   the index ignores), at most 100 000 entries and 5 s. Names a Windows path cannot hold
-  (`\ : * ? " < > |`, control characters) or that are no UTF-8 are skipped (logged).
+  (`\ : * ? " < > |`, control characters) or that are no UTF-8 are skipped (logged); text
+  before the clock line or a record (a `wsl.exe` warning) is dropped without losing either.
 * **The clock** (`core.agent_scan.threshold_ns`): checkpoint times are the editor's clock,
   file times the file system's (the WSL VM's clock can drift from Windows'). For WSL the
   scan's first line is the distribution's clock; the offset = that clock − the editor's
   clock **when the line arrived** — any delay makes the offset smaller and the threshold
   earlier: more files, never fewer. A file counts when its mtime > checkpoint + offset −
   50 ms (`SLACK_MS`: Linux stamps files with the coarse timer tick, a write right after the
-  checkpoint can carry a time a few ms before it). A network share's clock is not measured:
-  offset 0 and 2 s slack (`UNMEASURED_SLACK_MS`); a local disk (`force_polling`): offset 0,
-  50 ms. So a file changed more than the slack before the checkpoint is not reported; one
+  checkpoint can carry a time a few ms before it). A clock that is not measured — a
+  network share, a mapped network drive (`classify_path` "remote"), WSL when `find` could
+  not run or printed no clock — gets offset 0 and 2 s slack (`UNMEASURED_SLACK_MS`); a local
+  disk (`force_polling`, a failed watch): offset 0, 50 ms. So a file changed more than the slack before the checkpoint is not reported; one
   changed just before it can be (then its pre-image usually resolves to the same content —
   e.g. a `save` version — and it is not listed). A clock correction of the VM between the
-  change and the scan can still hide a change (rare).
+  change and the scan can still hide a change (rare). A file moved or copied with its old
+  modification time kept (`mv`, `cp -p`, unpacking an archive) is not found, nor is a
+  deletion.
 * **Incomplete**: a bound hit (time, output, records, entries, `max_files`) or a failure
   gives `complete` False: the checkpoint id goes to `AgentHooks.scan_cut` (in memory; a
   later complete scan of the same checkpoint removes it) and the pane says the list may be
