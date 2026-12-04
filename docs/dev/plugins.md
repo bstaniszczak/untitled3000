@@ -1320,7 +1320,9 @@ in every tab of every window:
     jump, a click elsewhere) and, with more than 8 carets typing together, each key.
     Then the edit is queued. At most 256 edits per tab wait for one delivery; a
     burst beyond that (a plugin's replace-all of thousands of ranges) delivers the first
-    256. A handler that raises is reported in the plugin's log and does not affect the
+    256, and the last of them has `edit.dropped` = how many were left out (otherwise 0). After
+    `dropped > 0` anything you derived from the stream is wrong: read `view.text()` again
+    (and `text_changed` follows as usual). A handler that raises is reported in the plugin's log and does not affect the
     others or typing; a slow one delays the following events and the UI, like any handler
     on the GUI thread — keep it quick.
 

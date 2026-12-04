@@ -388,13 +388,19 @@ class TextEdit:
       character, 1 for Enter or a delete that joins two lines; at least 1 for every edit
       that spans lines). Always >= 0; ``kind`` tells the direction.
     * ``origin``: ``"undo"`` / ``"redo"`` when the edit is Scintilla's undo / redo of an
-      earlier one, else ``"user"`` (typing, deleting, a command, a plugin's own edit)."""
+      earlier one, else ``"user"`` (typing, deleting, a command, a plugin's own edit).
+    * ``dropped``: normally 0. The editor delivers at most 256 edits of a tab per turn of the
+      event loop; when more came (a replace-all of thousands of matches), the edits beyond
+      the 256th are **not delivered** and the last delivered edit has ``dropped`` = how many
+      were left out. Anything you derived from the stream is then wrong: read the view's
+      text again (``view.text()``) instead of trusting it."""
 
     kind: EditKind
     pos: int
     length: int
     lines: int = 0
     origin: EditOrigin = "user"
+    dropped: int = 0
 
 
 @dataclass(frozen=True, slots=True)

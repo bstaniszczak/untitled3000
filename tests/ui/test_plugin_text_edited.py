@@ -240,3 +240,22 @@ def test_the_api_names() -> None:
     assert "text_edited" in api.EVENTS
     assert api.Event("x").edit is None
     assert "point_of" in api.View.__abstractmethods__
+
+
+def test_a_burst_beyond_the_cap_says_how_many_were_left_out(rig: Rig) -> None:
+    rig.events.listen("text_edited")
+    a, _b = rig.editors
+    for i in range(MAX_PENDING_EDITS + 50):
+        a.insert(i, "x")
+    rig.d.run_pending()
+    edits = [e for _n, e in rig.got]
+    assert len(edits) == MAX_PENDING_EDITS
+    assert [e.dropped for e in edits[:-1]] == [0] * (MAX_PENDING_EDITS - 1)
+    assert edits[-1].dropped == 50
+    a.insert(0, "y")  # the next delivery starts clean, with correct offsets
+    rig.d.run_pending()
+    last = rig.got[-1][1]
+    assert last.dropped == 0 and last.pos == 0
+    a.insert(5, "z")
+    rig.d.run_pending()
+    assert rig.got[-1][1].pos == 5

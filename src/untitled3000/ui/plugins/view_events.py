@@ -19,9 +19,10 @@ gets an extra ``EVT_STC_MODIFIED`` / ``EVT_STC_UPDATEUI`` handler that only note
   (``core/edit_offsets.py``: typing, backspace and each caret of a multi-caret edit count
   nothing; the first edit after listening starts or after a load, a jump to a new far place
   and more than 8 carets count the distance once per edit) and queues the edit; at most
-  :data:`MAX_PENDING_EDITS` edits
-  per tab wait for one delivery (a burst beyond that is dropped, only the first ones are
-  delivered). Not delivered for what the editor does to a whole document while loading it
+  :data:`MAX_PENDING_EDITS` edits per tab wait for one delivery (a burst beyond that is
+  dropped: only the first ones are delivered and the last of them carries
+  ``TextEdit.dropped``, the number left out). Not delivered for what the editor does to a
+  whole document while loading it
   (file load / reload / hot-exit restore / undo-history replay: ``journal_paused``); a
   plugin's own edits and the editor's commands are delivered. Large files are no exception
   (like the other two events). A handler that raises is isolated by the host's guard.
@@ -35,6 +36,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from typing import Any, Literal, NamedTuple
 
 from untitled3000 import api
@@ -66,12 +68,13 @@ class RawEdit(NamedTuple):
 class _Edits:
     """The ``text_edited`` state of one editor."""
 
-    __slots__ = ("ed", "offsets", "pending", "scheduled")
+    __slots__ = ("dropped", "ed", "offsets", "pending", "scheduled")
 
     def __init__(self, ed: Any) -> None:
         self.ed = ed
         self.offsets = EditOffsets()
         self.pending: list[api.TextEdit] = []
+        self.dropped = 0  # edits beyond MAX_PENDING_EDITS since the last delivery
         self.scheduled = False
 
 
@@ -346,6 +349,8 @@ class ViewEvents:
                 )
             )
             self._schedule_edits(st)
+        else:
+            st.dropped += 1
 
     def _schedule_edits(self, st: _Edits) -> None:
         if not st.scheduled:
@@ -355,6 +360,9 @@ class ViewEvents:
     def _edits_fire(self, st: _Edits) -> None:
         st.scheduled = False
         edits, st.pending = st.pending, []
+        dropped, st.dropped = st.dropped, 0
+        if dropped and edits:  # tell the plugin that the stream has a hole after this edit
+            edits[-1] = replace(edits[-1], dropped=dropped)
         if (
             self._emit_edit is None
             or not st.ed
