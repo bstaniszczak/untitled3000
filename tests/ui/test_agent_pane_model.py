@@ -324,3 +324,12 @@ def test_a_read_only_or_changed_tab_is_not_reverted_into() -> None:
         ar.CHANGED_WHILE_PLANNED
     )
     assert ar.buffer_refusal(read_only=False, planned_text="a", text_now="a") is None
+
+
+def test_accept_goes_to_the_checkpoint_the_changes_were_listed_against() -> None:
+    c = _change("/p/a.py")  # listed against CP
+    assert ar.accept_target(CP, CP, [c]) == (CP, "")
+    assert ar.accept_target(CP, CP2, [c]) == (None, ar.LIST_OUTDATED)  # the chooser moved on
+    other = Change("/p/b.py", "modified", _pre(), CP2.id)
+    assert ar.accept_target(CP, CP, [c, other]) == (None, ar.LIST_OUTDATED)
+    assert ar.accept_target(None, CP, [c])[0] is None

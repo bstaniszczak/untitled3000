@@ -263,6 +263,25 @@ def buffer_refusal(*, read_only: bool, planned_text: str, text_now: str) -> str 
     return None
 
 
+LIST_OUTDATED = "the list is being refreshed for another checkpoint: try again in a moment"
+
+
+def accept_target(
+    listed: Checkpoint | None, shown: Checkpoint | None, changes: Sequence[Change]
+) -> tuple[Checkpoint | None, str]:
+    """The checkpoint an accept stores its baselines in: the one the changes were listed
+    against — only while it is still the one the pane shows and every change belongs to it
+    (after the chooser changed or a hook took a checkpoint the list is outdated until the
+    next listing). ``(None, why)`` refuses."""
+    if listed is None or not changes:
+        return None, "nothing to accept"
+    if shown is None or shown.id != listed.id:
+        return None, LIST_OUTDATED
+    if any(c.checkpoint_id != listed.id for c in changes):
+        return None, LIST_OUTDATED
+    return listed, ""
+
+
 STALE_QUESTION = (
     "The content to restore comes from the local history and may be older than the "
     "checkpoint (edits made outside the editor are not in it). Revert anyway?"

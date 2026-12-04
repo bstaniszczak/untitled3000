@@ -303,9 +303,10 @@ class AgentReview:
         self.accept([change])
 
     def accept(self, changes: list[Change]) -> None:
-        cp = self.model.checkpoint
-        if cp is None or not changes:
-            self.frame.set_status_message("Agent changes: nothing to accept")
+        listed = self.changeset.checkpoint if self.changeset is not None else None
+        cp, why = ar.accept_target(listed, self.model.checkpoint, changes)
+        if cp is None:
+            self.frame.set_status_message(f"Agent changes: {why}")
             return
         self.model.busy = "Accepting…"
         self.push()
