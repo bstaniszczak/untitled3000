@@ -69,9 +69,12 @@ def apply_buffer_edit(
         if edit.base is not None and not same_text(current, edit.base):
             finish(ValueError(CHANGED))
             return
+        assert edit.text is not None
         view.replace_all_text(history_ui.text_for_buffer(edit.text, current))
         finish(None)
 
+    if edit.text is None:  # state-only: no buffer change, nothing to open or check
+        return finish(None)
     if not frame:
         return finish(RuntimeError("The window is closed"))
     timer = frame.app.dispatcher.call_later(

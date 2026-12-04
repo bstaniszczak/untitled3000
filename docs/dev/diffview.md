@@ -695,6 +695,14 @@ buffer that differs from `base` apart from line-ending kind, `replace_all_text` 
 step, no disk write; a 15 s timeout covers a failed open) → status message, `sync_buffer()`
 of the source if it has one (GUI thread), `refresh(keep=True)`. Exactly one `result`.
 
+**State-only results.** `BufferEdit.text = None` means "no buffer change": the host neither
+opens the file nor checks `base`; the controller only syncs the source, shows `message` and
+reloads. For a source whose verb changes its own state (accepting an agent's change just
+marks it accepted). **Names:** the controller looks a page op up as
+`self.ops.get(op) or self._handlers.get(op)`, so a `ReviewController`-style extra op with
+the same name *shadows* the generic row handler — a source's own ops must not reuse a
+`ROW_OPS` name.
+
 A second source implements, besides `DiffSource`: `async apply_rows(op, doc, loaded,
 rows) -> BufferEdit` (raise `ValueError` with a readable text), optionally `sync_buffer()`,
 and returns `caps(restore=True, ...)` from `load` (`sources.RowSource` documents the

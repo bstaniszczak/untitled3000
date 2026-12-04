@@ -67,6 +67,12 @@ def test_the_edit_replaces_the_buffer_when_the_base_matches() -> None:
     assert frame.view is not None and frame.view.text == "a\r\nB\r\n"  # the buffer's endings
 
 
+def test_a_state_only_edit_neither_opens_nor_checks() -> None:
+    frame = FakeFrame("typed\n")  # not open; its text differs from the base
+    out = run(frame, BufferEdit(Path("f.py"), None, "other\n", "accepted"))
+    assert out == ["done"] and frame.opens == 0 and frame.view is None
+
+
 def test_a_changed_buffer_is_refused() -> None:
     frame = FakeFrame("typed\n", opened=True)
     out = run(frame, BufferEdit(Path("f.py"), "x\n", "old\n", "m"))

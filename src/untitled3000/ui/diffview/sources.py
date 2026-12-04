@@ -142,7 +142,10 @@ class BufferEdit:
     ``message`` is what the status bar says after it was applied."""
 
     path: Path
-    text: str
+    #: the whole new text; None: a *state-only* result — the source changed its own state
+    #: (accept an agent's change: nothing to put in the buffer) and the host neither opens
+    #: the file nor checks ``base``, it only syncs the source and reloads the diff
+    text: str | None
     base: str | None
     message: str
 

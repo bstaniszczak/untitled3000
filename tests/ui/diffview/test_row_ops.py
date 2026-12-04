@@ -90,7 +90,8 @@ class Host:
             on_error(ValueError(CHANGED))
             return
         self.edits.append(edit)
-        self.buffer = edit.text
+        if edit.text is not None:
+            self.buffer = edit.text
         on_done()
 
     def style(
