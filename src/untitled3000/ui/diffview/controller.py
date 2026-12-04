@@ -38,9 +38,10 @@ from typing import TYPE_CHECKING, Any, Protocol
 from untitled3000.core import diffview as rules
 from untitled3000.core.async_bridge import Cancellable
 from untitled3000.core.diffdoc import DiffDocument, from_hunks, from_texts
+from untitled3000.core.hunk_restore import change_rows_in, hunk_rows
 
 if TYPE_CHECKING:
-    from untitled3000.ui.diffview.sources import DiffSource, Loaded
+    from untitled3000.ui.diffview.sources import BufferEdit, DiffSource, Loaded
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,18 @@ NAV_WHAT = ("change", "comment", "hunk")
 #: page messages that name rows / lines of the shown document: they carry the ``version``
 #: of the ``init`` they refer to and are refused for another one
 VERSIONED_OPS = frozenset(
-    {"stage", "unstage", "discard", "comment", "cursor", "selection", "menu", "open", "expandGap"}
+    {
+        "stage",
+        "unstage",
+        "discard",
+        "comment",
+        "cursor",
+        "selection",
+        "menu",
+        "open",
+        "expandGap",
+        *rules.ROW_OPS,
+    }
 )
 STALE = "The diff changed — try again"
 
@@ -108,6 +120,18 @@ class DiffHost(Protocol):
         ...
 
     def popup_menu(self, items: list[MenuItem], x: int, y: int) -> None: ...
+
+    def apply_buffer(
+        self,
+        edit: BufferEdit,
+        on_done: Callable[[], None],
+        on_error: Callable[[BaseException], None],
+    ) -> None:
+        """Make the file's editor buffer the text of ``edit`` — **on the GUI thread**, one
+        undo step, nothing written to disk; a file that is not open is opened first. Refused
+        (``on_error`` with a readable message) when the buffer is not the text the edit was
+        computed from or is a preview. Exactly one of the callbacks runs, on the GUI thread."""
+        ...
 
     def style(
         self,
@@ -248,6 +272,7 @@ class DiffController:
             "copy": self._on_copy,
             "status": self._on_status,
             "link": lambda _m: None,  # WebPage's navigation rules handle links
+            **dict.fromkeys(rules.ROW_OPS, self._on_row_op),
         }
 
     # -- titles ------------------------------------------------------------------------------
@@ -720,6 +745,95 @@ class DiffController:
 
         self.host.run(self.source.apply(op, selection, loaded.fd), done, failed, write=True)
 
+    # -- row operations (restore; later accept / revert) -------------------------------------
+    def _on_row_op(self, msg: dict[str, Any]) -> None:
+        op, req = msg["op"], msg.get("req")
+        n = len(self.doc.rows) if self.doc is not None else 0
+        if "rows" in msg:
+            rows = rules.rows_of(msg.get("rows"), n)
+            if rows is None:
+                self._fail(req, "No lines selected")
+                return
+            self.apply_rows(op, rows=rows, req=req)
+            return
+        hunk = msg.get("hunk")
+        if isinstance(hunk, bool) or not isinstance(hunk, int):
+            self._fail(req, "No hunk to " + op)
+            return
+        self.apply_rows(op, hunk=hunk, req=req)
+
+    def apply_selection(self, op: str) -> None:
+        """The commands (``history.restore_hunk``): the selected rows, else the hunk at the
+        cursor."""
+        doc = self.doc
+        if doc is None:
+            self.host.status("The diff is not loaded yet")
+        elif self.selection:
+            self.apply_rows(op, rows=self.selection)
+        elif self.cursor is not None and (h := rules.hunk_at_row(doc, self.cursor)) is not None:
+            self.apply_rows(op, hunk=h)
+        else:
+            self.host.status("Click a line of the hunk (or select lines) first")
+
+    def apply_rows(
+        self,
+        op: str,
+        *,
+        rows: list[int] | None = None,
+        hunk: int | None = None,
+        req: Any = None,
+    ) -> None:
+        """A row operation (``rules.ROW_OPS``) on ``rows`` or on a whole document hunk: the
+        source turns the change rows into a :class:`~.sources.BufferEdit` (async, off the GUI
+        thread), the host applies it to the buffer on the GUI thread, then the diff reloads
+        (``sync_buffer`` first, so the source sees the new buffer text)."""
+        doc, loaded = self.doc, self.loaded
+        if op not in rules.ROW_OPS:
+            self._fail(req, f"Unknown operation {op}")
+            return
+        if doc is None or loaded is None:
+            self._fail(req, "The diff is not loaded yet")
+            return
+        plan = getattr(self.source, "apply_rows", None)
+        if plan is None or not self.caps.get(op):
+            self._fail(req, f"Cannot {op} here")
+            return
+        if self.busy:
+            self._fail(req, "Still busy with the last operation")
+            return
+        if rows is None:
+            rows = list(hunk_rows(doc, -1 if hunk is None else hunk))
+        chosen = change_rows_in(doc, rows)
+        if not chosen:
+            self._fail(req, "No changed lines there")
+            return
+        _verb, busy, past = rules.ROW_OPS[op]
+        self.busy = True
+        self.send({"op": "busy", "text": busy})
+
+        def end(error: str | None, message: str = "") -> None:
+            self.busy = False
+            self.send({"op": "busy", "text": None})
+            self._result(req, error is None, error)
+            if error is None:
+                self.host.status(message or past)
+            elif req is None:
+                self.host.status(error)
+            self._sync_source()  # the buffer is what the new document is built from
+            self.refresh(keep=True)
+
+        def planned(edit: BufferEdit) -> None:
+            self.host.apply_buffer(
+                edit, lambda: end(None, edit.message), lambda exc: end(_short(exc))
+            )
+
+        self.host.run(plan(op, doc, loaded, chosen), planned, lambda exc: end(_short(exc)))
+
+    def _sync_source(self) -> None:
+        sync = getattr(self.source, "sync_buffer", None)
+        if sync is not None:
+            sync()
+
     # -- menu --------------------------------------------------------------------------------
     def _on_menu(self, msg: dict[str, Any]) -> None:
         x, y = msg.get("x"), msg.get("y")
@@ -740,15 +854,22 @@ class DiffController:
             return items
         sel = self.selection
         what = "Selected Lines" if sel else "Hunk"
+        h = None
         if sel:
             target = rules.selection_for(doc, rows=sel) if self.caps.get("lines") else None
+            changed = change_rows_in(doc, sel)
         else:
             h = rules.hunk_at_row(doc, self.cursor) if self.cursor is not None else None
             target = rules.selection_for(doc, hunk=h) if h is not None else None
+            changed = change_rows_in(doc, hunk_rows(doc, h)) if h is not None else []
         for op, label in (("stage", "Stage"), ("unstage", "Unstage"), ("discard", "Discard")):
             if self.caps.get(op):
                 fn = (lambda o=op: self.stage_selection(o)) if target is not None else None
                 items.append((f"{label} {what}" + ("…" if op == "discard" else ""), fn))
+        for op, (verb, _busy, _past) in rules.ROW_OPS.items():
+            if self.caps.get(op):
+                fn = (lambda o=op: self.apply_selection(o)) if changed else None
+                items.append((f"{verb} {what}", fn))
         for extra in self.menu_extras:
             items.extend(extra(sel))
         if items:

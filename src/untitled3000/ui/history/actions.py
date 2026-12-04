@@ -132,10 +132,12 @@ def open_diff(frame: MainFrame, path: Path, entry: Entry) -> None:
 
 
 def active_history_source(frame: MainFrame) -> Any:
-    """The ``HistoryVersion`` of the active diff tab, else None."""
+    """The ``HistoryVersion`` of the active diff tab (or of the active text tab that shows
+    its diff without the diff view), else None."""
     tab = diffview.active_tab(frame)
     if tab is None:
-        return None
+        view = frame.active_view()
+        return getattr(view, diffview.TEXT_SOURCE_ATTR, None) if view is not None else None
     src = tab.controller.source
     return src if getattr(src, "kind", "") == "history" else None
 
@@ -200,6 +202,76 @@ def restore_active_diff(frame: MainFrame) -> None:
         )
         return
     restore_version(frame, src.file, src.entry)
+
+
+def restore_hunk(frame: MainFrame) -> None:
+    """``history.restore_hunk``: the selected lines of the active history diff, else the hunk
+    at its cursor, are put back into the file's buffer (the generic row operation
+    ``restore`` of ``ui/diffview``: one undo step, nothing saved). In the text fallback
+    (no diff view) the hunk the caret is in."""
+    src = active_history_source(frame)
+    if src is None:
+        frame.set_status_message(
+            "Open a local history diff first (Local History: Show File History)"
+        )
+        return
+    tab = diffview.active_tab(frame)
+    if tab is not None:
+        tab.controller.apply_selection("restore")
+    else:
+        _restore_text_hunk(frame, src)
+
+
+def _restore_text_hunk(frame: MainFrame, src: Any) -> None:
+    """The text fallback: the hunk of the unified text the caret is in (``unified_text``
+    gives it the document's own hunk index and header, which is checked: the text may be
+    older than the buffer)."""
+    from untitled3000.core.diffdoc import from_texts
+    from untitled3000.core.hunk_restore import (
+        change_rows_in,
+        editor_lines,
+        hunk_header_index,
+        hunk_rows,
+    )
+    from untitled3000.ui.diffview.buffer_op import apply_buffer_edit
+
+    view = frame.active_view()
+    if view is None:
+        return
+    lines = editor_lines(view.get_text())  # numbered like GetCurrentLine(), unlike splitlines()
+    caret = view.GetCurrentLine()
+    index = hunk_header_index(lines, caret)
+    if index is None:
+        frame.set_status_message("Put the caret inside a hunk (below an @@ line) first")
+        return
+    header = next(x for x in reversed(lines[: caret + 1]) if x.startswith("@@ "))
+    src.sync_buffer()
+    app = frame.app
+    fallback = str(app.settings.get("files.fallback_encoding", "system") or "system")
+
+    async def plan() -> Any:
+        loaded = await src.load(encoding=None, fallback=fallback)
+        doc = from_texts(loaded.old_text, loaded.new_text)
+        if index >= len(doc.hunks) or doc.hunks[index].header != header:
+            raise ValueError("The file changed since this diff was made: open it again")
+        rows = change_rows_in(doc, hunk_rows(doc, index))
+        return await src.apply_rows("restore", doc, loaded, rows)
+
+    def planned(edit: Any) -> None:
+        if not frame:
+            return
+        apply_buffer_edit(
+            frame,
+            edit,
+            lambda: frame.set_status_message(
+                edit.message + " - open the diff again to see what is left"
+            ),
+            _failed(frame, "restoring the hunk"),
+        )
+
+    run_async(
+        app.runtime, app.dispatcher, plan(), on_done=planned, on_error=_failed(frame, "restoring")
+    )
 
 
 # -- deleted files ---------------------------------------------------------------------------------

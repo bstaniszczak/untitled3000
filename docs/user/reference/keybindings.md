@@ -181,7 +181,7 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `has_project` | true when a folder/project is open |
 | `docs_active` | true when the active tab is the documentation viewer (Help → Documentation) |
 | `diff_focus` | true when the keyboard focus is in a diff tab's page (the diff view) |
-| `history_diff` | true while the active tab is a local history diff (a stored version of a file against its current text): `history.restore_version` applies |
+| `history_diff` | true while the active tab is a local history diff (a stored version of a file against its current text): `history.restore_version` and `history.restore_hunk` apply |
 | `edit_preview_focus` | true when the keyboard focus is in the Edit Preview pane (a multi-file edit waiting to be applied) |
 | `completion_visible` | true while the completion list (language server, plugins) is shown |
 | `debug_active` | true while a debug session is starting or running (paused or not) |

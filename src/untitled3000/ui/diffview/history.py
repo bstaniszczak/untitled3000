@@ -5,22 +5,25 @@ the tab that has it open, else the file on disk). Nothing here imports wx.
 The tab shows it like a git diff (``DiffSource`` of ``sources.py``): ``DIFF: main.py
 (history 12:41)``. ``buffer_text`` is set by the UI on the GUI thread (``ui/history/``)
 before every refresh — a source never touches a widget — and ``None`` means "the file is
-not open: read the disk". Hunks are not restorable one by one (see the developer guide);
-the whole version is restored by ``history.restore_version``.
+not open: read the disk". Hunks and selected lines are restored one by one through the row
+operation ``restore`` (:meth:`HistoryVersion.apply_rows`, ``history.restore_hunk``); the
+whole version by ``history.restore_version``.
 """
 
 from __future__ import annotations
 
-import difflib
-from collections.abc import Callable, Collection
+import asyncio
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from untitled3000.core import history_ui
+from untitled3000.core.diffdoc import DiffDocument, from_texts
 from untitled3000.core.gitdiff import FileDiff
+from untitled3000.core.hunk_restore import STALE, restore_rows, unified_text
 from untitled3000.core.paths import path_key
 from untitled3000.core.textfile import decode_bytes
-from untitled3000.ui.diffview.sources import Loaded, _read, caps
+from untitled3000.ui.diffview.sources import BufferEdit, Loaded, _read, caps
 
 if TYPE_CHECKING:
     from untitled3000.services.local_history import Entry, LocalHistory
@@ -97,19 +100,20 @@ class HistoryVersion:
             None,
             "utf-8",
             facts,
-            caps(openInEditor=new is not None),
+            caps(openInEditor=new is not None, restore=True),
             computed=True,
             detail=self.label(),
         )
 
     async def patch_text(self) -> str:
+        """The diff as unified text: the text fallback's tab (no web view). Its hunks are the
+        diff view's hunks (``unified_text`` of the same document), so a caret in hunk ``k``
+        of that tab is hunk ``k`` for :meth:`apply_rows`."""
         old, new = await self._texts(self.fallback)
-        return "".join(
-            difflib.unified_diff(
-                old.splitlines(keepends=True),
-                (new or "").splitlines(keepends=True),
-                fromfile=f"{self.path} (history {history_ui.format_time(self.entry.time_ms)})",
-                tofile=f"{self.path} (current)",
+        when = history_ui.format_time(self.entry.time_ms)
+        return await asyncio.to_thread(
+            lambda: unified_text(
+                from_texts(old, new), f"{self.path} (history {when})", f"{self.path} (current)"
             )
         )
 
@@ -117,5 +121,33 @@ class HistoryVersion:
         self, op: str, selection: dict[int, Collection[int] | None] | None, fd: FileDiff | None
     ) -> str:
         raise ValueError(
-            "A history version is restored as a whole (Local History: Restore This Version)"
+            "A history version has nothing to stage: use Restore (hunk / lines) or "
+            "Local History: Restore This Version"
+        )
+
+    async def apply_rows(
+        self, op: str, doc: DiffDocument, loaded: Loaded, rows: Sequence[int]
+    ) -> BufferEdit:
+        """``restore``: the buffer's text with the changed rows among ``rows`` put back the
+        way the stored version had them (``core.hunk_restore.restore_rows``)."""
+        if op != "restore":
+            raise ValueError(f"Cannot {op} a history version")
+        try:
+            text = await asyncio.to_thread(
+                restore_rows, loaded.old_text, loaded.new_text, doc, rows
+            )
+        except ValueError as e:
+            if str(e) == STALE:
+                raise ValueError("The diff changed - try again") from e
+            raise
+        n = len(rows)
+        when = history_ui.short_time(self.entry.time_ms)
+        return BufferEdit(
+            self.file,
+            text,
+            # a missing file is the empty text: a file or tab that appears before the edit
+            # is applied is refused, not overwritten
+            "" if loaded.new_text is None else loaded.new_text,
+            f"Restored {n} line{'s' if n != 1 else ''} of {self.path} from {when} "
+            "(Undo reverts it; Save writes it)",
         )

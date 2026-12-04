@@ -808,20 +808,22 @@
     return composerHtml(b.composer);
   }
 
-  function actButton(action, label, extra, cls) {
-    return '<button type="button" class="act' + (cls ? " " + cls : "") + '" data-a="' + action + '"' + (extra || "") + ">" + esc(label) + "</button>";
+  function actButton(action, label, extra, cls, title) {
+    return '<button type="button" class="act' + (cls ? " " + cls : "") + '" data-a="' + action + '"' + (extra || "") + (title ? ' title="' + esc(title) + '"' : "") + ">" + esc(label) + "</button>";
   }
 
   function hunkHtml(i) {
     var h = S.hunks[i] || {};
     var caps = S.caps;
     var acts = "";
+    var at = ' data-h="' + i + '"';
     if (h.stage) {
-      var at = ' data-h="' + i + '"';
       if (caps.stage) acts += actButton("stage-hunk", "Stage hunk", at);
       if (caps.unstage) acts += actButton("unstage-hunk", "Unstage hunk", at);
       if (caps.discard) acts += actButton("discard-hunk", "Discard hunk", at, "danger");
     }
+    // a row operation (the source takes the hunk over into the buffer): every hunk qualifies
+    if (caps.restore) acts += actButton("restore-hunk", "Restore hunk", at, "", "Put this hunk back into the file the way the old version had it");
     return (
       '<div class="blk hunk" data-h="' + i + '"><span class="hh">' + esc(h.header || "") + "</span>" +
       (acts ? '<span class="acts">' + acts + "</span>" : "") + "</div>"
@@ -1646,6 +1648,29 @@
     return false;
   }
 
+  /** A + / - row among the selected rows (what a row operation acts on). */
+  function changeIn(rows) {
+    if (!rows) return false;
+    for (var r = rows[0]; r <= rows[1]; r++) {
+      if (S.rows[r] && M.isChange(S.rows[r])) return true;
+    }
+    return false;
+  }
+
+  /** A row operation (caps[op], e.g. "restore"): the selection's lines, else the hunk at the cursor. */
+  function rowAction(op) {
+    if (S.busy || !S.caps[op]) return;
+    var rows = selRows();
+    if (rows) {
+      if (changeIn(rows)) request({ op: op, rows: rowList(rows) });
+      else status("No changed lines selected");
+      return;
+    }
+    var h = hunkAtCursor();
+    if (h >= 0) request({ op: op, hunk: h });
+    else status("No hunk at the cursor");
+  }
+
   function hunkAtCursor() {
     var r = cursorRow();
     if (r < 0) return -1;
@@ -1710,6 +1735,7 @@
       if (S.caps.unstage) h += actButton("sel-unstage", "Unstage lines");
       if (S.caps.discard) h += actButton("sel-discard", "Discard lines", "", "danger");
     }
+    if (S.caps.restore && changeIn(rows)) h += actButton("sel-restore", "Restore lines");
     h += '<button type="button" data-a="sel-copy">Copy</button>';
     selbar.innerHTML = h;
     selbar.hidden = false;
@@ -2009,6 +2035,12 @@
       case "unstage-hunk":
       case "discard-hunk":
         if (!S.busy) request({ op: a.split("-")[0], hunk: +el.getAttribute("data-h") });
+        return;
+      case "restore-hunk":
+        if (!S.busy) request({ op: "restore", hunk: +el.getAttribute("data-h") });
+        return;
+      case "sel-restore":
+        rowAction("restore");
         return;
       case "gap-down":
       case "gap-up":

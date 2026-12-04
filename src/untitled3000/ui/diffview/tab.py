@@ -31,7 +31,7 @@ from untitled3000.ui.diffview.controller import DiffController, MenuItem, StyleR
 if TYPE_CHECKING:
     from untitled3000.core.theme import Theme
     from untitled3000.ui.diffview.review import ReviewController
-    from untitled3000.ui.diffview.sources import DiffSource
+    from untitled3000.ui.diffview.sources import BufferEdit, DiffSource
     from untitled3000.ui.forge.hub import ForgeState
     from untitled3000.ui.git.hub import RepoState
     from untitled3000.ui.main_frame import MainFrame
@@ -252,6 +252,21 @@ class DiffTab(wx.Panel):
         pos = self.page.FromDIP(wx.Point(x, y))
         self.PopupMenu(menu, pos)
         menu.Destroy()
+
+    def apply_buffer(
+        self,
+        edit: BufferEdit,
+        on_done: Callable[[], None],
+        on_error: Callable[[BaseException], None],
+    ) -> None:
+        from untitled3000.ui.diffview.buffer_op import apply_buffer_edit
+
+        apply_buffer_edit(
+            self.frame,
+            edit,
+            lambda: on_done() if self else None,
+            lambda exc: on_error(exc) if self else None,
+        )
 
     def style(
         self,

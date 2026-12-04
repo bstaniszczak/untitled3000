@@ -290,6 +290,37 @@ def test_gutter_selection_messages_and_stage_keys(diff: DiffPage) -> None:
     diff.until("document.documentElement.classList.contains('busy')", lambda v: v is False)
 
 
+def test_restore_buttons_follow_the_restore_cap(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    rows = msg["doc"]["rows"]
+    diff.init(dict(msg, caps=dict(msg["caps"], restore=False)))
+    none = diff.probe("document.querySelectorAll('[data-a=restore-hunk]').length")
+    assert none == 0
+    diff.init(dict(msg, caps=dict(msg["caps"], restore=True), version=2))
+    dom = diff.probe(
+        "{hunks: document.querySelectorAll('.hunk').length,"
+        " restore: document.querySelectorAll('.hunk [data-a=restore-hunk]').length,"
+        " label: document.querySelector('[data-a=restore-hunk]').textContent}"
+    )
+    assert dom["restore"] == dom["hunks"] == len(msg["doc"]["hunks"])
+    assert dom["label"] == "Restore hunk"
+    diff.js("document.querySelectorAll('[data-a=restore-hunk]')[1].click();")
+    got = diff.wait_op("restore", lambda m: m.get("hunk") == 1)
+    assert isinstance(got["req"], int)
+    # a selection of change rows: the bar offers "Restore lines", the request carries the rows
+    change = next(i for i, r in enumerate(rows) if r[0] in "+-")
+    diff.js(
+        MOUSE + f"var g = document.querySelector('.ln[data-l=\"{change}\"] .gn');"
+        " __mouse(g, 'mousedown'); __mouse(g, 'mouseup');"
+    )
+    diff.until(
+        "document.getElementById('selbar').textContent", lambda t: "Restore lines" in t, timeout=10
+    )
+    diff.js("document.querySelector('[data-a=sel-restore]').click();")
+    sel = diff.wait_op("restore", lambda m: "rows" in m)
+    assert change in sel["rows"]
+
+
 def test_messages_carry_the_shown_init_version(diff: DiffPage) -> None:
     msg = docs.small_init()
     diff.init(dict(msg, version=7))
