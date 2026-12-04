@@ -1397,6 +1397,7 @@ class TerminalManager:
         token = t.gate_id
         t.gating = True
         used = False
+        opened = self.clock()
 
         def proceed() -> None:
             # one-shot, and only for this gate: a timer or a late answer of an older gate
@@ -1408,7 +1409,12 @@ class TerminalManager:
             if t.gate_id != token or not t.gating:
                 return
             t.gating = False
-            if alive():
+            idle = t.idle
+            if alive() and idle is not None and idle.last_input > opened and if_input != "append":
+                # the user typed into Claude Code while the gate was open: the input was
+                # checked before it, so never paste into (refuse) or wipe (replace) that text
+                failed("you typed in Claude Code while the prompt waited for its checkpoint")
+            elif alive():
                 busy()
                 press(0)
             if t.waiting is not None:

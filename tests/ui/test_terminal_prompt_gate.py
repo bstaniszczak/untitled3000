@@ -170,3 +170,32 @@ def test_a_terminal_that_ends_during_the_gate_types_nothing() -> None:
     gates[0]()
     d.advance(1)
     assert proc.written == [] and not t.gating
+
+
+def test_input_typed_during_the_gate_is_never_mixed_with_the_prompt() -> None:
+    m, t, proc, d = _manager()
+    events: list[Any] = []
+    m.on_prompt_event(events.append)
+    gates: list[Any] = []
+    m.before_prompt = lambda tid, root, text, proceed: gates.append(proceed)
+    m._type(t, "p1")
+    d.advance(1)
+    assert t.idle is not None
+    t.idle.input(d.now)  # the user types into Claude Code's input box
+    gates[0]()
+    d.advance(1)
+    assert proc.written == [] and not t.gating
+    assert [e.kind for e in events] == ["failed"]
+
+
+def test_append_still_types_after_input_during_the_gate() -> None:
+    m, t, proc, d = _manager()
+    gates: list[Any] = []
+    m.before_prompt = lambda tid, root, text, proceed: gates.append(proceed)
+    m._type(t, "p1", if_input="append")
+    d.advance(1)
+    assert t.idle is not None
+    t.idle.input(d.now)
+    gates[0]()
+    d.advance(1)
+    assert any("p1" in w for w in proc.written)
