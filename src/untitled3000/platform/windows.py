@@ -19,6 +19,14 @@ _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _user32.GetKeyState.argtypes = [ctypes.c_int]
 _user32.GetKeyState.restype = ctypes.c_short
 
+_user32.SystemParametersInfoW.argtypes = [
+    ctypes.c_uint,
+    ctypes.c_uint,
+    ctypes.c_void_p,
+    ctypes.c_uint,
+]
+_user32.SystemParametersInfoW.restype = ctypes.c_int
+
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
 _kernel32.GetDriveTypeW.restype = ctypes.c_uint
@@ -51,6 +59,14 @@ ENFORCE_REDIRECTION_TRUST = 0x1
 
 def right_alt_down() -> bool:
     return bool(_user32.GetKeyState(VK_RMENU) & 0x8000)
+
+
+def client_area_animation() -> bool | None:
+    """The *Animation effects* switch (``SPI_GETCLIENTAREAANIMATION``); None if the query
+    fails."""
+    on = ctypes.c_int(1)
+    ok = _user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)
+    return bool(on.value) if ok else None
 
 
 def get_drive_type(root: str) -> int:
