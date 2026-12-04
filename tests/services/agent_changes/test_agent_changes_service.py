@@ -1007,3 +1007,26 @@ def test_a_git_pre_image_over_the_cap_is_not_read(
         assert plan.action == "none"
 
     run(go())
+
+
+def test_a_checkpoint_keeps_its_bytes_when_the_previous_one_is_pruned(proj: Path, env: Env) -> None:
+    a = proj / "a.txt"
+    a.write_bytes(b"one\n")
+    env.keep = 1
+
+    async def go() -> None:
+        await env.svc.new_checkpoint(proj)
+        await env.svc.record_pre_image(proj, env.proj / "a.txt", b"one\n")
+        env.svc.note_changed(proj, a)
+        cp2 = await env.svc.new_checkpoint(proj)  # same bytes as the first one
+        await env.svc.flush()
+        assert [c.id for c in await env.svc.checkpoints(proj)] == [cp2.id]
+        a.write_bytes(b"two\n")
+        env.svc.note_changed(proj, a)
+        (c,) = await env.svc.changes(cp2)
+        assert await env.svc.pre_image_bytes(c) == b"one\n"
+        # its own version, not a pointer to the pruned checkpoint's
+        own = await env.history.entries_for_checkpoint(cp2.id, project_root=proj)
+        assert [ent.id for ent in own] == [c.pre_image.snapshot_id]
+
+    run(go())

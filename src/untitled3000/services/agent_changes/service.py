@@ -923,22 +923,15 @@ class AgentChanges:
 
         reads = await self._io(read_all)
         data = CheckpointData(cp, git)
-        for (key, path, prev), got in zip(plan, reads, strict=True):
+        for (key, path, _prev), got in zip(plan, reads, strict=True):
             if isinstance(got, _Skip):
                 continue
             if got is None:
                 pre = PreImage.absent("disk")
             else:
-                digest = _sha(got)
-                if (
-                    prev is not None
-                    and prev.exists is True
-                    and prev.digest == digest
-                    and prev.where in ("history", "git")
-                ):
-                    pre = replace(prev, kind="disk", reason="")  # same bytes: same storage
-                else:
-                    pre = await self._store(cp, path, got, "disk")
+                # stored again even when an older checkpoint holds the same bytes: that one
+                # can be pruned (local history keeps one copy of equal content anyway)
+                pre = await self._store(cp, path, got, "disk")
             data.files[key] = FileRecord(path, pre)
         await self._w(lambda: self._publish(chain, data))
         return cp
