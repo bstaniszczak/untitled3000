@@ -644,15 +644,26 @@ class AgentChanges:
                 repo = await self._repo(chain) if chain is not None else None
                 # only from the repository the facts were taken in (the project's now)
                 if repo is not None and git is not None and _same(repo.root, git.repo_root):
-                    data = await repo.show(pre.git_oid, pre.git_path, filters=True)
+                    # the stored size first: a blob over the cap is never read into memory
+                    entry = await self._tree_entry(repo, pre.git_oid, pre.git_path)
+                    if (
+                        entry is not None
+                        and entry[0] == "blob"
+                        and entry[1] is not None
+                        and entry[1] <= GIT_BLOB_LIMIT
+                    ):
+                        data = await repo.show(pre.git_oid, pre.git_path, filters=True)
         except GitException as e:
             log.info("agent changes: reading a git blob failed: %s", e)
             return None
         except Exception:
             log.exception("agent changes: reading a pre-image failed")
             return None
-        if data is None or _sha(data) != pre.digest:
+        if data is None or len(data) != pre.size:
             return None  # gone (pruned) or not what was recorded
+        got = data
+        if await self._io(lambda: _sha(got)) != pre.digest:
+            return None
         return data
 
     # ------------------------------------------------------------------ git

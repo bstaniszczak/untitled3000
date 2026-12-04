@@ -984,3 +984,26 @@ def test_a_case_variant_in_git_counts_only_on_a_case_insensitive_fs(
             assert change.pre_image.exists is False
 
     run(go())
+
+
+def test_a_git_pre_image_over_the_cap_is_not_read(
+    tmp_path: Path, proj: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    init_repo(proj)
+    write(proj / "a.txt", "A1\n")
+    commit_all(proj, "first")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(proj / "a.txt", "A2\n")
+        e.svc.note_changed(proj, proj / "a.txt")
+        (c,) = await e.svc.changes(cp)
+        assert c.pre_image.kind == "git_blob"
+        assert await e.svc.pre_image_bytes(c) == b"A1\n"
+        monkeypatch.setattr(svc_mod, "GIT_BLOB_LIMIT", 2)  # the blob has 3 bytes
+        assert await e.svc.pre_image_bytes(c) is None
+        plan = await e.svc.revert_plan(c, b"A2\n")
+        assert plan.action == "none"
+
+    run(go())
