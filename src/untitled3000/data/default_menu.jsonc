@@ -14,6 +14,7 @@
     "-",
     { "command": "history.show_file" },
     { "command": "history.restore_version" },
+    { "command": "history.restore_hunk" },
     { "command": "history.restore_deleted" },
     "-",
     { "command": "file.save" },

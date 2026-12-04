@@ -57,6 +57,22 @@ def restore_version(ctx: CommandContext) -> None:
     actions.restore_active_diff(ctx.window)
 
 
+@commands.command(
+    "history.restore_hunk",
+    title="Local History: Restore Hunk",
+    is_enabled=_history_diff_active,
+)
+def restore_hunk(ctx: CommandContext) -> None:
+    """Put the selected lines of the active local history diff — or, without a selection, the
+    hunk at the cursor — back into the file's tab the way the stored version had them: one
+    undo step, nothing is written to disk until you save. The diff page offers the same as
+    *Restore hunk* / *Restore lines* buttons. Without the diff view (text diff tab) the hunk
+    the caret is in is restored. The file is opened first when it is not open."""
+    from untitled3000.ui.history import actions
+
+    actions.restore_hunk(ctx.window)
+
+
 @commands.command("history.restore_deleted", title="Local History: Restore Deleted File…")
 def restore_deleted(ctx: CommandContext) -> None:
     """List the files of the project that have local history but are gone from disk (with

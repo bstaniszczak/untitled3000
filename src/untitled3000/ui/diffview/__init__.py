@@ -26,6 +26,9 @@ if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
 
 GIT_KINDS = ("working", "staged", "untracked")
+#: attribute of the read-only text tab of a local history diff (the fallback without the diff
+#: view) holding its ``HistoryVersion``: ``history.restore_hunk`` works from that tab too
+TEXT_SOURCE_ATTR = "history_source"
 
 
 def enabled(app: Any) -> bool:
@@ -72,9 +75,13 @@ def has_focus(frame: MainFrame, focus: wx.Window | None) -> bool:
 
 
 def is_history(frame: MainFrame) -> bool:
-    """The context key ``history_diff``: the active tab is a local history diff."""
+    """The context key ``history_diff``: the active tab is a local history diff (a diff tab,
+    or — without the diff view — the text tab of one, see :func:`_open_as_text`)."""
     tab = active_tab(frame)
-    return tab is not None and tab.controller.source.kind == "history"
+    if tab is not None:
+        return tab.controller.source.kind == "history"
+    view = frame.active_view()
+    return view is not None and getattr(view, TEXT_SOURCE_ATTR, None) is not None
 
 
 def open_source(
@@ -162,7 +169,9 @@ def _open_as_text(frame: MainFrame, source: DiffSource, state: RepoState | None)
 
     def show(text: str) -> None:
         if frame:
-            frame.git.open_text_tab(title, text or empty, syntax="diff")
+            view = frame.git.open_text_tab(title, text or empty, syntax="diff")
+            if source.kind == "history":
+                setattr(view, TEXT_SOURCE_ATTR, source)
 
     def failed(exc: BaseException) -> None:
         if state is not None:
