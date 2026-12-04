@@ -129,6 +129,25 @@ an add (history is per path).
   from `plan.data` (`core/hunk_restore.restore_rows`), written the same way; the baseline is
   unchanged.
 
+### Known limits of the attribution and the pre-images
+
+* **Checkout conversions.** A `git_blob` pre-image is the blob as `git cat-file --filters`
+  gives it — with the working-tree conversions (`core.autocrlf`, `.gitattributes` `eol` /
+  `text`, smudge filters). When those settings changed since the checkout, the pre-image can
+  differ from the bytes that were on disk (e.g. line endings): the diff shows that, and a
+  revert writes the converted form.
+* **Late notes.** File-watcher notes arrive after the fact: a change the agent made right
+  before a new checkpoint can be noted after it and land against the newer checkpoint (its
+  range then shows no change there, the older one does). A pre-image is always recorded for
+  the **newest** checkpoint; one whose content is from before it (`as_of_ms`, e.g. a clean
+  buffer loaded earlier) counts when no change was noted since — so if the file changed
+  between the content's time and that checkpoint and the note came late, the newest
+  checkpoint's range also shows the earlier change. Both errors show more, never less, and
+  the revert guard (`current_digest`) still refuses to overwrite anything not listed.
+* **After a restart.** Memory-only pre-images and accepted baselines that were never on disk
+  (`where == "memory"`) are gone: they read as `REASON_LOST`, the change stays listed but is
+  not revertible; the checkpoints themselves, history and git pre-images survive.
+
 ## On disk
 
 ```
