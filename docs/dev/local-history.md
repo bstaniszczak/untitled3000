@@ -284,9 +284,10 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
 * Deleted files: `deleted_files(root)`, then `read(entry.id)`; reopen via `entry.encoding_info`.
 * Hooks to call (later): after a successful save (`save`), before an outside-change reload
   (`reload`), before reverting / agent edits (`revert`, `agent`).
-* Agent review: take `snapshot(path, bytes_before, "agent", checkpoint_id=cp)` for every file
-  an action is about to change, then `entries_for_checkpoint(cp)` lists the "before" versions;
-  `latest(path, before=...)` finds the version a given time / snapshot replaced.
+* Agent review ([agent-changes](agent-changes.md)): takes `snapshot(path, bytes_before,
+  "agent", checkpoint_id=cp)` for the files of a checkpoint; `entries_for_checkpoint(cp)`
+  lists those "before" versions; `latest(path, before=...)` finds the version a given time /
+  snapshot replaced.
 
 ## The editor side (recorder, hooks, diff source)
 
