@@ -225,6 +225,30 @@ def test_find_matches_fold_case_keeps_utf16_offsets() -> None:
     assert got == [[0, 0, 1, ""], [0, 0, 4, ""]]
 
 
+def test_find_matches_final_sigma_and_truncation_and_long_rows() -> None:
+    rows = [
+        [" ", 1, 1, 0, 0, "ΟΔΟΣ x", [], []],  # upper-case word ending in sigma
+        [" ", 2, 2, 0, 0, "a" * 19990 + "needle" + "b" * 6000, [], []],
+        [" ", 3, 3, 0, 0, "c" * 20005 + "needle", [], []],  # past the 20000-character cap
+        [" ", 4, 4, 0, 0, "q q q", [], []],
+    ]
+    got = run(
+        """
+        const L = new M.Layout(data, null, 'unified');
+        const f = (q, lim) => M.findMatches(L, q, false, lim);
+        return [f('οδοσ').list, f('οδος').list,
+                f('needle').list, f('q', 3).truncated, f('q', 3).list.length,
+                f('q', 2).truncated, f('q', 2).list.length, f('q', 4).truncated];
+        """,
+        rows,
+    )
+    assert got[0] == [[0, 0, 0, ""]] and got[1] == [
+        [0, 0, 0, ""]
+    ]  # sigma and final sigma are one letter
+    assert got[2] == [[1, 1, 19990, ""]]  # the match at 20005 is beyond the cap
+    assert got[3:] == [False, 3, True, 2, False]  # exactly the limit is not truncated
+
+
 def test_match_from_picks_the_first_match_at_or_below_a_line_and_wraps() -> None:
     got = run(
         "const l = [[0], [0], [3], [7]];"

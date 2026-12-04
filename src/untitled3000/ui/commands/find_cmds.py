@@ -13,6 +13,8 @@ commands = CommandSet(owner="builtin")
 def _diff_tab(ctx: CommandContext) -> Any:  # ui.diffview.tab.DiffTab | None
     from untitled3000.ui import diffview
 
+    if ctx.window is None:  # is_enabled must never raise
+        return None
     return diffview.active_tab(ctx.window)
 
 

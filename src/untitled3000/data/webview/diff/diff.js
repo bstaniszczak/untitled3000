@@ -277,9 +277,12 @@
     renderHead();
     S.L = new M.Layout(S.rows, S.split, S.layout);
     rebuild(true);
-    findRefresh();
     if (pos) restorePosition(pos, true);
     else scroller.scrollTop = 0;
+    if (S.find.active) {
+      findRefresh(false); // a new document: start from the cursor, not from the old row
+      findMarks();
+    }
     if (S.cursor >= S.L.n) S.cursor = S.L.n - 1;
     update();
     decorate();
@@ -1557,7 +1560,7 @@
     resetSx();
     renderLayoutButtons();
     rebuild(true);
-    findRefresh();
+    findRefresh(true);
     S.sel = null;
     restorePosition(pos, false);
     update();
@@ -2333,9 +2336,9 @@
   }
 
   /** Where a search starts: the current match, else the cursor, else the top of the view. */
-  function findStartLine() {
+  function findStartLine(useRow) {
     var F = S.find;
-    if (F.curRow >= 0 && S.L) {
+    if (useRow && F.curRow >= 0 && S.L) {
       var l = S.L.lineOf(F.curRow, null);
       if (l >= 0) return l;
     }
@@ -2345,11 +2348,11 @@
 
   /** After a reload / layout switch: search again, keep the place; no scrolling and no marks
    *  here (the chunks are rendered afterwards and highlight themselves). */
-  function findRefresh() {
+  function findRefresh(useRow) {
     var F = S.find;
     if (!F.query || !F.active) return;
     findCompute();
-    F.cur = M.matchFrom(F.list, findStartLine());
+    F.cur = M.matchFrom(F.list, findStartLine(useRow));
     F.curRow = F.cur >= 0 ? F.list[F.cur][1] : -1;
     findCounter();
   }
@@ -2431,7 +2434,7 @@
   }
 
   /** Make match `i` the current one: marks, counter, scrolled into view, the cursor on its line. */
-  function findGoto(i, reveal) {
+  function findGoto(i, reveal, explicit) {
     var F = S.find;
     F.cur = i;
     F.curRow = i >= 0 ? F.list[i][1] : -1;
@@ -2440,16 +2443,18 @@
     if (i < 0 || !reveal || !S.L) return;
     var m = F.list[i];
     var y = vbox.offsetTop + lineTop(m[0]);
-    if (y < scroller.scrollTop + S.H || y + 3 * S.H > scroller.scrollTop + scroller.clientHeight) scrollToLine(m[0], "center");
+    // keep the match out of the find bar (top right) and out of the edges
+    var top = S.H + (S.find.open ? findBar.offsetHeight + 8 : 0);
+    if (y < scroller.scrollTop + top || y + 3 * S.H > scroller.scrollTop + scroller.clientHeight) scrollToLine(m[0], "center");
     setCursor(m[0], m[3] === "old" || m[3] === "new" ? m[3] : undefined);
-    S.sel = null;
+    if (explicit) S.sel = null; // typing keeps the selected lines, a step does not
     decorate();
     sendCursor();
     sendSelection();
   }
 
   /** Search for the typed query and go to the first match from the current place. */
-  function runFind(reveal) {
+  function runFind(reveal, explicit) {
     var F = S.find;
     clearTimeout(F.timer);
     F.timer = 0;
@@ -2457,7 +2462,7 @@
     F.active = true;
     findCompute();
     findMarks();
-    findGoto(M.matchFrom(F.list, findStartLine()), reveal);
+    findGoto(M.matchFrom(F.list, findStartLine(true)), reveal, explicit);
   }
 
   function findStep(dir) {
@@ -2466,8 +2471,8 @@
       openFind();
       return;
     }
-    if (F.timer || !F.active || !F.list.length) runFind(true);
-    else findGoto((F.cur + dir + F.list.length) % F.list.length, true);
+    if (F.timer || !F.active || !F.list.length) runFind(true, true);
+    else findGoto((F.cur + dir + F.list.length) % F.list.length, true, true);
   }
 
   function openFind() {

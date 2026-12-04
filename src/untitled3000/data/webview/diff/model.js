@@ -407,12 +407,13 @@
   /** Lower-cased text with the same UTF-16 length (offsets must stay valid): characters
    * whose lower case is longer (e.g. "İ") are kept as they are. */
   function foldCase(s) {
-    var l = s.toLowerCase();
+    // "ς" (final sigma, what toLowerCase makes of a word-final "Σ") and "σ" are one letter
+    var l = s.toLowerCase().replace(/ς/g, "σ");
     if (l.length === s.length) return l;
     var out = "";
     for (var i = 0; i < s.length; i++) {
       var c = s.charAt(i).toLowerCase();
-      out += c.length === 1 ? c : s.charAt(i);
+      out += c.length === 1 ? (c === "ς" ? "σ" : c) : s.charAt(i);
     }
     return out;
   }
@@ -429,6 +430,7 @@
     var list = [];
     var q = query == null ? "" : String(query);
     var max = limit > 0 ? limit : 100000;
+    var truncated = false;
     if (!q) return { list: list, truncated: false };
     if (!caseSensitive) q = foldCase(q);
     var rows = layout.rows;
@@ -441,12 +443,16 @@
       if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT);
       if (!caseSensitive) text = foldCase(text);
       var at = text.indexOf(q);
-      while (at >= 0 && list.length < max) {
+      while (at >= 0) {
+        if (list.length >= max) {
+          truncated = true; // a match is really left out
+          return;
+        }
         list.push([line, r, at, side]);
         at = text.indexOf(q, at + q.length);
       }
     }
-    for (var line = 0; line < layout.n && list.length < max; line++) {
+    for (var line = 0; line < layout.n && !truncated; line++) {
       if (!layout.pairs) {
         scan(line, line, "");
         continue;
@@ -458,7 +464,7 @@
         if (p[1] >= 0) scan(line, p[1], "new");
       }
     }
-    return { list: list, truncated: list.length >= max };
+    return { list: list, truncated: truncated };
   }
 
   /** Index of the first match on line `line` or below (wraps to 0); -1 without matches. */
