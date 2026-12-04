@@ -38,6 +38,7 @@ from untitled3000.core.watch import FileWatcher, WatchEvent
 from untitled3000.core.wsl import Distro
 
 if TYPE_CHECKING:
+    from untitled3000.services.agent_changes import AgentChanges
     from untitled3000.services.local_history.recorder import HistoryRecorder
     from untitled3000.ui.main_frame import MainFrame
 
@@ -46,6 +47,8 @@ log = logging.getLogger(__name__)
 #: at exit: the longest wait for local history versions still being recorded (the last
 #: save); a slow or broken store never holds the exit longer
 HISTORY_DRAIN_S = 2.0
+#: seconds the agent changes store may take at exit to write its last notes
+AGENT_CHANGES_DRAIN_S = 2.0
 
 USER_SETTINGS_TEMPLATE = """// Untitled 3000 — user settings.
 // See "Preferences: Open Default Settings" for all keys. Example:
@@ -184,6 +187,7 @@ class Application:
         self.theme: Theme = parse_theme({"name": "fallback", "ui": {}, "scopes": {}})
         self.windows: list[MainFrame] = []
         self._history_recorder: HistoryRecorder | None = None
+        self._agent_changes: AgentChanges | None = None
         #: the open project roots for the history's threads (made on the GUI thread)
         self._history_roots_snapshot: tuple[Path, ...] = ()
         self.recent_commands: list[str] = []
@@ -471,6 +475,28 @@ class Application:
             rec = self._history_recorder = HistoryRecorder(history, self.runtime.submit)
         return rec
 
+    @property
+    def agent_changes(self) -> AgentChanges:
+        """The agent changes review store (``docs/dev/agent-changes.md``), created on first
+        use (a checkpoint, a note, the pane): nothing is read and no thread started for a
+        user who never uses it. Its pre-images go to the local history."""
+        svc = self._agent_changes
+        if svc is None:
+            from untitled3000.services.agent_changes import AgentChanges
+
+            git_runner = None
+            try:
+                git_runner = self.git.runner
+            except Exception:
+                log.exception("agent changes: no git runner")
+            svc = self._agent_changes = AgentChanges.from_settings(
+                self.settings,
+                self.history_recorder.history,
+                local_state=self.local_state,
+                git_runner=git_runner,
+            )
+        return svc
+
     def _history_corrupt_found(self, root: str, index: Path) -> None:
         """A project's own history index is damaged (any thread): ask on the GUI thread."""
         self.dispatcher.post(lambda: self._ask_history_corrupt(root, index))
@@ -597,8 +623,12 @@ class Application:
             self.watcher.close()
         except Exception:
             log.exception("watcher close failed")
+        if self._agent_changes is not None:  # its last notes, before the history drains
+            self._agent_changes.wait_idle(AGENT_CHANGES_DRAIN_S)
         if self._history_recorder is not None:  # before the runtime cancels its tasks
             self._history_recorder.drain(HISTORY_DRAIN_S)
         self.runtime.shutdown()
+        if self._agent_changes is not None:
+            self._agent_changes.shutdown()
         if self._history_recorder is not None:
             self._history_recorder.history.shutdown()
