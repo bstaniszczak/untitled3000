@@ -382,12 +382,15 @@ class LocalState:
             return None
         return local_dir(root) / PLUGIN_STORAGE_DIR / name
 
-    def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
-        """``.untitled/local/history/`` of ``root``, the home of its local history; None: the
-        user data folder (no project, not eligible, a link or junction on the way). For
-        ``writing`` also None once a write into the project failed (:meth:`failed`);
-        reading still looks there, so versions recorded before the failure stay visible.
-        A few ``lstat`` calls (blocking)."""
+    def store_dir(
+        self, root: Path | None, sub: str, *, writing: bool, files: tuple[str, ...] = ()
+    ) -> Path | None:
+        """``.untitled/local/<sub>/`` of ``root``, the home of a store kept in the project
+        (local history, the agent changes review); None: the user data folder (no project,
+        not eligible, a link or junction on the way — ``.untitled``, ``local``, ``<sub>``
+        or one of ``files`` in it). For ``writing`` also None once a write into the
+        project failed (:meth:`failed`); reading still looks there, so what was recorded
+        before the failure stays visible. A few ``lstat`` calls (blocking)."""
         if root is None:
             return None
         if writing:
@@ -395,11 +398,19 @@ class LocalState:
                 return None
         elif not eligible(root, path_class=self._path_class):
             return None
+        if files:
+            if any(self.redirected(root, sub, file=f) for f in files):
+                return None
+        elif self.redirected(root, sub):
+            return None
+        return local_dir(root) / sub
+
+    def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
+        """``.untitled/local/history/`` of ``root``, the home of its local history
+        (:meth:`store_dir`)."""
         # SQLite opens (and writes) the journal files next to the database too: a link
         # there would let it write outside the store
-        if any(self.redirected(root, HISTORY_DIR, file=f) for f in HISTORY_DB_FILES):
-            return None
-        return local_dir(root) / HISTORY_DIR
+        return self.store_dir(root, HISTORY_DIR, writing=writing, files=HISTORY_DB_FILES)
 
     def ensure(self, root: Path, *sub: str) -> None:
         """Before a write into ``root``'s local folder (``sub``: folders below it); a link
