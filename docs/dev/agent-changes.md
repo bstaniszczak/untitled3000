@@ -113,10 +113,16 @@ an add (history is per path).
      follow and local history records a `revert` version; `delete` → delete the file (it did
      not exist at the checkpoint); `none` → show `plan.reason` and do nothing — e.g. the
      file changed since the list was made (`REASON_STALE`: refresh), the pre-image is
-     unknown or its bytes are gone (pruned history, memory after a restart), or the change is
-     a range between two checkpoints;
+     unknown or its bytes are gone (pruned history, memory after a restart), the change is
+     a range between two checkpoints, or the path leads through a link / junction outside
+     the project (`REASON_OUTSIDE`);
   4. `plan.stale_risk` (a `history` pre-image: the newest local-history version, which may
-     predate edits made outside the editor) → ask before writing.
+     predate edits made outside the editor) → ask before writing (after the answer, go back
+     to step 2: the file may have changed while the question was open).
+
+  Links: files are read with the link followed, but a dangling link is never "did not exist"
+  (it is skipped at a checkpoint and unhashed when listed), and a file whose real location
+  is outside the project is neither read at a checkpoint nor reverted.
 
   `pre_image_bytes` is for *showing* the diff only: its `None` means "did not exist",
   "unknown" or "gone" alike. Per-hunk revert: the current text with the chosen rows restored

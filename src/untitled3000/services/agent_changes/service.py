@@ -119,16 +119,41 @@ class _Skip:
 SKIP = _Skip()
 
 
-def _read_capped(path: str, max_bytes: int) -> bytes | _Skip | None:
+def _missing(path: str) -> bool:
+    """``path`` really does not exist: not even a link pointing nowhere (blocking)."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError, NotADirectoryError:
+        return True
+    except OSError, ValueError:
+        return False
+    return False
+
+
+def escapes(path: str, root: str) -> bool:
+    """``path`` (through links / junctions on the way) really lies outside ``root``
+    (blocking). A path that cannot be resolved counts as outside."""
+    try:
+        real = os.path.realpath(path)
+        base = os.path.realpath(root)
+    except OSError, ValueError:
+        return True
+    return rel_under(real, base) is None and ac.file_key(real) != ac.file_key(base)
+
+
+def _read_capped(path: str, max_bytes: int, root: str | None = None) -> bytes | _Skip | None:
     """The bytes of ``path``, None when it does not exist, :data:`SKIP` when it is not a
-    regular file, unreadable or bigger than ``max_bytes`` (blocking)."""
+    regular file, a dangling link, a link leading outside ``root``, unreadable or bigger
+    than ``max_bytes`` (blocking)."""
     try:
         st = os.stat(path)
     except FileNotFoundError, NotADirectoryError:
-        return None
+        return None if _missing(path) else SKIP
     except OSError, ValueError:
         return SKIP
     if not os.path.isfile(path) or st.st_size > max_bytes:
+        return SKIP
+    if root is not None and escapes(path, root):
         return SKIP
     try:
         with open(path, "rb") as f:
@@ -146,7 +171,7 @@ def digest_file(path: str) -> str | None:
     try:
         st = os.stat(path)
     except FileNotFoundError, NotADirectoryError:
-        return None
+        return None if _missing(path) else ac.UNHASHED  # a dangling link is not "absent"
     except OSError, ValueError:
         return ac.UNHASHED
     if os.path.isdir(path):
@@ -952,7 +977,7 @@ class AgentChanges:
             total = 0
             out: list[bytes | _Skip | None] = []
             for _key, path, _prev in plan:
-                got = _read_capped(path, max_file) if total < CAPTURE_MAX_BYTES else SKIP
+                got = _read_capped(path, max_file, root) if total < CAPTURE_MAX_BYTES else SKIP
                 if isinstance(got, bytes):
                     total += len(got)
                 out.append(got)
@@ -1233,6 +1258,12 @@ class AgentChanges:
         ``delete`` means the file did not exist at the checkpoint; ``none`` has a reason
         (unknown, gone: pruned history / memory after a restart, a range, nothing to do)."""
         try:
+            chain = self._chain_of(change.checkpoint_id)
+            if chain is None:
+                return RevertPlan("none", reason=ac.REASON_GONE)
+            root = chain.root
+            if await self._io(lambda: escapes(change.path, root)):
+                return RevertPlan("none", reason=ac.REASON_OUTSIDE)
             digest = None if current is None else await self._io(lambda: _sha(current))
             decided = ac.plan_revert(change, digest)
             if decided is not None:

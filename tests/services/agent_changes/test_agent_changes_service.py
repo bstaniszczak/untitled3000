@@ -1059,3 +1059,52 @@ def test_memory_makes_room_from_the_oldest_checkpoints(tmp_path: Path, proj: Pat
         assert older["b.txt"].pre_image.reason == ac.REASON_LOST
 
     run(go())
+
+
+def _symlink(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except OSError as e:  # Windows without the symlink privilege / developer mode
+        pytest.skip(f"cannot create symlinks here: {e}")
+
+
+def test_a_dangling_link_is_not_absent(tmp_path: Path, proj: Path) -> None:
+    link = proj / "link.txt"
+    _symlink(link, proj / "nowhere.txt")
+    assert svc_mod.digest_file(str(link)) == ac.UNHASHED
+    assert svc_mod._read_capped(str(link), 100) is svc_mod.SKIP  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_link_leading_outside_the_project_is_not_read_or_reverted(
+    tmp_path: Path, proj: Path, env: Env
+) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(b"secret\n")
+    link = proj / "link.txt"
+    _symlink(link, outside)
+    assert svc_mod.escapes(str(link), str(proj))
+    assert not svc_mod.escapes(str(proj / "a.txt"), str(proj))
+
+    async def go() -> None:
+        cp = await env.svc.new_checkpoint(proj)
+        await env.svc.record_pre_image(proj, link, b"secret\n")
+        outside.write_bytes(b"changed\n")
+        env.svc.note_changed(proj, link)
+        (c,) = await env.svc.changes(cp)
+        plan = await env.svc.revert_plan(c, b"changed\n")
+        assert plan == ac.RevertPlan("none", reason=ac.REASON_OUTSIDE)
+
+    run(go())
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="junctions are Windows-only")
+def test_a_junction_leading_outside_the_project_escapes(tmp_path: Path, proj: Path) -> None:
+    import _winapi  # pyright: ignore[reportMissingModuleSource]
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "x.txt").write_bytes(b"x\n")
+    _winapi.CreateJunction(str(out), str(proj / "j"))  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+    assert svc_mod.escapes(str(proj / "j" / "x.txt"), str(proj))
+    assert svc_mod._read_capped(str(proj / "j" / "x.txt"), 100, str(proj)) is svc_mod.SKIP  # pyright: ignore[reportPrivateUsage]
+    assert svc_mod._read_capped(str(out / "x.txt"), 100, str(tmp_path)) == b"x\n"  # pyright: ignore[reportPrivateUsage]

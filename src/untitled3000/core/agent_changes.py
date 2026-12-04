@@ -118,6 +118,7 @@ REASON_RANGE = "a change between two checkpoints is not reverted: review it sinc
 REASON_STALE = "the file changed since the list was made: refresh the review"
 REASON_GONE = "the content before the change is no longer available"
 REASON_NOTHING = "nothing to revert"
+REASON_OUTSIDE = "the file is a link to a place outside the project: not reverted"
 REASON_NOT_KEPT = "the content before the change was not kept (too big, or local history is off)"
 REASON_LOST = (
     "local history is off: the content before the change was kept in memory only"
