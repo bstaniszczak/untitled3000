@@ -205,6 +205,8 @@ class Application:
         self.load_keymap()
         self.load_theme()
         self.indexes: dict[str, Any] = {}  # path_key(project root) -> ProjectIndex
+        #: ``fn(root, index)`` after a ProjectIndex was created (GUI thread)
+        self.index_listeners: list[Callable[[Path, Any], None]] = []
         from untitled3000.ui.lsp.hub import LspHub
 
         self.lsp = LspHub(self)  # language servers + diagnostics per project
@@ -554,6 +556,11 @@ class Application:
         idx = self.indexes.get(key)
         if idx is None:
             idx = self.indexes[key] = ProjectIndex(self, root, excludes, rules)
+            for fn in list(self.index_listeners):
+                try:
+                    fn(root, idx)
+                except Exception:
+                    log.exception("index listener failed")
         elif idx.rules.excludes != clean_excludes(excludes):
             if rules is None or rules.excludes != clean_excludes(excludes):
                 rules = IgnoreRules.for_root(root, excludes)

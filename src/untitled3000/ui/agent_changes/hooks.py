@@ -81,7 +81,22 @@ class AgentHooks:
         if ext.has("claude_bridge") and hasattr(ext.get("claude_bridge"), "open_diff_listeners"):
             self._bridge = ext.get("claude_bridge")
         self._settings_sub = self.app.settings.subscribe(self._settings_changed)
+        # the project index is created after the workspace is shown (and again after it was
+        # pruned); a Claude Code session may connect to a project not watched yet
+        listeners = getattr(self.app, "index_listeners", None)
+        if listeners is not None:
+            listeners.append(self._index_created)
+        if self._bridge is not None and hasattr(self._bridge, "client_listeners"):
+            self._bridge.client_listeners.append(self._client_changed)
         self.sync_enabled()
+
+    def _index_created(self, root: Path, _index: Any) -> None:
+        if path_key(root) in self._wanted:
+            self.watch(root)
+
+    def _client_changed(self, root: Path) -> None:
+        if self.connected(root):
+            self.watch(root)
 
     def _settings_changed(self, keys: set[str]) -> None:
         if ENABLED_SETTING in keys or any(ENABLED_SETTING.startswith(k + ".") for k in keys):
@@ -119,6 +134,12 @@ class AgentHooks:
     def close(self) -> None:
         self.closed = True
         self.sync_enabled()
+        listeners = getattr(self.app, "index_listeners", None)
+        if listeners is not None and self._index_created in listeners:
+            listeners.remove(self._index_created)
+        bridge = self._bridge
+        if bridge is not None and self._client_changed in getattr(bridge, "client_listeners", []):
+            bridge.client_listeners.remove(self._client_changed)
         if self._settings_sub is not None:
             self._settings_sub.dispose()
             self._settings_sub = None

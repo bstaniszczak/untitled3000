@@ -108,6 +108,7 @@ class Bridge:
 class BridgeService:
     def __init__(self, connected: bool = True) -> None:
         self.open_diff_listeners: list[Any] = []
+        self.client_listeners: list[Any] = []
         self.bridge = Bridge(connected)
 
     def bridge_of(self, _root: Any) -> Bridge:
@@ -142,9 +143,11 @@ class App:
         self.agent_changes = store
         self.settings = Settings(enabled)
         self.index = Index()
+        self.has_index = True
+        self.index_listeners: list[Any] = []
 
-    def index_of(self, _root: Any) -> Index:
-        return self.index
+    def index_of(self, _root: Any) -> Index | None:
+        return self.index if self.has_index else None
 
 
 class Frame:
@@ -302,3 +305,27 @@ def test_a_big_burst_is_filtered_off_the_gui_thread() -> None:
     h._events[__import__("untitled3000.core.paths", fromlist=["x"]).path_key(ROOT)] = events
     h._drain(ROOT, app.index)
     assert store.calls[0][0] == "note" and len(store.calls[0][2]) == mod.BIG_BURST + 1
+
+
+def test_the_index_created_after_the_workspace_is_watched() -> None:
+    h, store, _term, _bridge, app, _changed = _hooks()
+    app.has_index = False
+    h.watch(ROOT)  # the workspace is shown before its index exists
+    assert app.index.listeners == []
+    app.has_index = True
+    for fn in app.index_listeners:
+        fn(ROOT, app.index)
+    assert len(app.index.listeners) == 1
+    h.known[__import__("untitled3000.core.paths", fromlist=["x"]).path_key(ROOT)] = True
+    app.index.listeners[0](Changed(ROOT / "a.py", 1, 1))
+    assert store.calls == [("note", ROOT, (ROOT / "a.py",))]
+
+
+def test_a_connecting_claude_session_starts_the_watch() -> None:
+    h, _store, _term, bridge, app, _changed = _hooks()
+    assert app.index.listeners == []
+    for fn in bridge.client_listeners:
+        fn(ROOT)
+    assert len(app.index.listeners) == 1
+    h.close()
+    assert bridge.client_listeners == [] and app.index_listeners == []
