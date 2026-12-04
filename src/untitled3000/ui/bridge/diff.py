@@ -74,6 +74,16 @@ class DiffSession:
     diff_text: str = field(default="", repr=False)
 
 
+def pre_image_cap(max_file_kb: object) -> int:
+    """The biggest file whose bytes ``openDiff`` reads for the agent changes review: the
+    local history's per-file limit (a pre-image bigger than that is not kept)."""
+    try:
+        kb = int(max_file_kb)  # type: ignore[call-overload]
+    except TypeError, ValueError:
+        kb = 2048
+    return max(0, kb) * 1024
+
+
 def unified(session_old: str, session_new: str, name: str, *, is_new: bool) -> tuple[str, int, int]:
     """``(diff text, lines added, lines removed)`` (line endings normalised)."""
     a = _norm(session_old).splitlines(keepends=True)
@@ -191,13 +201,17 @@ class DiffController:
         )
 
         listeners = list(self.service.open_diff_listeners)
+        if not settings.get("agent_changes.enabled", True):
+            listeners = []
+        cap = pre_image_cap(settings.get("history.max_file_kb", 2048))
         pre: list[tuple[bytes | None, int]] = []  # the file's bytes before the change
 
         def read() -> tuple[str, bool, tuple[str, int, int]]:
             if listeners:  # the agent changes review keeps them as the pre-image
                 as_of = int(time.time() * 1000)
                 try:
-                    pre.append((new_path.read_bytes(), as_of))
+                    if new_path.stat().st_size <= cap:  # bigger ones are not kept anyway
+                        pre.append((new_path.read_bytes(), as_of))
                 except FileNotFoundError:
                     pre.append((None, as_of))
                 except OSError as e:

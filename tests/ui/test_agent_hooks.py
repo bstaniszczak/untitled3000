@@ -329,3 +329,11 @@ def test_a_connecting_claude_session_starts_the_watch() -> None:
     assert len(app.index.listeners) == 1
     h.close()
     assert bridge.client_listeners == [] and app.index_listeners == []
+
+
+def test_open_diff_reads_only_files_the_store_would_keep() -> None:
+    from untitled3000.ui.bridge.diff import pre_image_cap
+
+    assert pre_image_cap(2048) == 2048 * 1024
+    assert pre_image_cap("nonsense") == 2048 * 1024
+    assert pre_image_cap(-5) == 0
