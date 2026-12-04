@@ -2476,8 +2476,67 @@
     else findGoto((F.cur + dir + F.list.length) % F.list.length, true, true);
   }
 
+  /** A selection end as (line, side, column): it outlives the marks and the find input. */
+  function selPoint(node, offset) {
+    var el = node && node.nodeType === 1 ? node : node ? node.parentNode : null;
+    var ln = el && el.closest ? el.closest(".ln") : null;
+    if (!ln || !vbox.contains(ln)) return null;
+    var tx = el.closest(".tx");
+    var sd = el.closest(".side");
+    var c = -1; // not in the text: the start of the line
+    if (tx) {
+      var pre = document.createRange();
+      pre.selectNodeContents(tx);
+      pre.setEnd(node, offset);
+      c = pre.toString().length;
+    }
+    return { l: +ln.getAttribute("data-l"), side: sd ? sd.getAttribute("data-side") : null, c: c };
+  }
+
+  function domPoint(p) {
+    var ln = lineEl(p.l);
+    var scope = ln && p.side ? ln.querySelector('.side[data-side="' + p.side + '"]') : ln;
+    var tx = scope ? scope.querySelector(".tx") : null;
+    if (!tx) return null;
+    if (p.c < 0) return [tx, 0];
+    var w = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT, null);
+    var left = p.c;
+    for (var n = w.nextNode(); n; n = w.nextNode()) {
+      if (left <= n.nodeValue.length) return [n, left];
+      left -= n.nodeValue.length;
+    }
+    return [tx, tx.childNodes.length];
+  }
+
+  /** The text selected with the mouse: focusing the find input takes it away. */
+  function saveTextSelection() {
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    var r = sel.getRangeAt(0);
+    var a = selPoint(r.startContainer, r.startOffset);
+    var b = selPoint(r.endContainer, r.endOffset);
+    return a && b ? { a: a, b: b } : null;
+  }
+
+  function restoreTextSelection(saved) {
+    var a = saved ? domPoint(saved.a) : null;
+    var b = saved ? domPoint(saved.b) : null;
+    if (!a || !b) return; // a row is not rendered any more
+    try {
+      var r = document.createRange();
+      r.setStart(a[0], a[1]);
+      r.setEnd(b[0], b[1]);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    } catch (_e) {
+      /* the document changed under the saved points */
+    }
+  }
+
   function openFind() {
     var F = S.find;
+    if (!F.open) F.saved = saveTextSelection();
     var sel = window.getSelection ? String(window.getSelection()) : "";
     if (sel && sel.length <= 200 && sel.indexOf("\n") < 0 && !typing(document.activeElement)) findInput.value = sel;
     else if (!findInput.value) findInput.value = F.query;
@@ -2503,7 +2562,18 @@
     findBar.hidden = true;
     clearMarks();
     scroller.focus();
+    restoreTextSelection(F.saved); // what was selected when the bar opened
+    F.saved = null;
   }
+
+  // a click in the diff while the bar is open: the old selection is not wanted any more
+  vbox.addEventListener(
+    "mousedown",
+    function () {
+      S.find.saved = null;
+    },
+    true
+  );
 
   /** `find` from the host: Ctrl+F (show), F3 / Shift+F3 (next / prev), close. */
   function onFind(action) {
