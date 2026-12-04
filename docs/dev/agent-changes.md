@@ -1,0 +1,301 @@
+# Agent changes review (the model and the store)
+
+When an AI agent (today: Claude Code in the editor's terminal, connected through the
+[IDE bridge](claude-bridge.md)) changes files, the review lists the files changed since a
+**checkpoint**, shows each as a diff (content at the checkpoint ↔ now) and lets the user
+accept or revert per file or per hunk. Everything is local: no agent SDK, no network.
+
+This page describes the wx-free part: the pure model (`core/agent_changes.py`) and the store
+(`services/agent_changes/`). **The UI (the "Agent changes" pane, the diff tabs, the commands)
+and the Claude Code hooks follow** and build on this API; nothing is user-visible yet.
+
+## The model
+
+* **Checkpoint** `(id, time_ms, project_root, label, origin)`; `origin` is `prompt` (the
+  editor handed a prompt to an agent), `manual` (the user asked for one) or `turn_end` (the
+  agent finished a turn). Ids are `cp-<time ms>-<12 hex>`: unique, sortable, a safe file name.
+* **The chain.** A project's checkpoints form one sequence, oldest first. Every change is
+  noted against the *newest* checkpoint, so a file without a record in checkpoint N did not
+  change while N was the newest: **its content at N is the earliest record at or after N**
+  (`record_at`), or — no record at all — what is on disk now. That answers both "since
+  checkpoint N" (`changes(cp)`) and "between N and M" (`changes(cp, until=cp_m)`; a later
+  feature compares turn by turn).
+* **File record** (per checkpoint and file): its **pre-image** (content at the checkpoint;
+  `None` = not resolved yet) and `noted` (a change was seen while the checkpoint was newest).
+* **Pre-image** `(kind, exists, digest, size, where, snapshot_id, git_oid, git_path,
+  reason)`. `exists`: True, False = the file did not exist (a new file: **revert =
+  delete**), None = unknown (kind `unknown`; never read it as "absent"). `digest` is the
+  SHA-256 of the bytes; `where` says where the bytes are kept: `history` (a local-history
+  snapshot), `memory` (history keeps nothing; gone after a restart), `git` (a blob), `""`
+  (nowhere: compared by digest, never restored). `revertible` is only a hint for the list;
+  what a revert does is decided by `revert_plan` (below).
+
+### Pre-image kinds and their order
+
+Best first (`RANK`); when two describe a file's content at a checkpoint the better one stays:
+
+| kind | where it comes from | exact? |
+|---|---|---|
+| `disk` | read by the store when the checkpoint was taken (see below) | yes |
+| `source` | the agent's protocol gave the old text (e.g. the old side of `openDiff`) | yes, if recorded before the change |
+| `buffer` | the editor's buffer, in sync with the disk | yes, if clean |
+| `git_blob` | git listed the file as neither changed, staged, untracked nor ignored at the checkpoint: the blob at the checkpoint's commit (`cat-file --filters`) | yes (modulo `assume-unchanged` / filters) |
+| `history` | the newest local-history version at or before the checkpoint time with a reason that says it was on disk (`BASELINE_REASONS`: `save`, `agent` — not `reload`, which may hold a dirty buffer's text, nor `revert`, which may hold a buffer's text before a restore); `agent` versions of other checkpoints count (they were on disk) | may be stale (`revert_plan` sets `stale_risk`) |
+| `unknown` | none of the above: listed (while the file exists), no revert, `reason` for the UI | — |
+| `accepted` | a baseline the user accepted (never replaced by the others) | — |
+
+**"Did not exist" is only concluded from a positive check** (`_git_blob`): the commit
+exists (`cat-file -e <head>^{commit}`), `ls-tree -l <head> -- <path>` has no such entry, and
+the nearest existing folder above it is a folder of that commit — not a submodule (gitlink)
+or a file; on a case-insensitive file system (`case_insensitive_fs`: Windows except WSL
+projects, a probed macOS volume) no name differing only in case either. A submodule on the
+way, a failing filter (`cat-file --filters` exits 128, e.g. a required LFS filter missing), a
+blob over 32 MiB or any git error gives `unknown` with a reason — never "absent", whose revert
+would delete the file. Gitlinks are found at resolution time (the folder's entry type in the
+commit), so no list of submodules has to be kept with the checkpoint.
+
+**Case.** Records are keyed by `core.agent_changes.file_key`: `path_key`, case-folded on
+Windows except for WSL paths (`core.paths.is_wsl_path` — a Linux file system, where `Foo.txt`
+and `foo.txt` are two files and keep two records). macOS and Linux keys keep the case: on a
+case-insensitive macOS volume two spellings of one file give two records that read the same
+file (shown twice, never two files merged). Git's case-insensitive lookup is gated on the
+probe (`case_insensitive_fs`: Windows → not WSL; elsewhere `samefile` of a name and its
+swapped-case spelling, once per project), so on a case-sensitive file system a name that
+differs only in case from a committed one is a different file that did not exist. Windows
+folders with per-directory case sensitivity are treated as case-insensitive (known gap).
+
+`source`, `buffer` and `disk` are *recorded* by the caller (`record_pre_image`); `git_blob`
+and `history` are *resolved* when the changes are listed, for a noted file without a
+recorded pre-image, and kept (an `unknown` is looked for again next time).
+
+A recorded pre-image is kept only while it can describe the checkpoint: **before a change
+of the file was noted**, or — once one was — when `as_of_ms` (the time the content was the
+file's, e.g. a clean buffer's last load / save) is not after the checkpoint. The old side of
+a second edit is the result of the first, not the checkpoint's content.
+
+### What a new checkpoint records
+
+`new_checkpoint` runs `git status --porcelain=v2 -z --branch --untracked-files=normal
+--ignored=matching` (the facts: commit + every listed path, at most 5000, else
+"incomplete": nothing counts as clean) and reads (`disk` pre-images, at most 200 files /
+32 MiB, each within `history.max_file_kb`): every file of the previous checkpoint (noted
+ones first — that makes the range "previous ↔ this one" exact; the bytes are stored for
+this checkpoint even when the previous one holds the same, since that one can be pruned) and the files git lists as changed or untracked (they have no exact
+source otherwise; the files of a wholly untracked folder, which status lists as `dir/`, come
+from `git ls-files --others --exclude-standard -- <dir>` within the same caps; ignored files
+are not read). **Hand the prompt to the agent only after
+`new_checkpoint` returned**: a file it changes meanwhile would be captured changed.
+
+### Listing changes
+
+For every file with a record in the range: base = its content at the checkpoint, target =
+its content at `until` (a record) or the disk now (hashed off the loop, or `current` given by
+the caller). `change_kind`: equal digests → not listed (a file changed and changed back);
+absent at both ends → not listed (created and removed again); `exists` False → `added`;
+absent now → `deleted`; else `modified`. An `unknown` base is listed only while the file
+exists (nothing says a vanished temporary file ever existed). **A rename** is a delete plus
+an add (history is per path).
+
+### Accept and revert
+
+* **Accept** = the change leaves the review: `accept(cp, path, new_baseline)` replaces the
+  file's baseline at `cp` — the current bytes for the whole file, the old text with the
+  accepted hunks applied for a per-hunk accept, `None` to accept a deletion. A baseline equal
+  to the file on disk goes to local history; a merged text that was never on disk is no
+  version of the file and is kept in memory only (its digest always).
+* **Revert** goes through **one call order** — nothing else may decide it:
+  1. `changes(cp)` lists the change (with `current_digest`, what the file was then);
+  2. right before writing, the UI reads the bytes it is about to overwrite (the file, or the
+     open buffer's encoded text) and calls `plan = await revert_plan(change, current)`
+     (`current` None = the file does not exist now);
+  3. it acts on `plan.action` only: `write` → put `plan.data` (the pre-image, read now and
+     checked against its digest) into the file through the document layer, so open buffers
+     follow and local history records a `revert` version; `delete` → delete the file (it did
+     not exist at the checkpoint); `none` → show `plan.reason` and do nothing — e.g. the
+     file changed since the list was made (`REASON_STALE`: refresh), the pre-image is
+     unknown or its bytes are gone (pruned history, memory after a restart), the change is
+     a range between two checkpoints, or the path leads through a link / junction outside
+     the project (`REASON_OUTSIDE`);
+  4. `plan.stale_risk` (a `history` pre-image: the newest local-history version, which may
+     predate edits made outside the editor) → ask before writing (after the answer, go back
+     to step 2: the file may have changed while the question was open).
+
+  Links: files are read with the link followed, but a dangling link is never "did not exist"
+  (it is skipped at a checkpoint and unhashed when listed), and a file whose real location
+  is outside the project is neither read at a checkpoint nor reverted.
+
+  `pre_image_bytes` is for *showing* the diff only: its `None` means "did not exist",
+  "unknown" or "gone" alike. Per-hunk revert: the current text with the chosen rows restored
+  from `plan.data` (`core/hunk_restore.restore_rows`), written the same way; the baseline is
+  unchanged.
+
+### Known limits of the attribution and the pre-images
+
+* **Checkout conversions.** A `git_blob` pre-image is the blob as `git cat-file --filters`
+  gives it — with the working-tree conversions (`core.autocrlf`, `.gitattributes` `eol` /
+  `text`, smudge filters). When those settings changed since the checkout, the pre-image can
+  differ from the bytes that were on disk (e.g. line endings): the diff shows that, and a
+  revert writes the converted form.
+* **Late notes.** File-watcher notes arrive after the fact: a change the agent made right
+  before a new checkpoint can be noted after it and land against the newer checkpoint (its
+  range then shows no change there, the older one does). A pre-image is always recorded for
+  the **newest** checkpoint; one whose content is from before it (`as_of_ms`, e.g. a clean
+  buffer loaded earlier) counts when no change was noted since — so if the file changed
+  between the content's time and that checkpoint and the note came late, the newest
+  checkpoint's range also shows the earlier change. Both errors show more, never less, and
+  the revert guard (`current_digest`) still refuses to overwrite anything not listed.
+* **After a restart.** Memory-only pre-images and accepted baselines that were never on disk
+  (`where == "memory"`) are gone: they read as `REASON_LOST`, the change stays listed but is
+  not revertible; the checkpoints themselves, history and git pre-images survive.
+
+## On disk
+
+```
+<project>/.untitled/local/agent-changes/<checkpoint-id>.json   eligible project (signed)
+<data>/agent-changes/<project-id>/<checkpoint-id>.json         otherwise (not signed)
+<project>/.untitled/local/history/ … or <data>/history/…       the pre-images (local history)
+```
+
+**Which place**: the rules of local history (`LocalState.store_dir(root, "agent-changes",
+writing=…)`, shared with `history_dir`): the project's folder when it is eligible, no write
+into it failed in this process and `.untitled` / `local` / `agent-changes` are no link or
+junction; else the data folder (`<project-id>` = `history_policy.project_id`). A failed
+write into the project calls `LocalState.failed(root)` (as history does: the project's state
+uses the data folder for the rest of the run). Reading looks at both places; a checkpoint
+found in both: the copy with the larger `saved_ms` wins.
+
+**File format** (`core.agent_changes.to_doc` / `from_doc`; a contract — change it only with
+a new `version`):
+
+```json
+{"format": "u3k-agent-checkpoint", "version": 1,
+ "id": "cp-1764800000000-0123456789ab", "time_ms": 1764800000000,
+ "root": "C:\\work\\proj", "label": "", "origin": "prompt",
+ "git": {"repo_root": "C:\\work\\proj", "head": "<40 or 64 hex>|null",
+         "dirty": ["src/a.py", "build/"], "complete": true} | null,
+ "files": [{"path": "C:\\work\\proj\\src\\a.py", "noted": true,
+            "pre": {"kind": "disk", "exists": true, "digest": "<sha256>", "size": 12,
+                    "where": "history", "snapshot_id": "<project-id>-p:42"} | null}],
+ "overflow": false, "saved_ms": 1764800000123,
+ "signature": "hmac-sha256:…"}
+```
+
+Written atomically (temp + replace), coalesced (one write per burst of notes), ASCII JSON.
+Local history keeps the bytes as `reason="agent"`, `checkpoint_id=<id>` snapshots
+(`entries_for_checkpoint(id)` lists them).
+
+### Checkpoints found in a project folder
+
+A project folder can arrive with someone else's `.untitled/local/` (an archive, a copied
+folder). Unlike a local-history version — shown only when the user opens a file's timeline —
+a checkpoint would be **listed by the review on its own** and offers *revert*, and a forged
+"added" file would invite a revert that deletes it. So, on top of local history's rules:
+
+* **Signed.** A checkpoint written into a project carries an HMAC of its content made with
+  the session signer (`LocalState.signer`, key in the data folder). A file there that does
+  not verify — unsigned, another installation's, edited — is **ignored**: never listed, never
+  changed, moved or deleted (not even by pruning). Without a usable key the checkpoint goes
+  to the data folder. The signed body includes a context string (`SIGN_CONTEXT`, not stored
+  in the file), so a signature the same key made for other state (a session) never verifies
+  as a checkpoint.
+* **Bounded.** A checkpoint file in a project folder is read only up to 4 MiB
+  (`PROJECT_DOC_BYTES`; a bigger one of ours is written to the data folder instead). A
+  listing looks at the newest 2000 names and reads at most 64 MiB per place
+  (`LOAD_SCAN_FILES` / `LOAD_SCAN_BYTES`); only files that verify count toward the 200 loaded
+  ones (`LOAD_MAX_FILES`), so newer junk cannot push ours out unless it exceeds those bounds.
+* **Checked anyway** (`from_doc`): format and version, id pattern (and file name = id), the
+  root must be the project's (`file_key`), every file path inside it
+  (`history_policy.safe_entry_path`: no `..`, UNC / device spelling, drive switch), kinds /
+  `where` from the known sets and consistent, digests / oids / snapshot ids by pattern, git
+  paths as safe relative parts, the repository root must contain or lie in the project, sizes
+  and counts bounded (16 MiB per file in the data folder, 4 MiB in a project, at most
+  200 files per place, `MAX_FILES` records, 5000
+  git paths, label 200 / reason 256 characters). Anything off: the whole file is ignored.
+* **Bytes are verified**: `pre_image_bytes` returns bytes only when their SHA-256 equals the
+  recorded digest (a replaced history store or git object cannot change what is restored). A
+  git blob is read only from the repository `discover` finds for the project now, and only
+  when its root is the recorded one.
+* **Links**: the folders on the way (`store_dir`) and each checkpoint file (`lstat`) — a link
+  or junction is not read; a file is not written through one.
+
+## API
+
+```python
+from untitled3000.services.agent_changes import AgentChanges
+
+svc = AgentChanges(history, local_state=app.local_state, git_runner=runner,
+                   keep=lambda: core.agent_changes.keep_from(settings.get))
+# or AgentChanges.from_settings(settings, history, local_state=..., git_runner=...)
+
+await svc.new_checkpoint(project_root, *, label="", origin="manual") -> Checkpoint
+svc.note_changed(project_root, *paths) -> None             # any thread, returns at once
+await svc.record_pre_image(project_root, path, data: bytes | None, kind="source",
+                           *, as_of_ms=None, encoding_info=None) -> bool
+await svc.changes(cp, *, until: Checkpoint | None = None,
+                  current: Mapping[path, bytes | None] | None = None) -> ChangeSet
+await svc.revert_plan(change, current: bytes | None) -> RevertPlan   # the only way to revert
+await svc.pre_image_bytes(change) -> bytes | None          # for showing; None: absent / unknown / gone
+await svc.target_bytes(change) -> bytes | None             # a range's end (None: the disk)
+await svc.accept(cp, path, new_baseline: bytes | None, *, encoding_info=None) -> bool
+await svc.checkpoints(project_root) -> list[Checkpoint]    # newest first
+await svc.prune(project_root) -> int
+await svc.flush(); svc.wait_idle(timeout) -> bool; svc.shutdown()
+svc.history_enabled -> bool                                # False: revert is limited
+```
+
+`ChangeSet(checkpoint, until, changes: tuple[Change, ...], truncated, history_enabled)` is
+iterable. `Change(path, kind, pre_image, checkpoint_id, current_digest, target,
+target_checkpoint_id)`; `kind` ∈ `added | modified | deleted`; `revertible` (a hint).
+`RevertPlan(action: "write" | "delete" | "none", data, reason, stale_risk)`; the pure part
+is `core.agent_changes.plan_revert(change, current_digest)`.
+
+`note_changed` and `record_pre_image` take the **project root**, not a checkpoint: both
+always apply to the project's newest checkpoint (the chain needs that). No public call
+raises for an I/O problem (logged; `False` / `None` / an empty result); a wrong `origin` or
+`kind` raises `ValueError`.
+
+### Threading
+
+Coroutines run on the `AsyncRuntime` loop (GUI callers: `run_async` + `Dispatcher`,
+[threading](threading.md)). The model changes on one writer thread (`DaemonThreadPool(1)`,
+FIFO: notes, records and checkpoints apply in the order they were asked) under a lock;
+reading and hashing files run on the loop's default executor, git on the loop, local
+history on its own threads. `note_changed` only queues. At exit call `wait_idle(timeout)`
+(or `await flush()`) before the runtime stops, then `shutdown()`.
+
+## Limits
+
+| | |
+|---|---|
+| `agent_changes.keep_checkpoints` (setting, default `20`, 1…1000) | checkpoints kept per project; older ones are dropped after every new checkpoint (their files deleted; their local-history versions stay and age out by `history.*`) |
+| `MAX_FILES` = 1000 | files one checkpoint tracks; more → `ChangeSet.truncated` |
+| exclusion | outside the project, the project folder itself, `.untitled/local/`, any `.git` folder, `history.exclude` (local history's list and matcher, relative to the project) |
+| capture | 200 files / 32 MiB per checkpoint, each ≤ `history.max_file_kb` |
+| memory | 64 MiB of pre-images across projects (history off / skipped files), each ≤ `history.max_file_kb`; bytes no record uses are freed when a record is replaced or accepted, and when full the bytes of the oldest checkpoints (older than the one storing) make room — those pre-images then read as lost (`REASON_LOST`) |
+| hashing | a current file over 256 MiB is not hashed: it counts as changed |
+
+## For the UI
+
+* **When to take a checkpoint**: before handing a prompt to the agent (`prompt`; await it,
+  then send), on the user's command (`manual`), when the agent finished a turn (`turn_end`).
+* **Feed it**: the project's file watcher → `note_changed(root, *paths)` for content
+  changes, creations and deletions (the editor's ignore rules may filter first; build
+  outputs that are not in `history.exclude` would otherwise fill the list). The bridge's
+  `openDiff` → `record_pre_image(root, path, old_bytes or None, "source")` *before* the
+  change lands. Before a reload replaces a **clean** buffer →
+  `record_pre_image(root, path, buffer_bytes, "buffer", as_of_ms=<its last load / save>)`.
+* **Show**: `changes(cp)` on refresh (debounced); diff `pre_image_bytes(change)` against the
+  disk (or `target_bytes` for a range); decode with the editor's text rules (the store keeps
+  bytes). `history_enabled` False → say "local history is off: revert is limited";
+  `not change.revertible` → show `change.pre_image.reason`.
+* **Act**: revert = the call order above (`revert_plan` with the bytes about to be
+  overwritten, then act on its action only); accept =
+  `accept(cp, path, bytes_shown)` with the bytes the user saw (not re-read: a change that
+  arrived meanwhile stays in the review).
+
+Residual risks: changes the watcher misses are attributed to a later range (the
+`disk` capture of the next checkpoint limits this to one range); git's `assume-unchanged` /
+`skip-worktree` files look clean; a `history` pre-image may be older than the checkpoint's
+content (branch switch, edit outside the editor) — it is labelled as such; a pre-image whose
+history version was pruned (age / size limits of local history) cannot be restored any more
+but is still compared by digest.

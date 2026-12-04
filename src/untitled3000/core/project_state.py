@@ -6,6 +6,7 @@ What lives there (ARCHITECTURE §7, docs/dev/sessions.md)::
     .untitled/local/session.json               the project's session (layout, tabs, carets ...)
     .untitled/local/plugin-storage/<p>.json    plugins' per-project storage (trusted folders)
     .untitled/local/history/                   local history of the project's files
+    .untitled/local/agent-changes/             checkpoints of the agent changes review
 
 Hot-exit buffers (``<data>/sessions/<key>/buffers/``), the no-project session, the global
 default layout and the trusted-folders list stay in the user data folder.
@@ -79,6 +80,7 @@ PLUGIN_STORAGE_DIR = "plugin-storage"
 HISTORY_DIR = "history"  # local history (services/local_history)
 #: the files SQLite uses for the history index (none may be a link / junction)
 HISTORY_DB_FILES = ("index.db", "index.db-wal", "index.db-shm", "index.db-journal")
+AGENT_CHANGES_DIR = "agent-changes"  # agent changes review checkpoints (services/agent_changes)
 KEY_FILE = "project-state.key"
 SIGNATURE_KEY = "signature"
 BUFFERS_KEY = "buffers_key"
@@ -382,12 +384,15 @@ class LocalState:
             return None
         return local_dir(root) / PLUGIN_STORAGE_DIR / name
 
-    def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
-        """``.untitled/local/history/`` of ``root``, the home of its local history; None: the
-        user data folder (no project, not eligible, a link or junction on the way). For
-        ``writing`` also None once a write into the project failed (:meth:`failed`);
-        reading still looks there, so versions recorded before the failure stay visible.
-        A few ``lstat`` calls (blocking)."""
+    def store_dir(
+        self, root: Path | None, sub: str, *, writing: bool, files: tuple[str, ...] = ()
+    ) -> Path | None:
+        """``.untitled/local/<sub>/`` of ``root``, the home of a store kept in the project
+        (local history, the agent changes review); None: the user data folder (no project,
+        not eligible, a link or junction on the way — ``.untitled``, ``local``, ``<sub>``
+        or one of ``files`` in it). For ``writing`` also None once a write into the
+        project failed (:meth:`failed`); reading still looks there, so what was recorded
+        before the failure stays visible. A few ``lstat`` calls (blocking)."""
         if root is None:
             return None
         if writing:
@@ -395,11 +400,19 @@ class LocalState:
                 return None
         elif not eligible(root, path_class=self._path_class):
             return None
+        if files:
+            if any(self.redirected(root, sub, file=f) for f in files):
+                return None
+        elif self.redirected(root, sub):
+            return None
+        return local_dir(root) / sub
+
+    def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
+        """``.untitled/local/history/`` of ``root``, the home of its local history
+        (:meth:`store_dir`)."""
         # SQLite opens (and writes) the journal files next to the database too: a link
         # there would let it write outside the store
-        if any(self.redirected(root, HISTORY_DIR, file=f) for f in HISTORY_DB_FILES):
-            return None
-        return local_dir(root) / HISTORY_DIR
+        return self.store_dir(root, HISTORY_DIR, writing=writing, files=HISTORY_DB_FILES)
 
     def ensure(self, root: Path, *sub: str) -> None:
         """Before a write into ``root``'s local folder (``sub``: folders below it); a link

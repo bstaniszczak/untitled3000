@@ -81,6 +81,12 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `session.autosave_seconds` | `15` | *editing.* how often the session (tabs, carets, unsaved text) is saved in the background, for crash safety; 0 = only on close |
 | `session.undo_history_mb` | `4` | *editing.* undo/redo history kept with each unsaved tab across restarts (hot exit): at most this many MB of edited text per tab, oldest steps are dropped first; 0 = don't keep it |
 
+## `agent_changes`
+
+| Key | Default | Description |
+|---|---|---|
+| `agent_changes.keep_checkpoints` | `20` | *agent changes review: checkpoints taken before an AI agent changes files, kept in the project's .untitled/local/agent-changes folder or in the editor's data folder; the content before a change is kept in the local history.* checkpoints kept per project (the newest ones); older ones are deleted when a new one is taken |
+
 ## `history`
 
 | Key | Default | Description |

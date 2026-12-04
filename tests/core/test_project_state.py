@@ -381,6 +381,28 @@ def test_history_dir_follows_the_session_rules(tmp_path: Path) -> None:
     assert linked.history_dir(root, writing=False) is None
 
 
+def test_store_dir_checks_its_folder_and_files_for_links(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "proj")
+    local_root = root / ".untitled" / "local"
+    want = local_root / "store"
+    st = ps.LocalState(tmp_path / "data", path_class=local)
+    assert st.store_dir(root, "store", writing=True) == want
+    assert st.store_dir(None, "store", writing=False) is None
+
+    def linked_at(target: Path) -> ps.LocalState:
+        return ps.LocalState(
+            tmp_path / "data", path_class=local, is_redirected=lambda p: Path(p) == target
+        )
+
+    assert linked_at(want).store_dir(root, "store", writing=False) is None
+    assert linked_at(local_root).store_dir(root, "store", writing=True) is None
+    assert linked_at(want / "x.db").store_dir(root, "store", writing=True) == want
+    assert linked_at(want / "x.db").store_dir(root, "store", writing=True, files=("x.db",)) is None
+    st.failed(root, PermissionError("read-only"))
+    assert st.store_dir(root, "store", writing=True) is None
+    assert st.store_dir(root, "store", writing=False) == want
+
+
 def _w(s: str) -> str:
     """A Windows spelling written with "/" (avoids a wall of backslashes)."""
     return s.replace("/", chr(92))
