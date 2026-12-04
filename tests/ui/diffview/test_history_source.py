@@ -129,6 +129,24 @@ def test_apply_rows_builds_the_buffer_edit(tmp_path: Path) -> None:
     asyncio.run(go())
 
 
+def test_a_missing_file_has_the_empty_base(tmp_path: Path) -> None:
+    history, f = make(tmp_path)
+
+    async def go() -> None:
+        sid = await history.snapshot(f, b"keep\n", "save")
+        assert sid is not None
+        entry = await history.entry(sid)
+        assert entry is not None
+        src = HistoryVersion(history, f, entry)  # not open, not on disk
+        loaded = await src.load(encoding=None, fallback="system")
+        assert loaded.new_text is None
+        doc = build(loaded, ignore_whitespace=False, max_lines=1000, word_diff=False).doc
+        edit = await src.apply_rows("restore", doc, loaded, [0])
+        assert edit.base == "" and edit.text == "keep\n"
+
+    asyncio.run(go())
+
+
 def test_patch_text_numbers_its_hunks_like_the_document(tmp_path: Path) -> None:
     history, f = make(tmp_path)
 

@@ -145,7 +145,9 @@ class HistoryVersion:
         return BufferEdit(
             self.file,
             text,
-            loaded.new_text,
+            # a missing file is the empty text: a file or tab that appears before the edit
+            # is applied is refused, not overwritten
+            "" if loaded.new_text is None else loaded.new_text,
             f"Restored {n} line{'s' if n != 1 else ''} of {self.path} from {when} "
             "(Undo reverts it; Save writes it)",
         )
