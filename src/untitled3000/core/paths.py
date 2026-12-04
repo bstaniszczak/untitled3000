@@ -193,6 +193,20 @@ def is_wsl_path(path: str | os.PathLike[str]) -> bool:
     return wsl_parts(path) is not None
 
 
+def is_unc_path(path: str | os.PathLike[str]) -> bool:
+    r"""``path`` is spelled as a network (UNC) path: ``\\server\share\...``, the WSL forms
+    ``\\wsl.localhost\...`` / ``\\wsl$\...`` and ``\\?\UNC\server\share``, with either kind
+    of slash. ``\\?\C:\...`` and device paths (``\\.\pipe\x``) are not. Pure string
+    analysis: no file system access and no drive type query (a mapped drive ``Z:\`` is not
+    recognised here)."""
+    s = os.fspath(path).replace("/", "\\")
+    if s[:2] != "\\\\":
+        return False
+    if s[2:4] in ("?\\", ".\\"):
+        return s[4:8].upper() == "UNC\\"
+    return True
+
+
 def display_name(path: str | os.PathLike[str]) -> str:
     r"""Short human name of a folder: its last component; for a WSL distribution root the
     distribution (``Ubuntu-22.04``); for a drive or another share root the whole path."""

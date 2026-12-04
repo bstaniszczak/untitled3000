@@ -56,6 +56,7 @@ from untitled3000.core.paths import (
     classify_path,
     is_broad_folder,
     is_inside,
+    is_unc_path,
     is_wsl_path,
     normalize_path,
     path_key,
@@ -327,6 +328,7 @@ class LocalState:
         self._path_class = path_class
         self._is_redirected = is_redirected
         self._failed: dict[str, str] = {}  # path key of a root -> why its folder failed
+        self._unreadable: set[str] = set()  # roots whose folder failed to be read
         self._redirect_logged: set[str] = set()
         self._lock = threading.Lock()
 
@@ -407,9 +409,21 @@ class LocalState:
             return None
         return local_dir(root) / sub
 
+    def unreadable(self, root: Path) -> bool:
+        """Reading ``root``'s folder failed in this process (:meth:`failed` with
+        ``reading=True``): it is not read again."""
+        with self._lock:
+            return path_key(root) in self._unreadable
+
     def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
         """``.untitled/local/history/`` of ``root``, the home of its local history
-        (:meth:`store_dir`)."""
+        (:meth:`store_dir`). None, for reading too, when ``root`` is a network path (UNC,
+        WSL: SQLite cannot lock files there, every call would wait for the busy timeout;
+        a file left there is never opened) or when the project's store already failed in
+        this run could not even be read (a mapped network drive or anything else the path
+        does not show): its versions are in the user data folder."""
+        if root is None or is_unc_path(root) or self.unreadable(root):
+            return None
         # SQLite opens (and writes) the journal files next to the database too: a link
         # there would let it write outside the store
         return self.store_dir(root, HISTORY_DIR, writing=writing, files=HISTORY_DB_FILES)
@@ -419,11 +433,15 @@ class LocalState:
         or junction on the way raises (blocking; ``OSError``)."""
         ensure_local_dir(root, *sub, is_redirected=self._is_redirected)
 
-    def failed(self, root: Path, error: BaseException) -> None:
+    def failed(self, root: Path, error: BaseException, *, reading: bool = False) -> None:
         """A write into ``root``'s folder failed: its state goes to the user data folder for
-        the rest of this run (said once in the log, not in a dialog)."""
+        the rest of this run (said once in the log, not in a dialog). ``reading``: the
+        folder could not be read either (a store that is locked, e.g. on a network drive):
+        :meth:`history_dir` then answers None for reading too."""
         key = path_key(root)
         with self._lock:
+            if reading:
+                self._unreadable.add(key)
             if key in self._failed:
                 return
             self._failed[key] = str(error)

@@ -8,6 +8,7 @@ from untitled3000.core.paths import (
     cache_dir,
     classify_path,
     display_name,
+    is_unc_path,
     is_wsl_path,
     normalize_path,
     path_key,
@@ -336,3 +337,39 @@ def test_providers_relative_with_expanding_casefold() -> None:
     assert selector_matches(
         sel, syntax="python", path="/p/Straße/src/a.py", root="/p/STRASSE", case_sensitive=False
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"\\server\share\p",
+        r"\\server\share",
+        r"\\wsl.localhost\Ubuntu-22.04\home\me\p",
+        r"\\wsl$\Ubuntu\home",
+        "//wsl.localhost/Ubuntu/home",
+        "//server/share/p",
+        r"\\?\UNC\server\share\p",
+        r"\\?\unc\wsl$\Ubuntu\x",
+    ],
+)
+def test_is_unc_path_true(path: str) -> None:
+    assert is_unc_path(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "",
+        r"C:\proj",
+        "Z:/proj",
+        r"\\?\C:\proj",
+        r"\\.\pipe\x",
+        "/home/me/p",
+        "/",
+        "proj/sub",
+        r"rel\path",
+        r"\single",
+    ],
+)
+def test_is_unc_path_false(path: str) -> None:
+    assert not is_unc_path(path)

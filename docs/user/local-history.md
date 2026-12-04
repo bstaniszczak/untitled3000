@@ -31,6 +31,11 @@ Compressed copies of file contents are kept in one of two places:
   project) for everything else: files outside a project, the window without a project,
   projects that cannot hold it, and a project whose folder turned out not to be writable
   (the log says so once; from then on that project's new versions go to the data folder).
+  Projects opened through a network or WSL path (`\\server\share\...`,
+  `\\wsl.localhost\<distro>\...`) always keep their versions here: the database the
+  history uses cannot lock files on such shares, so every call would wait several seconds
+  and then fail. A project folder on a mapped network drive (`Z:\`) that fails in the same
+  way is read and written in the data folder for the rest of that run.
 
 Showing the history, restoring a version and *Restore Deleted File* read **both** places
 and merge them by time, so versions kept earlier or during such a fallback never disappear.

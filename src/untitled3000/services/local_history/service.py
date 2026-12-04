@@ -146,9 +146,16 @@ class LocalHistory:
                 untrusted=True,
                 read_limit=self._foreign_read_limit,
                 on_corrupt=lambda _exc, sid=sid, root=root, d=d: self._corrupt_found(sid, root, d),
+                on_read_error=lambda exc, root=root: self._read_failed(root, exc),
             )
             self._stores[sid] = store
         return store
+
+    def _read_failed(self, root: str, error: BaseException) -> None:
+        """Reading a project's own store failed (e.g. ``database is locked`` on a mapped
+        network drive): it is not tried again in this run, like after a failed write."""
+        if self._local is not None:
+            self._local.failed(Path(root), error, reading=True)
 
     def _corrupt_found(self, sid: str, root: str, directory: Path) -> None:
         """A project's own index is damaged: ask the user, once per project and session."""
