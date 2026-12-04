@@ -258,3 +258,60 @@ def test_parse_filter_takes_only_known_filters() -> None:
     assert model.parse_filter("merged") == "merged"
     for junk in (None, "", "nope", 3, ["waiting"], {"a": 1}):
         assert model.parse_filter(junk) == "open"
+
+
+# ------------------------------------------------------------------ loading state (spinner)
+
+
+def test_load_tracker_follows_the_latest_click() -> None:
+    t = model.LoadTracker()
+    a = t.start_details(7)
+    assert t.details_number == 7 and t.busy
+    b = t.start_details(8)  # clicked another row meanwhile
+    assert t.details_number == 8
+    assert t.finish_details(a) is False  # A's late completion: B's spinner stays
+    assert t.details_number == 8
+    assert t.finish_details(b) is True
+    assert t.details_number is None and not t.busy
+    assert t.finish_details(b) is False  # twice is harmless
+
+
+def test_load_tracker_failure_clears_like_completion() -> None:
+    t = model.LoadTracker()
+    tok = t.start_details(3)
+    assert t.finish_details(tok)
+    assert t.details_number is None
+
+
+def test_load_tracker_list_superseded_by_a_newer_filter() -> None:
+    t = model.LoadTracker()
+    a = t.start_list("open")
+    b = t.start_list("closed")
+    assert t.list_filter == "closed"
+    assert t.finish_list(a) is False and t.list_filter == "closed"
+    assert t.finish_list(b) is True and t.list_filter is None
+
+
+def test_load_tracker_lists_and_details_are_independent() -> None:
+    t = model.LoadTracker()
+    lt = t.start_list("open")
+    dt = t.start_details(1)
+    assert t.finish_list(lt) and t.details_number == 1
+    assert t.finish_details(dt) and not t.busy
+
+
+def test_load_tracker_clear_ignores_everything_in_flight() -> None:
+    t = model.LoadTracker()
+    lt, dt = t.start_list("open"), t.start_details(1)
+    t.clear()
+    assert not t.busy
+    assert not t.finish_list(lt) and not t.finish_details(dt)
+    new = t.start_details(2)  # a new repository's load is not cleared by the old ones
+    assert not t.finish_details(dt) and t.details_number == 2
+    assert t.finish_details(new)
+
+
+def test_spinner_text_cycles() -> None:
+    n = len(model.SPINNER_FRAMES)
+    assert model.spinner_text(0, "#7") == f"{model.SPINNER_FRAMES[0]} #7"
+    assert model.spinner_text(n, "#7") == model.spinner_text(0, "#7")

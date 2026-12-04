@@ -41,6 +41,14 @@ minor versions may still change settings, commands and the plugin API.
   the pointer, which moved dozens of lines per pixel in long files. Pressing inside the
   highlighted viewport grabs it where you pressed; pressing outside centres it on the pointer.
 
+### Changed
+- **Code Review pane shows what it loads.** While a pull / merge request loads (details,
+  discussion, changed files) the first column of its row shows a spinner in place of the
+  symbol, following the row that is actually loading; while the list loads (first load,
+  Refresh, another filter, another repository) the table shows a *Loading…* row instead of
+  looking empty. The spinner's timer runs only while something loads.
+
+
 ## [0.8.0] - 2026-12-04
 
 ### Added

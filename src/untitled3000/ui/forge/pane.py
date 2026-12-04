@@ -47,6 +47,7 @@ else:
 
 log = logging.getLogger(__name__)
 
+PLACEHOLDER = -1  # item data of the "Loading…" row
 LIST_CACHE_SIZE = 32  # (repository, filter) lists kept for showing at once
 
 
@@ -107,6 +108,11 @@ class ReviewPane(wx.Panel):
         self._want: int | None = None  # number to select once the list is loaded
         self._caption = ""
         self._colours: Colours = model.Colours()
+        self.loads = model.LoadTracker()  # what the spinner shows (details of a row / the list)
+        self._spin_frame = 0
+        self._spin_rows: list[tuple[int, str]] = []  # (row, text after the spinner)
+        self._row_info: list[tuple[int, str, str]] = []  # per row: number, symbol + ref, ref
+        self._timer: wx.Timer | None = None  # runs only while ``_spin_rows`` is not empty
 
     @property
     def bridge(self) -> ForgeBridge:
@@ -148,6 +154,9 @@ class ReviewPane(wx.Panel):
         ):
             self.list.InsertColumn(i, title, width=width)
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_selected)
+        self._timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._on_tick, self._timer)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         self.note = wx.StaticText(self, label="")
         self.retry = wx.Button(self, label="Retry", style=wx.BU_EXACTFIT)
         self.retry.SetToolTip("Load this list again")
@@ -247,6 +256,7 @@ class ReviewPane(wx.Panel):
             self._list_gen += 1
             self._details_gen += 1
             self.loading_list = self.loading_details = False
+            self.loads.clear()
             self._fs_version = fs.version if fs is not None else -1
             self.rows, self.cursor, self.selected = [], None, None
             self.list_loaded = False
@@ -308,6 +318,7 @@ class ReviewPane(wx.Panel):
         if not self._built:
             return
         self.state_changed()
+        self._refresh_spinner()  # the timer stopped while the pane was hidden
         fs = self.fs
         if (
             fs is not None
@@ -381,6 +392,7 @@ class ReviewPane(wx.Panel):
         key = (fs.key, filt)
         self.list_error = None
         if filt == "waiting":  # the review inbox's answer: no request
+            self.loads.list_filter = None
             self.loading_list = False
             self.list_loaded = True
             self.rows = [w.change_request() for w in self.bridge.inbox.waiting_here()]
@@ -396,9 +408,11 @@ class ReviewPane(wx.Panel):
             self.rows, self.cursor = (list(cached[0]), cached[1]) if cached else ([], None)
             self.list_loaded = cached is not None
         self.loading_list = True
+        ltok = self.loads.start_list(filt)
         self._fill_list()
 
         def done(page: Any) -> None:
+            self.loads.finish_list(ltok)
             if not self:
                 return
             if fs_key != self._fs_key:  # a reply for another repository
@@ -430,6 +444,7 @@ class ReviewPane(wx.Panel):
                     self.select_number(cur.number)
 
         def failed(exc: BaseException) -> None:
+            self.loads.finish_list(ltok)
             if gen != self._list_gen or not self or fs_key != self._fs_key:
                 return
             self.loading_list = False
@@ -542,10 +557,13 @@ class ReviewPane(wx.Panel):
         lst.DeleteAllItems()
         bold = lst.GetFont().Bold()
         sel_index = -1
+        info: list[tuple[int, str, str]] = []  # (number, first column, number's text)
+        rows = self.shown_rows()
         for i, (cr, current) in enumerate(self.shown_rows()):
             waiting = cr.number in self.waiting
             mark = "● " if current else "◆ " if waiting else ""
             lst.InsertItem(i, mark + cr.ref)
+            info.append((cr.number, mark + cr.ref, cr.ref))
             lst.SetItem(i, 1, model.list_label(cr).removeprefix(cr.ref + " "))
             lst.SetItem(i, 2, cr.author)
             lst.SetItem(i, 3, model.relative_time(cr.updated))
@@ -554,11 +572,69 @@ class ReviewPane(wx.Panel):
                 lst.SetItemFont(i, bold)
             if self.selected is not None and cr.number == self.selected.number:
                 sel_index = i
+        if self._list_placeholder(len(rows)):  # nothing of this list yet: say so in the table
+            i = len(rows)
+            lst.InsertItem(i, model.spinner_text(self._spin_frame, ""))
+            lst.SetItem(i, 1, "Loading…")
+            lst.SetItemData(i, PLACEHOLDER)
+            info.append((PLACEHOLDER, "", ""))
         if sel_index >= 0:
             lst.SetItemState(sel_index, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
         lst.Thaw()
+        self._row_info = info
+        self._spin_rows = []
+        self._refresh_spinner()
         self.more.Show(self.cursor is not None)
         self._show_note()
+
+    def _list_placeholder(self, shown: int) -> bool:
+        """A "Loading…" row: the list loads and has no rows of its own yet (the current
+        branch's row does not count: it is there whatever the filter)."""
+        fs = self.fs
+        if fs is None or not fs.ok or self.rows or self.list_error is not None:
+            return False
+        if self.filter == "waiting":
+            return self._inbox_state(fs)[0]
+        return self.loads.list_filter == self.filter and not self.list_loaded
+
+    # -- spinner (one timer, running only while a row shows it) ------------------------------
+    def _refresh_spinner(self) -> None:
+        """Put the spinner on the row loading now (and the symbol back on the one that
+        was), then start / stop the timer: it runs only while a row spins and the pane is
+        visible. Rows are updated in place (no rebuild: the selection stays)."""
+        if not self._built or self._timer is None:
+            return
+        num = self.loads.details_number
+        old = {i for i, _ in self._spin_rows}
+        new: list[tuple[int, str]] = []
+        for i, (number, text, ref) in enumerate(self._row_info):
+            if number in (PLACEHOLDER, num):
+                new.append((i, ref))
+            elif i in old and i < self.list.GetItemCount():
+                self.list.SetItem(i, 0, text)
+        self._spin_rows = new
+        for i, ref in new:
+            self.list.SetItem(i, 0, model.spinner_text(self._spin_frame, ref))
+        if new and self.IsShownOnScreen():
+            if not self._timer.IsRunning():
+                self._timer.Start(90)
+        elif self._timer.IsRunning():
+            self._timer.Stop()
+
+    def _on_tick(self, evt: wx.TimerEvent) -> None:
+        if not self or not self._spin_rows or not self.IsShownOnScreen():
+            if self._timer is not None:
+                self._timer.Stop()
+            return
+        self._spin_frame += 1
+        for i, rest in self._spin_rows:
+            if i < self.list.GetItemCount():
+                self.list.SetItem(i, 0, model.spinner_text(self._spin_frame, rest))
+
+    def _on_destroy(self, evt: wx.WindowDestroyEvent) -> None:
+        if evt.GetEventObject() is self and self._timer is not None:
+            self._timer.Stop()
+        evt.Skip()
 
     def list_texts(self) -> list[str]:
         """What the list shows (tests): ``"● #7 Title"``, ``"◆ #9 Title"`` (waiting)."""
@@ -592,6 +668,8 @@ class ReviewPane(wx.Panel):
 
     def _on_selected(self, evt: wx.ListEvent) -> None:
         number = int(self.list.GetItemData(evt.GetIndex()))
+        if number == PLACEHOLDER:
+            return
         if self.selected is not None and self.selected.number == number:
             return
         cr = next((c for c, _ in self.shown_rows() if c.number == number), None)
@@ -608,6 +686,8 @@ class ReviewPane(wx.Panel):
         gen = self._details_gen
         fs_key = fs.key
         self.loading_details = True
+        dtok = self.loads.start_details(number)
+        self._refresh_spinner()
 
         async def work() -> tuple[Any, ...]:
             full = await repo.get(number)
@@ -621,6 +701,7 @@ class ReviewPane(wx.Panel):
             return full, threads, comments, body, files
 
         def done(result: tuple[Any, ...]) -> None:
+            self._details_loaded(dtok)
             if gen != self._details_gen or not self or fs_key != self._fs_key:
                 return
             self.loading_details = False
@@ -636,6 +717,7 @@ class ReviewPane(wx.Panel):
         )
 
         def failed(exc: BaseException) -> None:
+            self._details_loaded(dtok)
             if gen != self._details_gen or fs_key != self._fs_key:
                 return
             self.loading_details = False
@@ -650,6 +732,12 @@ class ReviewPane(wx.Panel):
             what="Loading the details",
             cr=shown,
         )
+
+    def _details_loaded(self, token: int) -> None:
+        """A details load ended (done, failed or stale): the spinner leaves its row when
+        ``token`` is still the latest load."""
+        if self.loads.finish_details(token) and self:
+            self._refresh_spinner()
 
     def _show_details(self) -> None:
         if not self._built:

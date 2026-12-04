@@ -606,6 +606,14 @@ switch = **one** list request (first page only; no per-row requests); GitLab's i
 conditional (`GitLabRepo` keeps `(ETag, page)` per list endpoint → `If-None-Match`, `304` =
 the kept page). Inside WSL every request costs a `wsl.exe` start (0.3–1 s).
 
+**Loading feedback.** `model.LoadTracker` (wx-free; `ReviewPane.loads`) holds which
+request's details load and which filter's list loads, each with a token: a stale completion
+(another row was clicked, a newer filter) never clears a newer load's state. The row loading
+shows `model.spinner_text` in its first column (braille frames, so the theme colours apply);
+a list with no rows of its own yet shows a *Loading…* placeholder row (item data
+`PLACEHOLDER`). One `wx.Timer` advances the frame and runs only while a row spins and the
+pane is visible.
+
 Details = `get`, then `threads` + `comments` + `files` + the description rendered with
 `core.markdown.render(…, RenderOptions(untrusted=True))` (worker thread: anyone who can
 open a pull request writes it — no raw HTML, no image loads, links only http / https /
