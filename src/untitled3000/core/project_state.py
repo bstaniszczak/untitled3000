@@ -419,8 +419,8 @@ class LocalState:
         """``.untitled/local/history/`` of ``root``, the home of its local history
         (:meth:`store_dir`). None, for reading too, when ``root`` is a network path (UNC,
         WSL: SQLite cannot lock files there, every call would wait for the busy timeout;
-        a file left there is never opened) or when the project's store already failed in
-        this run could not even be read (a mapped network drive or anything else the path
+        a file left there is never opened) or when the project's store already could not
+        be read in this run (a mapped network drive or anything else the path
         does not show): its versions are in the user data folder."""
         if root is None or is_unc_path(root) or self.unreadable(root):
             return None
