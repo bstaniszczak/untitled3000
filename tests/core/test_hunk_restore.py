@@ -165,12 +165,12 @@ def test_unified_text_and_hunk_header_index() -> None:
 
 
 def test_editor_lines_split_like_scintilla_not_like_splitlines() -> None:
-    text = "a\x0cb\nc d\r\ne\x85f\rg\n"
-    assert editor_lines(text) == ["a\x0cb", "c d", "e\x85f", "g"]
+    text = "a\x0cb\nc\u2028d\r\ne\x85f\rg\n"
+    assert editor_lines(text) == ["a\x0cb", "c\u2028d", "e\x85f", "g"]
     assert len(text.splitlines()) > 4
     # the caret's line indexes the diff text the editor shows, whatever the content holds
     old = "".join(f"l{i}\n" for i in range(30))
-    new = old.replace("l2\n", "T\x0cW\n").replace("l25\n", "ab cd\n")
+    new = old.replace("l2\n", "T\x0cW\n").replace("l25\n", "ab\u2028cd\n")
     doc = from_texts(old, new)
     lines = editor_lines(unified_text(doc, "a", "b"))
     second = next(i for i, x in enumerate(lines) if x.startswith("@@ ") and i > 3)
