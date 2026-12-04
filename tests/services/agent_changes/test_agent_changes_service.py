@@ -1030,3 +1030,32 @@ def test_a_checkpoint_keeps_its_bytes_when_the_previous_one_is_pruned(proj: Path
         assert [ent.id for ent in own] == [c.pre_image.snapshot_id]
 
     run(go())
+
+
+def test_memory_makes_room_from_the_oldest_checkpoints(tmp_path: Path, proj: Path) -> None:
+    e = Env(tmp_path, proj, enabled=False)
+    e.svc = AgentChanges(e.history, base_dir=e.data_dir, local_state=e.state, memory_budget=6)
+    a, b, c = proj / "a.txt", proj / "b.txt", proj / "c.txt"
+
+    def held() -> int:
+        return e.svc._memory_bytes  # pyright: ignore[reportPrivateUsage]
+
+    async def go() -> None:
+        cp1 = await e.svc.new_checkpoint(proj)
+        assert await e.svc.record_pre_image(proj, a, b"12345")
+        assert held() == 5
+        assert await e.svc.accept(cp1, a, None)  # the replaced bytes are freed
+        assert held() == 0
+        assert await e.svc.record_pre_image(proj, b, b"67890")
+        b.write_bytes(b"changed")
+        e.svc.note_changed(proj, b)
+        cp2 = await e.svc.new_checkpoint(proj)
+        assert await e.svc.record_pre_image(proj, c, b"xyz12")  # room from cp1's bytes
+        c.write_bytes(b"changed")
+        e.svc.note_changed(proj, c)
+        (newer,) = await e.svc.changes(cp2)
+        assert await e.svc.pre_image_bytes(newer) == b"xyz12"
+        older = by_path(await e.svc.changes(cp1, until=cp2))
+        assert older["b.txt"].pre_image.reason == ac.REASON_LOST
+
+    run(go())

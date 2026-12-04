@@ -246,7 +246,7 @@ history on its own threads. `note_changed` only queues. At exit call `wait_idle(
 | `MAX_FILES` = 1000 | files one checkpoint tracks; more → `ChangeSet.truncated` |
 | exclusion | outside the project, the project folder itself, `.untitled/local/`, any `.git` folder, `history.exclude` (local history's list and matcher, relative to the project) |
 | capture | 200 files / 32 MiB per checkpoint, each ≤ `history.max_file_kb` |
-| memory | 64 MiB of pre-images across projects (history off / skipped files), each ≤ `history.max_file_kb` |
+| memory | 64 MiB of pre-images across projects (history off / skipped files), each ≤ `history.max_file_kb`; bytes no record uses are freed when a record is replaced or accepted, and when full the bytes of the oldest checkpoints (older than the one storing) make room — those pre-images then read as lost (`REASON_LOST`) |
 | hashing | a current file over 256 MiB is not hashed: it counts as changed |
 
 ## For the UI

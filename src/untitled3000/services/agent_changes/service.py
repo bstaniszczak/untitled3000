@@ -38,7 +38,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -280,6 +280,7 @@ class AgentChanges:
         self._owner: dict[str, str] = {}  # checkpoint id -> file_key(root)
         self._memory: dict[str, bytes] = {}  # digest -> bytes
         self._memory_bytes = 0
+        self._pending: dict[str, int] = {}  # digest -> stores not yet in a record
         self._dirty: set[str] = set()
         self._flush_queued = False
         self._last_saved = 0
@@ -565,29 +566,65 @@ class AgentChanges:
                 log.warning("agent changes: cannot delete %s: %s", f, e)
         return len(drop)
 
+    def _memory_users_locked(self) -> dict[str, int]:
+        """digest -> time of the newest checkpoint whose record keeps it in memory."""
+        newest: dict[str, int] = {}
+        for chain in self._chains.values():
+            for d in chain.items:
+                t = d.checkpoint.time_ms
+                for r in d.files.values():
+                    if r.pre is not None and r.pre.where == "memory" and r.pre.digest:
+                        newest[r.pre.digest] = max(newest.get(r.pre.digest, t), t)
+        return newest
+
     def _gc_memory_locked(self) -> None:
-        used = {
-            r.pre.digest
-            for chain in self._chains.values()
-            for d in chain.items
-            for r in d.files.values()
-            if r.pre is not None and r.pre.where == "memory"
-        }
-        for digest in [d for d in self._memory if d not in used]:
+        """Free bytes no record (and no store on its way into one) uses any more."""
+        used = self._memory_users_locked()
+        for digest in [d for d in self._memory if d not in used and d not in self._pending]:
             self._memory_bytes -= len(self._memory.pop(digest))
+
+    def _evict_locked(self, need: int, before_ms: int) -> None:
+        """Make room for ``need`` more bytes: unused bytes first, then the bytes of the
+        oldest checkpoints, only those older than ``before_ms`` (their pre-images then read
+        as lost)."""
+        self._gc_memory_locked()
+        if self._memory_bytes + need <= self._memory_budget:
+            return
+        users = self._memory_users_locked()
+        for digest in sorted(users, key=lambda k: users[k]):
+            if self._memory_bytes + need <= self._memory_budget or users[digest] >= before_ms:
+                break
+            if digest in self._memory and digest not in self._pending:
+                self._memory_bytes -= len(self._memory.pop(digest))
+
+    def _settle(self, pres: Iterable[PreImage]) -> None:
+        """The stores of ``pres`` reached their records (or failed to): free what is unused."""
+        with self._lock:
+            for pre in pres:
+                if pre.where == "memory" and pre.digest in self._pending:
+                    left = self._pending[pre.digest] - 1
+                    if left > 0:
+                        self._pending[pre.digest] = left
+                    else:
+                        del self._pending[pre.digest]
+            self._gc_memory_locked()
 
     # ------------------------------------------------------------------ pre-images
 
-    def _remember(self, digest: str, data: bytes) -> bool:
-        """Keep ``data`` in memory (within ``history.max_file_kb`` and the budget)."""
+    def _remember(self, digest: str, data: bytes, time_ms: int) -> bool:
+        """Keep ``data`` in memory for a checkpoint of ``time_ms`` (within
+        ``history.max_file_kb`` and the budget, making room from older checkpoints)."""
         per_file = self._max_file_bytes()
         with self._lock:
-            if digest in self._memory:
-                return True
-            if len(data) > per_file or self._memory_bytes + len(data) > self._memory_budget:
+            if len(data) > per_file or len(data) > self._memory_budget:
                 return False
-            self._memory[digest] = data
-            self._memory_bytes += len(data)
+            if digest not in self._memory:
+                self._evict_locked(len(data), time_ms)
+                if self._memory_bytes + len(data) > self._memory_budget:
+                    return False
+                self._memory[digest] = data
+                self._memory_bytes += len(data)
+            self._pending[digest] = self._pending.get(digest, 0) + 1
             return True
 
     async def _store(
@@ -613,7 +650,7 @@ class AgentChanges:
                 sid = None
             if sid is not None:
                 return PreImage(kind, True, digest, len(data), "history", snapshot_id=sid)
-        if self._remember(digest, data):
+        if self._remember(digest, data, cp.time_ms):
             return PreImage(kind, True, digest, len(data), "memory")
         return PreImage(kind, True, digest, len(data), "", reason=ac.REASON_NOT_KEPT)
 
@@ -933,7 +970,14 @@ class AgentChanges:
                 # can be pruned (local history keeps one copy of equal content anyway)
                 pre = await self._store(cp, path, got, "disk")
             data.files[key] = FileRecord(path, pre)
-        await self._w(lambda: self._publish(chain, data))
+
+        def publish() -> None:
+            try:
+                self._publish(chain, data)
+            finally:
+                self._settle(r.pre for r in data.files.values() if r.pre is not None)
+
+        await self._w(publish)
         return cp
 
     def _capture_plan(
@@ -1054,6 +1098,7 @@ class AgentChanges:
                 ok = d is not None and d.record(
                     key, p, pre, as_of_ms=as_of_ms, max_files=self._max_files
                 )
+            self._settle([pre])
             if ok:
                 self._mark(target.id)
             return ok
@@ -1260,6 +1305,7 @@ class AgentChanges:
             with self._lock:
                 d = self._data_of(checkpoint.id)
                 ok = d is not None and d.accept(key, p, pre, self._max_files)
+            self._settle([pre])  # frees the bytes the accepted baseline replaced
             if ok:
                 self._mark(checkpoint.id)
             return ok

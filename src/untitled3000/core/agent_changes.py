@@ -121,7 +121,7 @@ REASON_NOTHING = "nothing to revert"
 REASON_NOT_KEPT = "the content before the change was not kept (too big, or local history is off)"
 REASON_LOST = (
     "local history is off: the content before the change was kept in memory only"
-    " and is gone after a restart"
+    " and is gone (a restart, or room made for newer checkpoints)"
 )
 
 
