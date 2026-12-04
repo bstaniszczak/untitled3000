@@ -824,6 +824,9 @@
     }
     // a row operation (the source takes the hunk over into the buffer): every hunk qualifies
     if (caps.restore) acts += actButton("restore-hunk", "Restore hunk", at, "", "Put this hunk back into the file the way the old version had it");
+    // the agent review (row operations keep / undo)
+    if (caps.keep) acts += actButton("keep-hunk", "Accept hunk", at, "", "Accept this change: it leaves the review, the file stays as it is");
+    if (caps.undo) acts += actButton("undo-hunk", "Revert hunk", at, "danger", "Put this hunk back the way it was at the checkpoint (in the editor, not saved)");
     return (
       '<div class="blk hunk" data-h="' + i + '"><span class="hh">' + esc(h.header || "") + "</span>" +
       (acts ? '<span class="acts">' + acts + "</span>" : "") + "</div>"
@@ -1736,6 +1739,8 @@
       if (S.caps.discard) h += actButton("sel-discard", "Discard lines", "", "danger");
     }
     if (S.caps.restore && changeIn(rows)) h += actButton("sel-restore", "Restore lines");
+    if (S.caps.keep && changeIn(rows)) h += actButton("sel-keep", "Accept lines");
+    if (S.caps.undo && changeIn(rows)) h += actButton("sel-undo", "Revert lines", "", "danger");
     h += '<button type="button" data-a="sel-copy">Copy</button>';
     selbar.innerHTML = h;
     selbar.hidden = false;
@@ -2041,6 +2046,14 @@
         return;
       case "sel-restore":
         rowAction("restore");
+        return;
+      case "keep-hunk":
+      case "undo-hunk":
+        if (!S.busy) request({ op: a.split("-")[0], hunk: +el.getAttribute("data-h") });
+        return;
+      case "sel-keep":
+      case "sel-undo":
+        rowAction(a.slice(4));
         return;
       case "gap-down":
       case "gap-up":

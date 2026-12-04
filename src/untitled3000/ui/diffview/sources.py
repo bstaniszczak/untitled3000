@@ -61,6 +61,8 @@ CAP_NAMES = (
     "applySuggestion",
     "openInEditor",
     "restore",
+    "keep",  # agent review: accept rows (state only)
+    "undo",  # agent review: revert rows to the checkpoint (buffer)
 )
 
 
