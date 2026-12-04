@@ -31,6 +31,14 @@ def make(tmp_path: Path, proj: Path, **kw: Any) -> LocalHistory:
     return LocalHistory(tmp_path / "history", roots=lambda: [proj], **kw)
 
 
+def test_limits_are_read_at_every_call(tmp_path: Path, proj: Path) -> None:
+    current = [HistoryLimits()]
+    h = make(tmp_path, proj, limits=lambda: current[0])
+    assert h.limits().enabled
+    current[0] = HistoryLimits(enabled=False)
+    assert not h.limits().enabled
+
+
 def test_history_dir_follows_u3k_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("U3K_HOME", str(tmp_path / "home"))
     assert history_dir() == tmp_path / "home" / "data" / "history"

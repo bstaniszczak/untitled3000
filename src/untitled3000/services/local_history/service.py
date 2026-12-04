@@ -106,6 +106,10 @@ class LocalHistory:
     def shutdown(self) -> None:
         self._writer.shutdown(wait=False)
 
+    def limits(self) -> HistoryLimits:
+        """The ``history.*`` limits now (read at every call; settings may change)."""
+        return self._limits()
+
     # ------------------------------------------------------------------ routing
 
     def _store_for_root(self, root: str | os.PathLike[str] | None) -> ProjectStore:
