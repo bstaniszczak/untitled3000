@@ -41,7 +41,6 @@ from pathspec import GitIgnoreSpec
 from untitled3000.core import history_policy as hp
 from untitled3000.core.paths import path_key, rel_under, safe_parts
 from untitled3000.core.project_state import is_local_state_rel
-from untitled3000.platform import IS_WINDOWS
 
 type Origin = Literal["prompt", "manual", "turn_end"]
 #: why a checkpoint was taken: the editor handed a prompt to an agent, the user asked for
@@ -102,6 +101,11 @@ REASON_UNKNOWN = (
     "the content before the change is unknown"
     " (no local history version, and git does not vouch for it)"
 )
+REASON_GIT_UNREADABLE = (
+    "git could not give the content at the checkpoint (a filter failed, or the commit is gone)"
+)
+REASON_GIT_SUBMODULE = "the file is inside a submodule: its content at the checkpoint is unknown"
+REASON_TOO_BIG = "the content before the change is too big to read"
 REASON_NOT_KEPT = "the content before the change was not kept (too big, or local history is off)"
 REASON_LOST = (
     "local history is off: the content before the change was kept in memory only"
@@ -168,10 +172,6 @@ class FileRecord:
     noted: bool = False
 
 
-def _fold(rel: str) -> str:
-    return rel.casefold() if IS_WINDOWS else rel
-
-
 @dataclass(frozen=True)
 class GitFacts:
     """``git status`` of the project's repository when the checkpoint was taken: the commit
@@ -185,17 +185,22 @@ class GitFacts:
     dirty: tuple[str, ...] = ()
     complete: bool = True
     _set: frozenset[str] = field(default=frozenset(), init=False, repr=False, compare=False)
+    _folded: frozenset[str] = field(default=frozenset(), init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_set", frozenset(_fold(d.rstrip("/")) for d in self.dirty))
+        names = frozenset(d.rstrip("/") for d in self.dirty)
+        object.__setattr__(self, "_set", names)
+        object.__setattr__(self, "_folded", frozenset(n.casefold() for n in names))
 
-    def clean(self, rel: str) -> bool:
+    def clean(self, rel: str, *, fold: bool = False) -> bool:
         """Git vouched for ``rel``'s content at the checkpoint (it and no folder above it
-        was listed)."""
+        was listed). ``fold``: the file system ignores case (Windows, a default macOS
+        volume): a listed name in another case is the same file."""
         if not self.complete or not rel:
             return False
-        parts = _fold(rel).split("/")
-        return not any("/".join(parts[: i + 1]) in self._set for i in range(len(parts)))
+        names = self._folded if fold else self._set
+        parts = (rel.casefold() if fold else rel).split("/")
+        return not any("/".join(parts[: i + 1]) in names for i in range(len(parts)))
 
 
 @dataclass

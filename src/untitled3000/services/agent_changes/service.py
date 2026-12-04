@@ -41,7 +41,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pathspec import GitIgnoreSpec
 
@@ -61,9 +61,10 @@ from untitled3000.core.agent_changes import (
 )
 from untitled3000.core.async_bridge import DaemonThreadPool
 from untitled3000.core.jsonstore import atomic_write_bytes, load_json
-from untitled3000.core.paths import default_paths, path_key, rel_under
+from untitled3000.core.paths import default_paths, is_wsl_path, path_key, rel_under
 from untitled3000.core.project_state import AGENT_CHANGES_DIR, SIGNATURE_KEY, LocalState
 from untitled3000.core.settings import Settings
+from untitled3000.platform import IS_WINDOWS
 from untitled3000.services.git import GitException, GitRepo, GitRunner, discover
 from untitled3000.services.git.parsers import parse_status_v2
 from untitled3000.services.local_history import LocalHistory
@@ -85,6 +86,8 @@ MAX_DOC_BYTES = 16 * 1024 * 1024
 #: checkpoint files read per place and project (the newest ones)
 LOAD_MAX_FILES = 200
 STATUS_TIMEOUT = 30.0
+#: a git blob bigger than this is not read as a pre-image (unknown, with a reason)
+GIT_BLOB_LIMIT = 32 * 1024 * 1024
 #: concurrent git / history look-ups of one ``changes`` call
 RESOLVE_CONCURRENCY = 8
 
@@ -151,6 +154,33 @@ def digest_file(path: str) -> str | None:
     return h.hexdigest()
 
 
+def case_insensitive_fs(root: str) -> bool:
+    """Whether the file system holding ``root`` ignores case (blocking). Windows: yes,
+    except a project inside WSL (a Linux file system); elsewhere probed: a
+    folder on the way spelled with swapped case names the same folder (a default macOS
+    volume) or not (Linux, a case-sensitive volume)."""
+    if IS_WINDOWS:
+        return not is_wsl_path(root)
+    p = Path(root)
+    for q in (p, *p.parents):
+        swapped = q.name.swapcase()
+        if q.name and swapped != q.name:
+            try:
+                return os.path.samefile(q, q.with_name(swapped))
+            except OSError, ValueError:
+                return False
+    return False
+
+
+def _entry_fields(meta: bytes) -> tuple[str, int | None] | None:
+    """``(type, size)`` of an ``ls-tree -l`` line's ``<mode> <type> <oid> <size>`` part."""
+    fields = meta.split()
+    if len(fields) != 4:
+        return None
+    size = fields[3]
+    return fields[1].decode("ascii", "replace"), int(size) if size.isdigit() else None
+
+
 def _same(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> bool:
     return path_key(a) == path_key(b)
 
@@ -165,6 +195,17 @@ def _log_bad(path: Path, reason: str) -> None:
     log.warning("agent changes: %s ignored: %s", path, reason)
 
 
+@dataclass(frozen=True, slots=True)
+class _Blob:
+    """What a commit says about a path: ``found`` (``name``, ``data``), ``absent`` (proven
+    not there) or ``unknown`` (``reason``)."""
+
+    state: Literal["found", "absent", "unknown"]
+    name: str = ""
+    data: bytes | None = None
+    reason: str = ""
+
+
 @dataclass
 class _Chain:
     """The checkpoints of one project, oldest first, and the files holding them."""
@@ -174,6 +215,7 @@ class _Chain:
     files: dict[str, list[Path]] = field(default_factory=lambda: {})
     repo: GitRepo | None = None
     repo_known: bool = False
+    fold: bool | None = None  # the project's file system ignores case (None: not probed)
 
     def index(self, checkpoint_id: str) -> int | None:
         for i, d in enumerate(self.items):
@@ -589,6 +631,12 @@ class AgentChanges:
 
     # ------------------------------------------------------------------ git
 
+    async def _folds(self, chain: _Chain) -> bool:
+        """The project's file system ignores case (probed once, off the loop)."""
+        if chain.fold is None:
+            chain.fold = await self._io(lambda: case_insensitive_fs(chain.root))
+        return chain.fold
+
     async def _repo(self, chain: _Chain, *, refresh: bool = False) -> GitRepo | None:
         """The repository holding the project (loop thread; cached per project)."""
         if self._runner is None:
@@ -636,27 +684,90 @@ class AgentChanges:
         facts = GitFacts(hp.display_path(repo.root), st.branch.oid, dirty, complete)
         return facts, capture
 
-    async def _git_blob(self, repo: GitRepo, head: str, rel: str) -> tuple[str, bytes] | None:
-        """The blob of ``rel`` at ``head`` (with the checkout conversions), looked up by the
-        exact name first, then by a name differing only in case (a Windows / macOS file
-        system keeps the name the user typed). None: not in that commit."""
-        data = await repo.show(head, rel, filters=True)
-        if data is not None:
-            return rel, data
-        parent, _, _name = rel.rpartition("/")
-        if any(p.startswith("-") for p in rel.split("/")):
-            raise GitException(f"{rel}: not looked up by case")
-        args = ["ls-tree", "-z", "--name-only", head]
+    async def _tree_entry(
+        self, repo: GitRepo, head: str, rel: str
+    ) -> tuple[str, int | None] | None:
+        """``(type, size)`` of the entry named exactly ``rel`` in commit ``head`` (``blob``,
+        ``tree``, ``commit`` = a submodule's gitlink; size for blobs), None: no such entry.
+        Raises :class:`GitException`."""
+        args = ["ls-tree", "-z", "-l", head]
+        if rel:
+            args += ["--", rel]
+        out = await repo.git(*args)
+        for rec in out.stdout.split(b"\0"):
+            meta, _, raw = rec.partition(b"\t")
+            if raw.decode("utf-8", "surrogateescape") != rel:
+                continue
+            return _entry_fields(meta)
+        return None
+
+    async def _case_variant(
+        self, repo: GitRepo, head: str, parent: str, rel: str
+    ) -> tuple[str, tuple[str, int | None]] | None:
+        """An entry of folder ``parent`` at ``head`` whose name differs from ``rel`` only in
+        case (case-insensitive file systems only)."""
+        args = ["ls-tree", "-z", "-l", head]
         if parent:
-            args.append(parent + "/")
+            args += ["--", parent + "/"]
         out = await repo.git(*args)
         want = rel.casefold()
-        for raw in out.stdout.split(b"\0"):
+        for rec in out.stdout.split(b"\0"):
+            meta, _, raw = rec.partition(b"\t")
             name = raw.decode("utf-8", "surrogateescape")
-            if name and name != rel and name.casefold() == want:
-                data = await repo.show(head, name, filters=True)
-                return (name, data) if data is not None else None
+            fields = meta.split()
+            if name.casefold() == want and len(fields) == 4:
+                size = fields[3]
+                return name, (
+                    fields[1].decode("ascii", "replace"),
+                    int(size) if size.isdigit() else None,
+                )
         return None
+
+    async def _git_blob(self, repo: GitRepo, head: str, rel: str, *, fold: bool) -> _Blob:
+        """The blob of ``rel`` at commit ``head`` (with the checkout conversions). "The file
+        did not exist" is concluded only from a positive check: the commit exists, and the
+        nearest existing folder above ``rel`` is a folder of that commit (not a submodule)
+        holding no such name — on a case-insensitive file system (``fold``) no name
+        differing only in case either. Any other failure (a submodule, a filter that fails,
+        a blob over :data:`GIT_BLOB_LIMIT`, git errors) gives ``unknown``, never "absent"."""
+        try:
+            ok = await repo.git("cat-file", "-e", f"{head}^{{commit}}", ok=(0, 1, 128))
+            if ok.returncode != 0:
+                return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
+            name = rel
+            entry = await self._tree_entry(repo, head, rel)
+            if entry is None:
+                parts = rel.split("/")
+                for i in range(len(parts) - 1, -1, -1):
+                    folder = "/".join(parts[:i])
+                    above = await self._tree_entry(repo, head, folder) if folder else ("tree", None)
+                    if above is None:
+                        parent = "/".join(parts[: i - 1])
+                        if fold and await self._case_variant(repo, head, parent, folder):
+                            # the folder is there, spelled differently: cannot tell
+                            return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
+                        continue  # missing too: look further up
+                    if above[0] != "tree":  # a submodule (or a file) on the way
+                        return _Blob("unknown", reason=ac.REASON_GIT_SUBMODULE)
+                    if fold and i == len(parts) - 1:
+                        variant = await self._case_variant(repo, head, folder, rel)
+                        if variant is not None:
+                            name, entry = variant
+                            break
+                    return _Blob("absent")
+            if entry is None:
+                return _Blob("absent")
+            if entry[0] != "blob":
+                return _Blob("unknown", reason=ac.REASON_GIT_SUBMODULE)
+            if entry[1] is None or entry[1] > GIT_BLOB_LIMIT:
+                return _Blob("unknown", reason=ac.REASON_TOO_BIG)
+            data = await repo.show(head, name, filters=True)
+        except GitException as e:
+            log.info("agent changes: git blob of %s: %s", rel, e)
+            return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
+        if data is None:  # e.g. a required smudge filter failed
+            return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
+        return _Blob("found", name, data)
 
     # ------------------------------------------------------------------ resolving
 
@@ -666,30 +777,30 @@ class AgentChanges:
         exist), else the newest local-history version before the checkpoint (``history``),
         else ``unknown``."""
         git = owner.git
+        unknown = PreImage.unknown()
         if git is not None and self._runner is not None:
             rel = rel_under(path, git.repo_root)
-            if rel and git.clean(rel):
+            fold = await self._folds(chain)
+            if rel and git.clean(rel, fold=fold):
                 repo = await self._repo(chain)
                 if repo is not None and _same(repo.root, git.repo_root):
                     if git.head is None:  # no commit yet and not untracked: it did not exist
                         return PreImage.absent("git_blob")
-                    try:
-                        found = await self._git_blob(repo, git.head, rel)
-                    except GitException as e:
-                        log.info("agent changes: git blob of %s: %s", rel, e)
-                    else:
-                        if found is None:
-                            return PreImage.absent("git_blob")
-                        name, data = found
+                    blob = await self._git_blob(repo, git.head, rel, fold=fold)
+                    if blob.state == "absent":
+                        return PreImage.absent("git_blob")
+                    if blob.state == "found" and blob.data is not None:
+                        digest = await self._io(lambda: _sha(blob.data or b""))
                         return PreImage(
                             "git_blob",
                             True,
-                            _sha(data),
-                            len(data),
+                            digest,
+                            len(blob.data),
                             "git",
                             git_oid=git.head,
-                            git_path=name,
+                            git_path=blob.name,
                         )
+                    unknown = PreImage.unknown(blob.reason)
         try:
             entry = await self.history.latest(path, before=owner.checkpoint.time_ms + 1)
             data = await self.history.read(entry.id) if entry is not None else None
@@ -698,7 +809,7 @@ class AgentChanges:
             entry = data = None
         if entry is not None and data is not None and _sha(data) == entry.blob:
             return PreImage("history", True, entry.blob, len(data), "history", snapshot_id=entry.id)
-        return PreImage.unknown()
+        return unknown
 
     def _store_resolved(self, found: list[tuple[str, str, PreImage]]) -> None:
         touched: set[str] = set()

@@ -38,10 +38,20 @@ Best first (`RANK`); when two describe a file's content at a checkpoint the bett
 | `disk` | read by the store when the checkpoint was taken (see below) | yes |
 | `source` | the agent's protocol gave the old text (e.g. the old side of `openDiff`) | yes, if recorded before the change |
 | `buffer` | the editor's buffer, in sync with the disk | yes, if clean |
-| `git_blob` | git listed the file as neither changed, staged, untracked nor ignored at the checkpoint: the blob at the checkpoint's commit (`cat-file --filters`); not in that commit = did not exist | yes (modulo `assume-unchanged` / filters) |
+| `git_blob` | git listed the file as neither changed, staged, untracked nor ignored at the checkpoint: the blob at the checkpoint's commit (`cat-file --filters`) | yes (modulo `assume-unchanged` / filters) |
 | `history` | the newest local-history version at or before the checkpoint time | may be stale |
 | `unknown` | none of the above: listed (while the file exists), no revert, `reason` for the UI | — |
 | `accepted` | a baseline the user accepted (never replaced by the others) | — |
+
+**"Did not exist" is only concluded from a positive check** (`_git_blob`): the commit
+exists (`cat-file -e <head>^{commit}`), `ls-tree -l <head> -- <path>` has no such entry, and
+the nearest existing folder above it is a folder of that commit — not a submodule (gitlink)
+or a file; on a case-insensitive file system (`case_insensitive_fs`: Windows except WSL
+projects, a probed macOS volume) no name differing only in case either. A submodule on the
+way, a failing filter (`cat-file --filters` exits 128, e.g. a required LFS filter missing), a
+blob over 32 MiB or any git error gives `unknown` with a reason — never "absent", whose revert
+would delete the file. Gitlinks are found at resolution time (the folder's entry type in the
+commit), so no list of submodules has to be kept with the checkpoint.
 
 `source`, `buffer` and `disk` are *recorded* by the caller (`record_pre_image`); `git_blob`
 and `history` are *resolved* when the changes are listed, for a noted file without a

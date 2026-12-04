@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.services.git.git_helpers import commit_all, init_repo, write
+from tests.services.git.git_helpers import commit_all, init_repo, sh, write
 
 from untitled3000.core import agent_changes as ac
 from untitled3000.core import project_state as ps
@@ -742,3 +742,79 @@ def test_notes_from_another_thread(env: Env, proj: Path) -> None:
         assert c.path == str(a)
 
     run(go())
+
+
+# ------------------------------------------------------------------ git: never a false "absent"
+
+
+def test_a_file_in_a_clean_submodule_is_unknown_not_new(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    init_repo(proj)
+    write(proj / "top.txt", "T\n")
+    sub = init_repo(proj / "vendor")
+    write(sub / "x.c", "int x;\n")
+    commit_all(sub, "sub")
+    sh(proj, "add", "top.txt", "vendor")  # vendor becomes a gitlink
+    sh(proj, "commit", "-q", "-m", "with a submodule")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(sub / "x.c", "int y;\n")
+        e.svc.note_changed(proj, sub / "x.c")
+        (c,) = await e.svc.changes(cp)
+        assert c.kind == "modified" and not c.pre_image.known  # never "added"
+        assert c.pre_image.reason == ac.REASON_GIT_SUBMODULE
+        assert not c.revertible
+
+    run(go())
+
+
+def test_a_failing_filter_is_unknown_not_new(tmp_path: Path, proj: Path, git_env: None) -> None:
+    init_repo(proj)
+    write(proj / "x.dat", "data\n")
+    commit_all(proj, "first")
+    write(proj / ".gitattributes", "*.dat filter=broken\n")
+    commit_all(proj, "attributes")
+    sh(proj, "config", "filter.broken.clean", "cat")
+    sh(proj, "config", "filter.broken.smudge", "exit 1")
+    sh(proj, "config", "filter.broken.required", "true")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(proj / "x.dat", "changed\n")
+        e.svc.note_changed(proj, proj / "x.dat")
+        (c,) = await e.svc.changes(cp)
+        assert c.kind == "modified" and not c.pre_image.known
+        assert c.pre_image.reason == ac.REASON_GIT_UNREADABLE
+
+    run(go())
+
+
+def test_a_new_file_in_a_new_folder_is_proven_absent(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    init_repo(proj)
+    write(proj / "a.txt", "A\n")
+    commit_all(proj, "first")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(proj / "new" / "deep" / "n.txt", "N\n")
+        e.svc.note_changed(proj, proj / "new" / "deep" / "n.txt")
+        (c,) = await e.svc.changes(cp)
+        assert c.kind == "added" and c.pre_image.kind == "git_blob"
+
+    run(go())
+
+
+def test_case_insensitive_fs_probe(tmp_path: Path) -> None:
+    from untitled3000.services.agent_changes.service import case_insensitive_fs
+
+    d = tmp_path / "Probe"
+    d.mkdir()
+    want = IS_WINDOWS or (tmp_path / "pROBE").exists()
+    assert case_insensitive_fs(str(d)) == want

@@ -282,3 +282,10 @@ def test_from_doc_caps_text(root: str) -> None:
     back = ac.from_doc(doc, root)
     assert back is not None and len(back.checkpoint.label) == ac.MAX_LABEL_CHARS
     assert max(len(r.pre.reason) for r in back.files.values() if r.pre) == ac.MAX_REASON_CHARS
+
+
+def test_git_facts_case_folding() -> None:
+    g = ac.GitFacts("r", "a" * 40, ("Src/A.py",))
+    assert g.clean("src/a.py")  # a case-sensitive file system: another file
+    assert not g.clean("src/a.py", fold=True)
+    assert not g.clean("Src/A.py") and not g.clean("SRC/a.PY", fold=True)
