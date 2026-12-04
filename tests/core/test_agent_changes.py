@@ -289,3 +289,33 @@ def test_git_facts_case_folding() -> None:
     assert g.clean("src/a.py")  # a case-sensitive file system: another file
     assert not g.clean("src/a.py", fold=True)
     assert not g.clean("Src/A.py") and not g.clean("SRC/a.PY", fold=True)
+
+
+def _change(pre: ac.PreImage, current: str | None = D2, **kw: Any) -> ac.Change:
+    return ac.Change("p", "modified", pre, "cp", current, **kw)
+
+
+def test_unknown_is_not_absent() -> None:
+    u = ac.PreImage.unknown()
+    assert u.exists is None and not u.revertible
+    assert ac.change_kind(u, None) is None and ac.change_kind(u, D1) == "modified"
+
+
+def _reason(plan: ac.RevertPlan | None) -> str:
+    assert plan is not None and plan.action == "none"
+    return plan.reason
+
+
+def test_plan_revert() -> None:
+    plan = ac.plan_revert
+    assert plan(_change(disk()), D2) is None  # read the bytes, then write
+    assert plan(_change(disk()), D1) == ac.RevertPlan("none", reason=ac.REASON_STALE)
+    assert _reason(plan(_change(disk()), None)) == ac.REASON_STALE  # deleted meanwhile
+    unhashed = _change(disk(), ac.UNHASHED)
+    assert _reason(plan(unhashed, ac.UNHASHED)) == ac.REASON_STALE
+    assert plan(_change(ac.PreImage.absent("source")), D2) == ac.RevertPlan("delete")
+    assert plan(_change(ac.PreImage.unknown("why")), D2) == ac.RevertPlan("none", reason="why")
+    kept_nowhere = ac.PreImage("disk", True, D1, 1, "", reason=ac.REASON_NOT_KEPT)
+    assert _reason(plan(_change(kept_nowhere), D2)) == ac.REASON_NOT_KEPT
+    ranged = _change(disk(), None, target=disk(D2), target_checkpoint_id="cp2")
+    assert _reason(plan(ranged, None)) == ac.REASON_RANGE

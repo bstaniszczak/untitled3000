@@ -106,6 +106,10 @@ REASON_GIT_UNREADABLE = (
 )
 REASON_GIT_SUBMODULE = "the file is inside a submodule: its content at the checkpoint is unknown"
 REASON_TOO_BIG = "the content before the change is too big to read"
+REASON_RANGE = "a change between two checkpoints is not reverted: review it since a checkpoint"
+REASON_STALE = "the file changed since the list was made: refresh the review"
+REASON_GONE = "the content before the change is no longer available"
+REASON_NOTHING = "nothing to revert"
 REASON_NOT_KEPT = "the content before the change was not kept (too big, or local history is off)"
 REASON_LOST = (
     "local history is off: the content before the change was kept in memory only"
@@ -131,7 +135,7 @@ class PreImage:
     existed, the SHA-256 of its bytes and where those bytes are kept."""
 
     kind: PreImageKind
-    exists: bool = True  # False: the file did not exist (meaningless for ``unknown``)
+    exists: bool | None = True  # False: the file did not exist; None: unknown (``unknown``)
     digest: str | None = None  # SHA-256 hex of the bytes (exists only)
     size: int | None = None
     where: Where = ""
@@ -147,7 +151,7 @@ class PreImage:
 
     @staticmethod
     def unknown(reason: str = REASON_UNKNOWN) -> PreImage:
-        return PreImage("unknown", exists=False, reason=reason)
+        return PreImage("unknown", exists=None, reason=reason)
 
     @property
     def known(self) -> bool:
@@ -155,11 +159,12 @@ class PreImage:
 
     @property
     def revertible(self) -> bool:
-        """A revert can restore it: the file did not exist (revert = delete) or its bytes
-        are kept somewhere."""
+        """A hint for the UI: a revert should be possible — the file did not exist (revert
+        = delete) or its bytes are kept somewhere. Whether they still are (pruned history,
+        memory after a restart) only the revert plan (``AgentChanges.revert_plan``) knows."""
         if not self.known:
             return False
-        return not self.exists or self.where != ""
+        return self.exists is False or self.where != ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +340,23 @@ class ChangeSet:
         return len(self.changes)
 
 
+type RevertAction = Literal["write", "delete", "none"]
+
+
+@dataclass(frozen=True, slots=True)
+class RevertPlan:
+    """What a revert of one change does — the only thing the UI acts on: ``write`` ``data``
+    (the verified pre-image) to the file, ``delete`` the file (it did not exist at the
+    checkpoint), or ``none`` (``reason`` says why: unknown, gone, the file changed since
+    the list was made …). ``stale_risk``: the pre-image is a local-history version that may
+    predate edits made outside the editor — ask before writing it."""
+
+    action: RevertAction
+    data: bytes | None = None
+    reason: str = ""
+    stale_risk: bool = False
+
+
 # --------------------------------------------------------------------------- decisions
 
 
@@ -346,13 +368,34 @@ def change_kind(pre: PreImage, current: str | None) -> ChangeKind | None:
     existed before: a temporary file the agent removed again is not listed)."""
     if not pre.known:
         return None if current is None else "modified"
-    if not pre.exists:
+    if pre.exists is False:
         return None if current is None else "added"
     if current is None:
         return "deleted"
     if pre.digest is not None and pre.digest == current:
         return None
     return "modified"
+
+
+def plan_revert(change: Change, current: str | None) -> RevertPlan | None:
+    """The revert of ``change`` decided from values: ``current`` is the digest of what the
+    caller is about to overwrite (None: the file does not exist). It must be what
+    :class:`Change` was listed with (``current_digest``), else the file changed meanwhile.
+    None: the pre-image's bytes are needed (``write``, once they are read and verified)."""
+    pre = change.pre_image
+    if change.target is not None:
+        return RevertPlan("none", reason=REASON_RANGE)
+    if not pre.known:
+        return RevertPlan("none", reason=pre.reason or REASON_UNKNOWN)
+    if current != change.current_digest or current == UNHASHED:
+        return RevertPlan("none", reason=REASON_STALE)
+    if pre.exists is False:
+        if current is None:
+            return RevertPlan("none", reason=REASON_NOTHING)
+        return RevertPlan("delete")
+    if pre.where == "":
+        return RevertPlan("none", reason=pre.reason or REASON_GONE)
+    return None
 
 
 def record_at(
@@ -505,8 +548,12 @@ def _pre_from(d: object) -> PreImage:
     kind = m.get("kind")
     exists = m.get("exists")
     where = m.get("where", "")
-    if kind not in PRE_IMAGE_KINDS or not isinstance(exists, bool) or where not in WHERES:
+    if kind not in PRE_IMAGE_KINDS or where not in WHERES:
         raise ValueError("pre")
+    if not (isinstance(exists, bool) and kind != "unknown") and not (
+        exists is None and kind == "unknown"
+    ):
+        raise ValueError("pre: exists")
     size = m.get("size")
     if size is not None and not (_int(size) and size >= 0):
         raise ValueError("size")
@@ -518,7 +565,7 @@ def _pre_from(d: object) -> PreImage:
         raise ValueError("git_path")
     pre = PreImage(
         kind=cast(PreImageKind, kind),
-        exists=exists,
+        exists=cast(bool | None, exists),
         digest=_opt_str(m, "digest", _DIGEST),
         size=cast(int | None, size),
         where=cast(Where, where),
@@ -527,7 +574,7 @@ def _pre_from(d: object) -> PreImage:
         git_path=git_path,
         reason=reason[:MAX_REASON_CHARS],
     )
-    stored = pre.exists and pre.known
+    stored = pre.exists is True
     if (
         (pre.where == "history" and pre.snapshot_id is None)
         or (pre.where == "git" and (pre.git_oid is None or pre.git_path is None))

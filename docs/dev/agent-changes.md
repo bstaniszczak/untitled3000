@@ -23,11 +23,12 @@ and the Claude Code hooks follow** and build on this API; nothing is user-visibl
 * **File record** (per checkpoint and file): its **pre-image** (content at the checkpoint;
   `None` = not resolved yet) and `noted` (a change was seen while the checkpoint was newest).
 * **Pre-image** `(kind, exists, digest, size, where, snapshot_id, git_oid, git_path,
-  reason)`. `exists` False = the file did not exist (a new file: **revert = delete**).
-  `digest` is the SHA-256 of the bytes; `where` says where the bytes are kept: `history` (a
-  local-history snapshot), `memory` (history keeps nothing; gone after a restart), `git` (a
-  blob), `""` (nowhere: compared by digest, never restored). `revertible` = known and (not
-  existing or kept somewhere).
+  reason)`. `exists`: True, False = the file did not exist (a new file: **revert =
+  delete**), None = unknown (kind `unknown`; never read it as "absent"). `digest` is the
+  SHA-256 of the bytes; `where` says where the bytes are kept: `history` (a local-history
+  snapshot), `memory` (history keeps nothing; gone after a restart), `git` (a blob), `""`
+  (nowhere: compared by digest, never restored). `revertible` is only a hint for the list;
+  what a revert does is decided by `revert_plan` (below).
 
 ### Pre-image kinds and their order
 
@@ -90,10 +91,25 @@ an add (history is per path).
   accepted hunks applied for a per-hunk accept, `None` to accept a deletion. A baseline equal
   to the file on disk goes to local history; a merged text that was never on disk is no
   version of the file and is kept in memory only (its digest always).
-* **Revert** is the UI's job: write `pre_image_bytes(change)` through the document layer (or
-  delete the file when `pre_image.exists` is False) so open buffers follow and local history
-  records a `revert` version; once the disk equals the baseline the file is no longer listed.
-  Per-hunk revert writes the current text with those hunks reverted.
+* **Revert** goes through **one call order** — nothing else may decide it:
+  1. `changes(cp)` lists the change (with `current_digest`, what the file was then);
+  2. right before writing, the UI reads the bytes it is about to overwrite (the file, or the
+     open buffer's encoded text) and calls `plan = await revert_plan(change, current)`
+     (`current` None = the file does not exist now);
+  3. it acts on `plan.action` only: `write` → put `plan.data` (the pre-image, read now and
+     checked against its digest) into the file through the document layer, so open buffers
+     follow and local history records a `revert` version; `delete` → delete the file (it did
+     not exist at the checkpoint); `none` → show `plan.reason` and do nothing — e.g. the
+     file changed since the list was made (`REASON_STALE`: refresh), the pre-image is
+     unknown or its bytes are gone (pruned history, memory after a restart), or the change is
+     a range between two checkpoints;
+  4. `plan.stale_risk` (a `history` pre-image: the newest local-history version, which may
+     predate edits made outside the editor) → ask before writing.
+
+  `pre_image_bytes` is for *showing* the diff only: its `None` means "did not exist",
+  "unknown" or "gone" alike. Per-hunk revert: the current text with the chosen rows restored
+  from `plan.data` (`core/hunk_restore.restore_rows`), written the same way; the baseline is
+  unchanged.
 
 ## On disk
 
@@ -172,7 +188,8 @@ await svc.record_pre_image(project_root, path, data: bytes | None, kind="source"
                            *, as_of_ms=None, encoding_info=None) -> bool
 await svc.changes(cp, *, until: Checkpoint | None = None,
                   current: Mapping[path, bytes | None] | None = None) -> ChangeSet
-await svc.pre_image_bytes(change) -> bytes | None          # None: absent / unknown / gone
+await svc.revert_plan(change, current: bytes | None) -> RevertPlan   # the only way to revert
+await svc.pre_image_bytes(change) -> bytes | None          # for showing; None: absent / unknown / gone
 await svc.target_bytes(change) -> bytes | None             # a range's end (None: the disk)
 await svc.accept(cp, path, new_baseline: bytes | None, *, encoding_info=None) -> bool
 await svc.checkpoints(project_root) -> list[Checkpoint]    # newest first
@@ -183,7 +200,9 @@ svc.history_enabled -> bool                                # False: revert is li
 
 `ChangeSet(checkpoint, until, changes: tuple[Change, ...], truncated, history_enabled)` is
 iterable. `Change(path, kind, pre_image, checkpoint_id, current_digest, target,
-target_checkpoint_id)`; `kind` ∈ `added | modified | deleted`; `revertible`.
+target_checkpoint_id)`; `kind` ∈ `added | modified | deleted`; `revertible` (a hint).
+`RevertPlan(action: "write" | "delete" | "none", data, reason, stale_risk)`; the pure part
+is `core.agent_changes.plan_revert(change, current_digest)`.
 
 `note_changed` and `record_pre_image` take the **project root**, not a checkpoint: both
 always apply to the project's newest checkpoint (the chain needs that). No public call
@@ -224,7 +243,8 @@ history on its own threads. `note_changed` only queues. At exit call `wait_idle(
   disk (or `target_bytes` for a range); decode with the editor's text rules (the store keeps
   bytes). `history_enabled` False → say "local history is off: revert is limited";
   `not change.revertible` → show `change.pre_image.reason`.
-* **Act**: revert = write the pre-image (or delete) through the document layer; accept =
+* **Act**: revert = the call order above (`revert_plan` with the bytes about to be
+  overwritten, then act on its action only); accept =
   `accept(cp, path, bytes_shown)` with the bytes the user saw (not re-read: a change that
   arrived meanwhile stays in the review).
 

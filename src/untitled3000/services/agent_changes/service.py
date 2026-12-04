@@ -58,6 +58,7 @@ from untitled3000.core.agent_changes import (
     Origin,
     PreImage,
     PreImageKind,
+    RevertPlan,
 )
 from untitled3000.core.async_bridge import DaemonThreadPool
 from untitled3000.core.jsonstore import atomic_write_bytes, load_json
@@ -601,7 +602,7 @@ class AgentChanges:
         return pre
 
     async def _image_bytes(self, checkpoint_id: str, pre: PreImage) -> bytes | None:
-        if not pre.known or not pre.exists or pre.digest is None:
+        if pre.exists is not True or pre.digest is None:
             return None
         data: bytes | None = None
         try:
@@ -865,7 +866,7 @@ class AgentChanges:
                 digest = _sha(got)
                 if (
                     prev is not None
-                    and prev.exists
+                    and prev.exists is True
                     and prev.digest == digest
                     and prev.where in ("history", "git")
                 ):
@@ -1090,7 +1091,7 @@ class AgentChanges:
                     ac.UNHASHED
                     if not target.known
                     else (target.digest or ac.UNHASHED)
-                    if target.exists
+                    if target.exists is True
                     else None
                 )
             else:
@@ -1120,11 +1121,31 @@ class AgentChanges:
             hist,
         )
 
+    async def revert_plan(self, change: Change, current: bytes | None) -> RevertPlan:
+        """How to revert ``change`` — the one call a revert goes through. ``current``: the
+        bytes the caller is about to overwrite (None: the file does not exist now); when they
+        are not what the change was listed with, the plan is ``none`` (refresh the review).
+        ``write`` carries the pre-image bytes, read now and checked against their digest;
+        ``delete`` means the file did not exist at the checkpoint; ``none`` has a reason
+        (unknown, gone: pruned history / memory after a restart, a range, nothing to do)."""
+        try:
+            digest = None if current is None else await self._io(lambda: _sha(current))
+            decided = ac.plan_revert(change, digest)
+            if decided is not None:
+                return decided
+            data = await self._image_bytes(change.checkpoint_id, change.pre_image)
+        except Exception:
+            log.exception("agent changes: planning a revert failed")
+            return RevertPlan("none", reason=ac.REASON_GONE)
+        if data is None:
+            return RevertPlan("none", reason=ac.REASON_GONE)
+        return RevertPlan("write", data, stale_risk=change.pre_image.kind == "history")
+
     async def pre_image_bytes(self, change: Change) -> bytes | None:
-        """The bytes of ``change.pre_image`` (checked against its digest). None: the file
-        did not exist (revert = delete it; see ``pre_image.exists``), the pre-image is
-        unknown, or its bytes are gone (pruned from local history, memory after a
-        restart)."""
+        """The bytes of ``change.pre_image`` for *showing* the diff (checked against its
+        digest). None: the file did not exist, the pre-image is unknown, or its bytes are
+        gone. Never use it to revert: :meth:`revert_plan` tells these cases apart and checks
+        that the file is still what was listed."""
         return await self._image_bytes(change.checkpoint_id, change.pre_image)
 
     async def target_bytes(self, change: Change) -> bytes | None:

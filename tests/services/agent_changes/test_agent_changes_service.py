@@ -818,3 +818,59 @@ def test_case_insensitive_fs_probe(tmp_path: Path) -> None:
     d.mkdir()
     want = IS_WINDOWS or (tmp_path / "pROBE").exists()
     assert case_insensitive_fs(str(d)) == want
+
+
+# ------------------------------------------------------------------ the revert plan
+
+
+def test_revert_plan(tmp_path: Path, proj: Path) -> None:
+    e = Env(tmp_path, proj, enabled=False)
+    a, n, u = proj / "a.txt", proj / "n.txt", proj / "u.txt"
+    a.write_bytes(b"one\n")
+
+    async def first() -> ac.Checkpoint:
+        cp = await e.svc.new_checkpoint(proj)
+        await e.svc.record_pre_image(proj, a, b"one\n")
+        await e.svc.record_pre_image(proj, n, None)
+        a.write_bytes(b"two\n")
+        n.write_bytes(b"new\n")
+        u.write_bytes(b"?\n")
+        e.svc.note_changed(proj, a, n, u)
+        ch = by_path(await e.svc.changes(cp))
+        plan = await e.svc.revert_plan(ch["a.txt"], b"two\n")
+        assert plan == ac.RevertPlan("write", b"one\n")
+        assert await e.svc.revert_plan(ch["n.txt"], b"new\n") == ac.RevertPlan("delete")
+        unknown = await e.svc.revert_plan(ch["u.txt"], b"?\n")
+        assert unknown.action == "none" and unknown.reason == ac.REASON_UNKNOWN
+        # the file changed after the list was made: nothing is written
+        stale = await e.svc.revert_plan(ch["a.txt"], b"three\n")
+        assert stale == ac.RevertPlan("none", reason=ac.REASON_STALE)
+        assert (await e.svc.revert_plan(ch["a.txt"], None)).reason == ac.REASON_STALE
+        await e.svc.flush()
+        return cp
+
+    cp = run(first())
+    e.restart()
+
+    async def second() -> None:
+        ch = by_path(await e.svc.changes(cp))
+        gone = await e.svc.revert_plan(ch["a.txt"], b"two\n")  # memory lost at the restart
+        assert gone.action == "none" and gone.reason == ac.REASON_LOST
+
+    run(second())
+
+
+def test_revert_plan_of_a_history_pre_image_is_a_stale_risk(env: Env, proj: Path) -> None:
+    a = proj / "a.txt"
+    a.write_bytes(b"saved\n")
+
+    async def go() -> None:
+        await env.history.snapshot(a, b"saved\n", "save")
+        cp = await env.svc.new_checkpoint(proj)
+        a.write_bytes(b"agent\n")
+        env.svc.note_changed(proj, a)
+        (c,) = await env.svc.changes(cp)
+        plan = await env.svc.revert_plan(c, b"agent\n")
+        assert plan == ac.RevertPlan("write", b"saved\n", stale_risk=True)
+
+    run(go())
