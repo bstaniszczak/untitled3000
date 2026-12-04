@@ -381,10 +381,26 @@ class AgentReview:
             self.app.dispatcher,
             work.plan_reverts(self.store, targets),
             on_done=lambda planned: self._planned(kept + planned, asked) if self.frame else None,
-            on_error=self._failed("reverting"),
+            on_error=self._abort,
         )
 
+    def _abort(self, exc: BaseException) -> None:
+        """An unexpected error in a revert: never leave the pane busy, show what is now."""
+        log.error("agent changes: reverting failed", exc_info=exc)
+        self.model.busy = ""
+        if not self.frame:
+            return
+        self.frame.set_status_message(f"Agent changes: reverting failed ({exc})")
+        self.refresh_now()
+        self._refresh_diffs()
+
     def _planned(self, planned: list[work.Planned], asked: bool) -> None:
+        try:
+            self._act(planned, asked)
+        except Exception as e:
+            self._abort(e)
+
+    def _act(self, planned: list[work.Planned], asked: bool) -> None:
         from untitled3000.ui import dialogs
 
         skipped = 0
@@ -412,7 +428,11 @@ class AgentReview:
             if p.plan.action == "none":
                 failures[path] = p.plan.reason or ar.REVERT_NOTHING
             elif p.plan.action == "write" and p.target.buffer is not None:
-                why = self._revert_buffer(p)
+                try:
+                    why = self._revert_buffer(p)
+                except Exception as e:  # this file fails, the others go on
+                    log.exception("agent changes: reverting %s in its tab failed", path)
+                    why = str(e) or type(e).__name__
                 if why:
                     failures[path] = why
                 else:
@@ -422,15 +442,13 @@ class AgentReview:
         history = self.app.history_recorder.history
         deleted = 0
 
-        async def disk(
-            todo: list[work.Planned], without_backup: bool
-        ) -> list[tuple[work.Planned, str | None]]:
-            return [
-                (p, await work.apply_on_disk(p, history, without_backup=without_backup))
-                for p in todo
-            ]
-
         def done(results: list[tuple[work.Planned, str | None]], asked_backup: bool) -> None:
+            try:
+                settle(results, asked_backup)
+            except Exception as e:
+                self._abort(e)
+
+        def settle(results: list[tuple[work.Planned, str | None]], asked_backup: bool) -> None:
             nonlocal written, deleted, skipped
             no_backup = [p for p, why in results if why == work.NO_BACKUP]
             for p, why in results:
@@ -455,9 +473,9 @@ class AgentReview:
             run_async(
                 self.app.runtime,
                 self.app.dispatcher,
-                disk(todo, without_backup),
+                work.apply_all(todo, history, without_backup=without_backup),
                 on_done=lambda results: done(results, without_backup),
-                on_error=self._failed("reverting"),
+                on_error=self._abort,
             )
 
         run(on_disk, False)

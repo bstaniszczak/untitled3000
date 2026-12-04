@@ -276,3 +276,43 @@ def test_list_rows_counts_lines(tmp_path: Path) -> None:
     cps, cs, rows = asyncio.run(work.list_rows(store, tmp_path, None, "utf-8"))  # type: ignore[arg-type]
     assert cps == [CP] and cs is not None
     assert (rows[0].rel, rows[0].added, rows[0].removed) == ("a.txt", 2, 1)
+
+
+def test_one_failing_file_does_not_lose_the_others(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_bytes(b"agent a")
+    b.write_bytes(b"agent b")
+
+    class Flaky(History):
+        async def snapshot(self, path: Path, data: bytes, reason: str) -> Any:
+            if path == a:
+                raise ZeroDivisionError("odd failure")
+            return await super().snapshot(path, data, reason)
+
+    todo = [
+        work.Planned(work.Target(_change(a)), RevertPlan("write", b"old a"), b"agent a"),
+        work.Planned(work.Target(_change(b)), RevertPlan("write", b"old b"), b"agent b"),
+    ]
+    results = asyncio.run(work.apply_all(todo, Flaky()))
+    assert [why for _p, why in results] == [work.NO_BACKUP, None]  # a: no copy, not written
+    assert a.read_bytes() == b"agent a" and b.read_bytes() == b"old b"
+
+
+def test_an_unexpected_error_is_that_files_failure(tmp_path: Path, monkeypatch: Any) -> None:
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_bytes(b"x")
+    b.write_bytes(b"y")
+    real = work.apply_on_disk
+
+    async def boom(p: Any, history: Any, *, without_backup: bool = False) -> Any:
+        if p.target.change.path == str(a):
+            raise KeyError("boom")
+        return await real(p, history, without_backup=without_backup)
+
+    monkeypatch.setattr(work, "apply_on_disk", boom)
+    todo = [
+        work.Planned(work.Target(_change(a)), RevertPlan("write", b"1"), b"x"),
+        work.Planned(work.Target(_change(b)), RevertPlan("write", b"2"), b"y"),
+    ]
+    results = asyncio.run(work.apply_all(todo, History()))
+    assert results[0][1] == "'boom'" and results[1][1] is None and b.read_bytes() == b"2"

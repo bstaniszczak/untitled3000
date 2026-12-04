@@ -216,3 +216,19 @@ async def apply_on_disk(p: Planned, history: Backup, *, without_backup: bool = F
         return None
     except OSError as e:
         return str(e) or type(e).__name__
+
+
+async def apply_all(
+    todo: Sequence[Planned], history: Backup, *, without_backup: bool = False
+) -> list[tuple[Planned, str | None]]:
+    """:func:`apply_on_disk` for each file on its own: an error of one file is that file's
+    failure and never loses the results of the others (already written)."""
+    out: list[tuple[Planned, str | None]] = []
+    for p in todo:
+        try:
+            why = await apply_on_disk(p, history, without_backup=without_backup)
+        except Exception as e:
+            log.exception("agent changes: reverting %s failed", p.target.change.path)
+            why = str(e) or type(e).__name__
+        out.append((p, why))
+    return out
