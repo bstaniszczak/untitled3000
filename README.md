@@ -60,6 +60,8 @@ Or, alternatively, things that somehow made their way into what was supposed to 
 - Regular expression search and replace.
 - Find in Files.
 - Minimap.
+- Sticky scroll: the class and function you are in stay pinned at the top.
+- Local history: versions of your files on every save, to compare and restore.
 - Hot exit — unsaved documents survive application restarts.
 
 Because sometimes `Untitled 17` contains something important.
@@ -202,7 +204,10 @@ Our own plugins live in
 
 | Plugin | What it does | Author |
 |---|---|---|
+| `asm_view` | the assembly a C, C++, Rust or Go file compiles to, next to the source | [pstankiewicz](https://github.com/pstankiewicz) |
 | `black_format` | formats Python files with your project's black, by command or on save | [mstaniszczak](https://github.com/mstaniszczak) |
+| `c64_asm` | Commodore 64 development: 6502 assembly and C, builds, run and debug in VICE, a sprite editor | [pstankiewicz](https://github.com/pstankiewicz) |
+| `code_peek` | a quick look at the definition of a type in Python, Go, Rust, C and C++ | [pstankiewicz](https://github.com/pstankiewicz) |
 | `django_map` | Django project map: F12 / hover for URL names, templates and views, a URLs pane, model and migration diagrams | [mstaniszczak](https://github.com/mstaniszczak) |
 | `isort_format` | sorts Python imports with your project's isort, by command or on save | [mstaniszczak](https://github.com/mstaniszczak) |
 | `ocp_cad_preview` | live 3D preview of CadQuery / build123d scripts with objects, inspector, measurements and export | [mstaniszczak](https://github.com/mstaniszczak) |
