@@ -17,6 +17,10 @@ class FakeView:
         self.text = text
         self.buffer = SimpleNamespace(preview_only=None)
         self.replaced: list[str] = []
+        self.read_only = False
+
+    def GetReadOnly(self) -> bool:
+        return self.read_only
 
     def get_text(self) -> str:
         return self.text
@@ -78,3 +82,11 @@ def test_a_changed_buffer_is_refused() -> None:
     out = run(frame, BufferEdit(Path("f.py"), "x\n", "old\n", "m"))
     assert len(out) == 1 and str(out[0]) == buffer_op.CHANGED
     assert frame.view is not None and frame.view.replaced == []
+
+
+def test_a_read_only_buffer_is_refused() -> None:
+    frame = FakeFrame("a\nb\n", opened=True)
+    assert frame.view is not None
+    frame.view.read_only = True
+    out = run(frame, BufferEdit(Path("f.py"), "a\nB\n", "a\nb\n", "m"))
+    assert len(out) == 1 and "read-only" in str(out[0]) and frame.view.replaced == []

@@ -249,6 +249,20 @@ def no_backup_question(n: int) -> str:
     )
 
 
+READ_ONLY = "the open tab is read-only: make it editable (or close it) and revert again"
+CHANGED_WHILE_PLANNED = "the file changed while the revert was planned: refresh and try again"
+
+
+def buffer_refusal(*, read_only: bool, planned_text: str, text_now: str) -> str | None:
+    """Why a revert must not go into an open tab (None: it may). Scintilla silently ignores
+    edits of a read-only document, so a revert there would be counted as done."""
+    if read_only:
+        return READ_ONLY
+    if text_now != planned_text:
+        return CHANGED_WHILE_PLANNED
+    return None
+
+
 STALE_QUESTION = (
     "The content to restore comes from the local history and may be older than the "
     "checkpoint (edits made outside the editor are not in it). Revert anyway?"

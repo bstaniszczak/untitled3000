@@ -316,3 +316,11 @@ def test_an_unexpected_error_is_that_files_failure(tmp_path: Path, monkeypatch: 
     ]
     results = asyncio.run(work.apply_all(todo, History()))
     assert results[0][1] == "'boom'" and results[1][1] is None and b.read_bytes() == b"2"
+
+
+def test_a_read_only_or_changed_tab_is_not_reverted_into() -> None:
+    assert ar.buffer_refusal(read_only=True, planned_text="a", text_now="a") == ar.READ_ONLY
+    assert ar.buffer_refusal(read_only=False, planned_text="a", text_now="b") == (
+        ar.CHANGED_WHILE_PLANNED
+    )
+    assert ar.buffer_refusal(read_only=False, planned_text="a", text_now="a") is None

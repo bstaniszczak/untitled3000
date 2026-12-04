@@ -487,10 +487,17 @@ class AgentReview:
         assert p.target.buffer is not None and p.plan.data is not None
         text, fmt = p.target.buffer
         view = find_open_view(self.frame, Path(p.target.change.path))
-        if view is None or view.get_text() != text:
-            return "the file changed while the revert was planned: refresh and try again"
+        if view is None:
+            return ar.CHANGED_WHILE_PLANNED
+        why = ar.buffer_refusal(
+            read_only=bool(view.GetReadOnly()), planned_text=text, text_now=view.get_text()
+        )
+        if why:
+            return why
         new = history_ui.text_for_buffer(ar.decode(p.plan.data, fmt), text)
         view.replace_all_text(new)
+        if view.get_text() != new:
+            return "the tab did not take the text (is it read-only?)"
         return None
 
     def _reverted(self, written: int, deleted: int, skipped: int, failures: dict[str, str]) -> None:

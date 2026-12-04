@@ -65,6 +65,9 @@ def apply_buffer_edit(
         if view.buffer.preview_only is not None:
             finish(ValueError(f"{edit.path.name} is a preview: nothing to restore into"))
             return
+        if view.GetReadOnly():  # Scintilla would ignore the edit silently
+            finish(ValueError(f"{edit.path.name} is read-only in the editor: nothing changed"))
+            return
         current = view.get_text()
         if edit.base is not None and not same_text(current, edit.base):
             finish(ValueError(CHANGED))
