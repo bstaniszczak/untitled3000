@@ -18,9 +18,9 @@
   windows, the toggles, the titles for *Plugins: Toggle Pane…*.
 
 Context menus come from the manifests' ``contributes.menus`` entries at
-``"tree/<plugin>.<id>"`` (:meth:`~.host.PluginHost.tree_menu`), filtered by their ``when``
-clauses with the window's keys plus ``tree_view`` and ``tree_item_context``; the command runs
-with the entry's ``args`` and ``item``.
+``"tree/<plugin>.<id>"`` (:meth:`~.contributions.PluginContributions.tree_menu`), filtered
+by their ``when`` clauses with the window's keys plus ``tree_view`` and
+``tree_item_context``; the command runs with the entry's ``args`` and ``item``.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
     from untitled3000.ui.plugins.plugin_ui import PluginUI
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 LOADING = "Loading…"
 
@@ -810,7 +810,7 @@ class PluginTreeView(Visibility, api.TreeView):
             self.call("on_select", node)
 
     def menu(self) -> list[ContextMenuEntry]:
-        return self.rt.host.tree_menu(self.key)
+        return self.rt.host.contributions.tree_menu(self.key)
 
     # -- api.TreeView --------------------------------------------------------------------------
     @property

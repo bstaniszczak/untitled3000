@@ -13,13 +13,38 @@ on every OS (pass `encoding=` anyway; `locale.getencoding()` still names the ANS
 
 Design: [ARCHITECTURE.md §10](../../ARCHITECTURE.md). Code: `src/untitled3000/api/`
 (the contract), `ui/plugins/host.py` (loading, activation, isolation),
-`ui/plugins/wx_api.py` (the API implementation), `ui/plugins/decor.py` (decorations),
+`ui/plugins/wx_api.py` (the API implementation; see the module map below),
+`ui/plugins/decor.py` (decorations),
 `ui/plugins/save_run.py` + `core/save_participants.py` + `core/minimal_edit.py` (save
 participants),
 `services/plugin_manager.py` + `ui/plugins/manager.py` (install / update),
 `core/plugin_manifest.py`, `core/plugin_store.py`, `core/plugin_source.py` (install spec,
 per-plugin tags), `core/semver.py`,
 `core/plugin_imports.py`.
+
+### Module map of the host side (`ui/plugins/`)
+
+| Module | Holds |
+| --- | --- |
+| `host.py` | `PluginHost`: startup / shutdown, activation / deactivation, enable / disable / reload, install / uninstall, env ready / failed, error reporting, the lazily made services (`manager`, `envs`, `backends`, `storages`, ...). Owns one of each collaborator below. Also re-exports the names of `records.py`. |
+| `loader.py` | `PluginLoader` (`host.loader`): discovery, reading / checking a manifest (`read_manifest`), importing the entry module, the background import check, `purge_modules`. |
+| `contributions.py` | `PluginContributions` (`host.contributions`): keymap / settings `plugins` layers and machine keys (`rebuild_layers`), menu entries, declared panes, tree-view context menus, `restore_declared_panes`. `host.declared_panes` delegates here. |
+| `host_commands.py` | `PluginCommands` (`host.commands`): manifest command stubs (`contribute` / `uncontribute`), running a contributed command, `ctx.commands.register` (`register`). |
+| `event_hub.py` | `PluginEvents` (`host.event_hub`): `ctx.events` handlers, the editor-bus listeners, `emit_view_event`, `emit_trust_changed`, `on_syntax` activation (`activate_syntax`). |
+| `save_hub.py` | `PluginSaves` (`host.saves`): save participants (`add`, `participants`, `limits`, `will_save`). |
+| `provider_hub.py` | `PluginProviders` (`host.provider_hub`): hover / definition / completion providers (`registry`, `add`, `entries`, `run`, `note`). |
+| `records.py` | `PluginRecord`, `State`, `CONTRIBUTING`, the module package names, `builtin_plugins_dir`. |
+| `wx_api.py` | A façade only: re-exports every name of the `wx_*` modules below (importers may use either). |
+| `wx_runtime.py` | `PluginRuntime`, the `api.PluginContext` of one activation: guard, tasks, site-packages, dispose. |
+| `wx_decorations.py` | `RuntimeDecorations` (`rt.decorations`): one activation's highlight indicators, decorated views, caret styles and open undo groups, undone by `PluginRuntime.dispose`. |
+| `wx_view.py` | `WxView` (`api.View` on an editor tab). |
+| `wx_window.py` | `WxWindow` (`api.Window` on a main frame): files, groups, quick panel, dialogs. |
+| `wx_context.py` | `ctx.commands`, `ctx.events`, `ctx.settings`, `ctx.log`, `_Task`, the `SystemExit` containment. |
+| `wx_fields.py` | Status bar fields and text input hooks. |
+| `wx_positions.py` | Character <-> UTF-8 byte offset conversion (`to_byte`, `to_char`, ...). |
+
+New code imports from the defining module; `wx_api` / `host` stay for existing importers
+(tests patch names where they are looked up: `wx_runtime.WxView`, not `wx_api.WxView`).
 
 ## A minimal plugin
 
@@ -78,7 +103,7 @@ manifest still loads in an older editor.
 
 | Key | Required | Meaning |
 |---|---|---|
-| `name` | yes | `[a-z][a-z0-9_]*`, ≤ 64 chars; must equal the folder name; the namespace of your settings and (by convention) your command ids. Must not clash with a built-in plugin or an editor settings namespace (`editor`, `git` …). |
+| `name` | yes | `[a-z][a-z0-9_]*`, ≤ 64 chars; must equal the folder name; the namespace of your settings and (by convention) your command ids. Must not clash with a built-in plugin or an editor settings section (a top-level key of `default_settings.jsonc`: `editor`, `git`, `lsp`, `terminal` …): such a manifest is refused at install and an already installed plugin with that name is not loaded (it would own the editor's namespace). |
 | `version` | yes | semantic version `x.y.z` (pre-release `-rc.1` allowed) |
 | `entry` | yes | `"module:function"` — a module of the plugin folder (`main` → `main.py` or `main/__init__.py`, dotted `pkg.mod` allowed) and its activation function |
 | `min_editor_version` | no | the oldest editor that can run it (default `0.0.0`); older editors refuse to install / load it |
@@ -87,6 +112,7 @@ manifest still loads in an older editor.
 | `requires` | no | Python packages the plugin needs: PEP 508 requirements (`["requests>=2.31", "psycopg[binary]>=3.2"]`), each package once; no options (`-e`, `--index-url`). See [Python packages](#python-packages-requires-env) |
 | `env` | no | where `requires` come from: `"plugin"` (default) = a private environment the editor creates at install time; `"project"` = the project's own environment |
 | `web` | no | options of your [web views](#web-views-api-120) (API 1.2.0): `{"wasm": true}` lets your pages compile WebAssembly (adds `'wasm-unsafe-eval'` to their CSP; default `false`) |
+| `permissions` | no | `["settings.write_any"]` (API 1.6.0): what your plugin asks the user for beyond its own things — see [Permissions](#permissions-api-160). An unknown name, a non-string or a duplicate refuses the manifest |
 | `backends` | no | `{"<name>": {"module": "backend.server", "envs": ["plugin", "project"]}}` — modules that run as [plugin backends](plugin-backends.md) in their own Python process (API 1.2.0); `envs` default `["plugin"]`. Their package is skipped by the import check below |
 | `contributes.commands` | no | `[{id, title, description, kind, when}]` — `kind` = `window` (default) / `text` / `application`; no `title` = hidden from the palette |
 | `contributes.keymap` | no | `[{keys, command, args, when}]` — same format as the user keymap ([Key bindings](../user/keybindings.md)); the user's keymap wins |
@@ -119,7 +145,7 @@ A command listed in the manifest must be **implemented** at activation (with
 `when` win. A command registered at activation but *not* in the manifest becomes a normal
 command of yours (visible only after activation).
 
-## The API (`untitled3000.api`, `VERSION = "1.5.0"`)
+## The API (`untitled3000.api`, `VERSION = "1.6.0"`)
 
 The module docstrings are the reference; the overview. **1.1.0** (editor 0.3.0) added save
 participants (`ctx.on_will_save`, `WillSave`), `View.set_text` and `ctx.environment`
@@ -1602,6 +1628,91 @@ def save(entry: dict, scope: api.SettingScope) -> None:
 - Instant (the loaded settings); after `set` the new value is there once its `Pending`
   is done. The values are copies. Per-syntax sections are not layers here.
 
+#### The settings schema (API 1.6.0)
+
+`ctx.settings.schema() -> Sequence[api.SettingInfo]` lists **every setting** — for a
+settings form, a search over settings, a "reset to default" button. No permission needed.
+
+```python
+for info in ctx.settings.schema():
+    # SettingInfo(key="editor.font_size", default=11, type="integer",
+    #             description="editor font size in points (…)", section="appearance",
+    #             scope="any", source="core", docs={})
+    ...
+```
+
+- Order: the editor's settings as in its default settings file, then the settings of the
+  enabled plugins (`contributes.settings`), by plugin name, each in manifest order.
+- `type`: the JSON type of the default — `"boolean"`, `"integer"`, `"number"`, `"string"`,
+  `"array"`, `"object"`, `"null"` (a `null` default takes any value). `scope`: `"machine"`
+  when a project's `project.json` sets it only in a trusted folder (also `lsp.servers`,
+  which holds commands), else `"any"`. `source`: `"core"` or the plugin's name. `section`:
+  the heading in the default settings file (`""` for plugin settings).
+- **One setting** = a value the default settings file writes on one line (a scalar, a
+  list, `{}`, an inline object) — the rows of the
+  [settings reference](../user/reference/settings.md) — except `lsp.servers` and
+  `terminal.profiles`: their keys are names the user chooses, so each is **one** entry of
+  type `object`, and `docs` holds the descriptions of its parts, keyed by the path below
+  it (`{"basedpyright.command": "server command line; …", "basedpyright.settings": "the
+  server's own settings, …"}`; a `.` inside a key is written `\.`, a `\` as `\\`).
+  Namespaces (`editor`, `files.watch`) are the prefixes of `key`, not entries.
+- Every call returns new copies; the editor's part is parsed once per process. Per-syntax
+  sections are not listed.
+
+#### Permissions (API 1.6.0)
+
+A plugin works with its own things; for more it asks the user in `plugin.json`:
+
+```json
+"permissions": ["settings.write_any"]
+```
+
+The only permission so far is **`settings.write_any`**: `ctx.settings.set`, `unset` and
+`inspect` then take any `key` of `schema()` — the editor's settings and other plugins' —
+not only `<your name>.…`:
+
+```python
+ctx.settings.set("editor.font_size", 14)                        # user settings
+ctx.settings.set("lsp.servers", servers, scope="project")       # a whole object
+ctx.settings.unset("editor.font_size")                          # back to the default
+```
+
+- **The user decides.** Installing your plugin shows the permission and what it allows and
+  installs only after the user agreed; an update that **adds** a permission asks the same
+  before it replaces the old version (also with `plugins.auto_update`). `plugins.json`
+  records the answer, and the editor grants a permission only when the installed
+  manifest asks for it **and** the user accepted it — editing `plugin.json` on disk gives
+  nothing. A plugin put into the plugins folder by hand gets it when the user adds
+  `"permissions": ["settings.write_any"]` to its entry in `plugins.json`. Built-in plugins
+  get what they ask for. The plugin list shows *may change any setting*.
+- **Checked at once** (nothing written): a key not in the schema — also a namespace
+  (`"editor"`), a key inside a setting (`"lsp.servers.ruff"`: write `"lsp.servers"`
+  whole) or `"syntax.…"` (per-syntax settings are not writable in 1.6) — raises
+  `ValueError`; a value of another JSON type than the default's `TypeError` (any number
+  for a number setting; the extra types the settings check accepts, e.g. `true` for
+  `claude.enabled`; `null` only for a `null` default — use `unset` to restore a default);
+  `scope="project"` in a folder that is **not trusted** with a `"machine"` setting
+  (`git.path`), or an object with such parts (`lsp.servers.<name>.command`), raises
+  `ValueError` naming them — the editor would ignore it there. `unset` works in any
+  folder. A dotless key stays short for one of yours, except a top-level editor setting
+  (`"theme"`) you do not declare yourself.
+- A plugin named like an editor section (refused since 0.8.0; a built-in is exempt) owns no
+  namespace: all its keys, `git.path` and `path` alike, are the editor's and need the
+  permission.
+- Your own settings keep the rules of [Writing your own settings](#writing-your-own-settings)
+  either way. Without the permission any other key raises `ValueError` naming the
+  permission; `inspect("editor.font_size")` is a cheap way to ask whether you have it.
+- Writes go through the same in-place writer as your own settings (comments and layout
+  kept, `settings_changed`, a `Pending`).
+
+**For plugin authors — why it is a permission.** A setting can choose a program the editor
+runs (`git.path`, `search.rg_path`, `lsp.servers.*.command`, terminal profiles), so a plugin
+that may write any setting can make the editor run anything. A plugin already runs Python
+inside the editor, so this is not more power than it has — but it is *visible*: the user
+sees it before installing and no update adds it silently. Ask for it only when your plugin
+is about editing settings; write machine-scoped settings only when the user asked for that
+very change, never on your own.
+
 #### The clipboard
 
 `ctx.clipboard` is the system clipboard as text — shared with the editor's copy / paste
@@ -2119,7 +2230,7 @@ untitled3000-plugins/
 - `PluginHost.start()` (from `__main__`, after the built-in commands): reads
   `plugins.json`, discovers the built-in and user plugins, registers *stub* commands
   (`CommandInfo` with `owner="plugin:<name>"`), the keymap layer `plugins` and the settings
-  layer `plugins` (`default → plugins → user → …`), menu entries (`extend_menu` →
+  layer `plugins` (`default → plugins → user → …`), menu entries (`contributions.extend_menu` →
   `core/plugin_manifest.merge_menu`, used by `MenuController.build` (`ui/menus.py`, `MainFrame.build_menu`); the window's
   subsystems contribute menu entries the same way — [extension points](extensions.md)). `on_startup` plugins and the background update check run after
   the first idle.
@@ -2146,9 +2257,9 @@ untitled3000-plugins/
   deactivation purges those modules so a reload re-imports from disk.
 - `PluginRuntime.guard` wraps every call into plugin code; `report()` writes the Plugins
   log and shows one status message per plugin until it is reloaded / re-enabled.
-- Save participants: `PluginHost.add_will_save` keeps the registrations
+- Save participants: `host.saves.add` (`PluginSaves`) keeps the registrations
   (`WillSaveEntry`: runtime, function, `ParticipantSpec`, timeout);
-  `MainFrame.save_view` asks `PluginHost.will_save(...)` for a `SaveRun` (None when no
+  `MainFrame.save_view` asks `host.saves.will_save(...)` for a `SaveRun` (None when no
   participant applies — the save then runs exactly the old code path). The run
   (`ui/plugins/save_run.py`, no wx) calls each participant on the GUI thread, runs an
   awaitable through `run_async` (results via the dispatcher) and enforces its timeout with
@@ -2169,7 +2280,7 @@ untitled3000-plugins/
   `install_into`; `find_uv`: bundled → `plugins.uv_path` → `PATH`), the GUI side is
   `ui/plugins/envs.py` (`PluginEnvsUI`: one job per plugin, its asyncio task cancelled
   through the runtime; progress lines coalesced with `post_latest`; `env: "project"`
-  answers in `<data>/plugin_envs.json`). `PluginHost._read_manifest` marks a plugin whose
+  answers in `<data>/plugin_envs.json`). `PluginLoader.read_manifest` marks a plugin whose
   private environment is not ready `env_missing` (contributed, never activated);
   `env_ready` loads it again. `PluginManagerUI` calls `envs.ensure` after an install /
   `_move` and `envs.remove` after an uninstall; `restore_missing` re-installs what
@@ -2181,7 +2292,7 @@ untitled3000-plugins/
   keys: the pure `core/plugin_context.ContextStore` (global + per buffer id, namespace and
   value checks; vectors `tests/vectors/plugin_context/`), returned by a context provider for
   the focused editor or else the active tab; `BufferClosed` drops a view's keys, the runtime's
-  `dispose` a plugin's. Status fields: `wx_api._StatusField` = one `extensions.StatusField`
+  `dispose` a plugin's. Status fields: `wx_fields._StatusField` = one `extensions.StatusField`
   `plugin:<plugin>.<name>` per window (that is the key of the field in `frame.ext.status`, e.g.
   `plugin:vim.mode` — what a test reading the status bar asks for). Typed text: `EditorView._on_char` (EVT_CHAR, bound
   before Scintilla's own handler) → `on_text_input` (set in `MainFrame._add_view`) →
@@ -2205,9 +2316,9 @@ untitled3000-plugins/
   `plugins.forget_secrets` and the question after `plugins.uninstall` use
   `secrets.forget` / `offer_forget_after_uninstall`.
 - Trust (API 1.4.0): `SettingContribution.scope` (`core/plugin_manifest.py`), the registry
-  `core/settings_scope.set_plugin_machine_keys` fed by `PluginHost._update_machine_keys`
-  (from `_rebuild_layers`), `PluginRuntime.is_trusted` -> `app.trust.is_trusted`,
-  `PluginHost.emit_trust_changed` called from `WorkspaceTrust.changed`.
+  `core/settings_scope.set_plugin_machine_keys` fed by `PluginContributions.update_machine_keys`
+  (from `rebuild_layers`), `PluginRuntime.is_trusted` -> `app.trust.is_trusted`,
+  `host.event_hub.emit_trust_changed` called from `WorkspaceTrust.changed`.
 - Host services (API 1.3.0): `api/host.py` (`Pending`, `Storage`); the pure rules in
   `core/plugin_host.py` (setting keys and the file edit, storage keys / format / limit,
   dialog filters / start / extension; vectors `tests/vectors/plugin_host/`).
@@ -2263,7 +2374,7 @@ untitled3000-plugins/
   drawings → `wx.BitmapBundle.FromSVG`, a dark and a light set, `TreeCtrl.SetImages`).
   `PluginHost.declared_panes` lists declared tree views with the web panes (View menu,
   `restore_declared_panes`); `PluginUI.toggle_pane` / `pane_titles` serve
-  `plugins.toggle_pane` for both kinds; `PluginHost.tree_menu` collects the
+  `plugins.toggle_pane` for both kinds; `host.contributions.tree_menu` collects the
   `contributes.menus` entries of `"tree/<key>"`. The web surfaces' visibility handlers are
   the shared base `ui/plugins/web.Visibility`.
 - Decorations: `ui/plugins/decor.py` (indicator pool 16-23, annotation style offset + 7;

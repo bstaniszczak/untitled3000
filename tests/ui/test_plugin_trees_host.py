@@ -10,7 +10,7 @@ from typing import Any
 
 from tests.ui.test_plugin_web_model import FakeHost
 from untitled3000.core.plugin_manifest import parse_manifest
-from untitled3000.ui.plugins.host import PluginHost
+from untitled3000.ui.plugins.contributions import PluginContributions
 
 
 def _record(name: str, state: str, contributes: dict[str, Any]) -> Any:
@@ -24,7 +24,7 @@ def _record(name: str, state: str, contributes: dict[str, Any]) -> Any:
 
 def _host(*records: Any) -> Any:
     host: Any = SimpleNamespace(records={r.name: r for r in records}, activated=[])
-    host.declared_panes = lambda: PluginHost.declared_panes(host)
+    host.contributions = PluginContributions(host)
     host.activate = lambda name, reason: host.activated.append((name, reason)) or True
     return host
 
@@ -38,7 +38,7 @@ SQL = {
 
 def test_declared_tree_views_are_in_the_view_menu() -> None:
     host = _host(_record("sql", "inactive", SQL), _record("off", "disabled", SQL))
-    entries = PluginHost.menu_contributions(host)
+    entries = host.contributions.menu_contributions()
     assert [(e.command, dict(e.args), e.caption) for e in entries] == [
         ("plugins.toggle_pane", {"pane": "sql.results"}, "Results"),
         ("plugins.toggle_pane", {"pane": "sql.databases"}, "Databases"),
@@ -50,7 +50,7 @@ def test_a_layout_that_shows_a_declared_tree_view_starts_its_plugin() -> None:
     frame = SimpleNamespace(
         panes=SimpleNamespace(absent_shown=lambda name: name == "plugin.sql.databases")
     )
-    PluginHost.restore_declared_panes(host, frame)  # type: ignore[arg-type]
+    host.contributions.restore_declared_panes(frame)  # type: ignore[arg-type]
     assert host.activated == [("sql", "on_pane:sql.databases")]
 
 
@@ -61,9 +61,9 @@ def test_context_menu_entries_of_every_plugin() -> None:
         _record("helper", "inactive", extra),
         _record("off", "disabled", extra),
     )
-    entries = PluginHost.tree_menu(host, "sql.databases")
+    entries = host.contributions.tree_menu("sql.databases")
     assert [e.command for e in entries] == ["sql.new_query", "git.blame"]
-    assert PluginHost.tree_menu(host, "sql.other") == []
+    assert host.contributions.tree_menu("sql.other") == []
 
 
 def test_toggle_pane_starts_the_plugin_of_a_tree_view() -> None:

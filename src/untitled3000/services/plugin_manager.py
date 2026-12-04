@@ -49,7 +49,7 @@ import stat
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from http.client import HTTPMessage
 from pathlib import Path, PurePosixPath
@@ -58,6 +58,7 @@ from typing import IO
 from untitled3000.core.plugin_env import requirement_modules
 from untitled3000.core.plugin_imports import ForbiddenImport, scan_plugin
 from untitled3000.core.plugin_manifest import Manifest, ManifestError, validate_plugin_dir
+from untitled3000.core.plugin_permissions import not_accepted
 from untitled3000.core.plugin_source import (
     changelog_url,
     default_prefix,
@@ -100,6 +101,26 @@ class CodeChanged(PluginInstallError):
             f"{what} of {url} now holds different code: {short_digest(old)} → "
             f"{short_digest(new)} (it was moved or replaced since it was installed)"
         )
+
+
+class PermissionsNeeded(PluginInstallError):
+    """The plugin asks for permissions (``plugin.json`` ``"permissions"``, API 1.6.0) the
+    user has not accepted for it. Nothing was installed / replaced; installing again with
+    ``permissions`` including them (and ``expect=(ref, digest)``: the very code that was
+    looked at, when it is a tag) accepts them."""
+
+    def __init__(
+        self, name: str, version: str, permissions: tuple[str, ...], ref: str = "", digest: str = ""
+    ) -> None:
+        self.name, self.version, self.permissions = name, version, permissions
+        self.ref, self.digest = ref, digest
+        super().__init__(
+            f"{name} {version} asks for the permission {', '.join(permissions)}, not accepted"
+        )
+
+    @property
+    def expect(self) -> tuple[str, str] | None:
+        return (self.ref, self.digest) if self.ref and self.digest else None
 
 
 def short_digest(digest: str) -> str:
@@ -340,16 +361,21 @@ def _finish(
     expected_name: str | None,
     replace_existing: bool,
     subdir: str = "",
+    permissions: Collection[str] = (),
 ) -> tuple[Manifest, list[ForbiddenImport]]:
     """Validate the plugin in ``staging`` (or its folder ``subdir``) and move it to
     ``plugins/<name>`` (blocking). With ``subdir`` only that folder moves (up); the rest of
-    ``staging`` is left for the caller to delete."""
+    ``staging`` is left for the caller to delete. A manifest asking for a permission not in
+    ``permissions`` raises :class:`PermissionsNeeded` before anything moves."""
     source = staging.joinpath(*PurePosixPath(subdir).parts) if subdir else staging
     if not source.is_dir():
         raise PluginInstallError(f"the repository has no folder {subdir!r}")
     manifest = validate_plugin_dir(
         source, editor_version=editor_version, expected_name=expected_name
     )
+    missing = not_accepted(manifest.permissions, permissions)
+    if missing:
+        raise PermissionsNeeded(manifest.name, manifest.version, missing)
     if subdir and manifest.name != source.name:
         raise PluginInstallError(
             f"the folder {subdir!r} must be named after its plugin {manifest.name!r}"
@@ -537,6 +563,7 @@ class PluginManager:
         expected_name: str | None = None,
         replace_existing: bool = False,
         expect: tuple[str, str] | None = None,
+        permissions: Collection[str] = (),
     ) -> InstallResult:
         """Install the plugin at ``url`` (git URL, local path, or a ``.zip`` URL); with
         ``subdir`` the plugin in that folder of a monorepo, versioned by tags
@@ -546,7 +573,11 @@ class PluginManager:
         (git) or a :func:`tree_hash` (zip). When the install resolves to that ref and the
         code differs, :class:`CodeChanged` is raised before anything is installed (a branch
         moves by design and is never checked; a digest of the other kind cannot be
-        compared)."""
+        compared).
+
+        ``permissions``: what the user accepted (API 1.6.0). A manifest asking for more
+        raises :class:`PermissionsNeeded` before anything is installed; the new record
+        lists the manifest's permissions (all accepted then)."""
         url = url.strip()
         if not url:
             raise PluginInstallError("no URL given")
@@ -562,6 +593,7 @@ class PluginManager:
                 expected_name=expected_name,
                 replace_existing=replace_existing,
                 expect=expect,
+                permissions=permissions,
             )
         use_git = await self.git_available()
         if not use_git and hosted_repo(url) is None:
@@ -584,14 +616,21 @@ class PluginManager:
                 expected_name=expected_name,
                 replace_existing=replace_existing,
                 expect=expect,
+                permissions=permissions,
             )
         staging = _staging(self.plugins_dir, self._active)
+        commit = ""
         try:
             commit = await self._clone(src, ref, staging)
             _check_expected(url, ref, kind, commit, expect)
             manifest, forbidden = await self._finish(
-                staging, expected_name, replace_existing, subdir
+                staging, expected_name, replace_existing, subdir, permissions
             )
+        except PermissionsNeeded as e:
+            if kind == "tag":
+                e.ref, e.digest = ref, commit
+            await self._blocking(force_rmtree, staging)
+            raise
         except BaseException:
             await self._blocking(force_rmtree, staging)
             raise
@@ -611,6 +650,7 @@ class PluginManager:
             subdir=subdir,
             tag_prefix=prefix,
             commit=commit,
+            permissions=manifest.permissions,
         )
         return InstallResult(entry, manifest, _warnings(manifest, forbidden))
 
@@ -655,7 +695,12 @@ class PluginManager:
         return out.text.strip()
 
     async def _finish(
-        self, staging: Path, expected_name: str | None, replace_existing: bool, subdir: str = ""
+        self,
+        staging: Path,
+        expected_name: str | None,
+        replace_existing: bool,
+        subdir: str = "",
+        permissions: Collection[str] = (),
     ) -> tuple[Manifest, list[ForbiddenImport]]:
         try:
             return await self._blocking(
@@ -666,6 +711,7 @@ class PluginManager:
                     expected_name=expected_name,
                     replace_existing=replace_existing,
                     subdir=subdir,
+                    permissions=permissions,
                 )
             )
         except ManifestError as e:
@@ -681,6 +727,7 @@ class PluginManager:
         expected_name: str | None,
         replace_existing: bool,
         expect: tuple[str, str] | None = None,
+        permissions: Collection[str] = (),
     ) -> InstallResult:
         read = read_local_archive if is_local_archive(zurl) else self.fetch
         try:
@@ -690,14 +737,20 @@ class PluginManager:
         except Exception as e:
             raise PluginInstallError(f"download of {zurl} failed: {e}") from None
         staging = _staging(self.plugins_dir, self._active)
+        tree = ""
         try:
             await self._blocking(unpack_zip, data, staging)
             folder = staging.joinpath(*PurePosixPath(src.subdir).parts)
             tree = await self._blocking(tree_hash, folder) if folder.is_dir() else ""
             _check_expected(src.url, ref, kind, tree, expect)
             manifest, forbidden = await self._finish(
-                staging, expected_name, replace_existing, src.subdir
+                staging, expected_name, replace_existing, src.subdir, permissions
             )
+        except PermissionsNeeded as e:
+            if kind == "tag":
+                e.ref, e.digest = ref, tree
+            await self._blocking(force_rmtree, staging)
+            raise
         except BaseException:
             await self._blocking(force_rmtree, staging)
             raise
@@ -717,6 +770,7 @@ class PluginManager:
             subdir=src.subdir,
             tag_prefix=src.tag_prefix,
             tree=tree,
+            permissions=manifest.permissions,
         )
         return InstallResult(entry, manifest, _warnings(manifest, forbidden))
 
@@ -728,12 +782,15 @@ class PluginManager:
         kind: RefKind | None = None,
         pinned: bool | None = None,
         expect: tuple[str, str] | None = None,
+        permissions: Collection[str] | None = None,
     ) -> InstallResult:
         """Move ``entry`` to ``to_ref`` (default: the newest tag / the branch's tip) — a
         fresh staging install swapped in only when it is valid. ``kind``: what ``to_ref``
         is (default: the entry's kind); ``pinned``: the new record's pin (default: kept).
         Installing the entry's own tag again checks its recorded code (:func:`recorded`;
-        ``expect`` overrides it: the user accepted new code)."""
+        ``expect`` overrides it: the user accepted new code). ``permissions``: what the user
+        accepted (default: what the entry records) — a version asking for more raises
+        :class:`PermissionsNeeded` before the old one is replaced."""
         if not entry.repo_url:
             raise PluginInstallError(f"{entry.name} was installed by hand; it has no source URL")
         kind = kind or entry.ref_kind or "tag"
@@ -747,6 +804,7 @@ class PluginManager:
             expected_name=entry.name,
             replace_existing=True,
             expect=expect if expect is not None else recorded(entry),
+            permissions=entry.permissions if permissions is None else permissions,
         )
         keep_pin = entry.pinned if pinned is None else pinned
         return replace(result, entry=replace(result.entry, enabled=entry.enabled, pinned=keep_pin))

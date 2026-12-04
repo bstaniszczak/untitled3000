@@ -39,6 +39,7 @@
   (`gh` / `glab`): the Pull Requests pane, files changed + diffs, create (draft), checkout,
   merge, review comments in the editor, reply / resolve, suggestions, comments on a line or
   selection, pending reviews and submitting them
+- [Local history](user/local-history.md) — versions of your files: compare, restore, deleted files
 - [Importing settings from other editors](user/importing-settings.md) — from Sublime Text:
   settings, per-syntax settings, key bindings and colour schemes (`.sublime-color-scheme`,
   `.tmTheme`), with a preview of every change; mapping tables and limits
@@ -77,6 +78,7 @@
 - [Settings, themes and syntaxes](dev/settings-themes.md) — incl. the settings import
   (`core/importers/`) and editing JSONC files in place (`core/jsonc_edit.py`)
 - [Threading and the async bridge](dev/threading.md)
+- [Local history (the store)](dev/local-history.md) — snapshots of files in the data folder: layout, schema, API, limits
 - [Platform modules](dev/platform.md) — the only OS-specific code (ctypes): Win32 helpers,
   POSIX file systems and PTYs, the credential stores behind plugin secrets
 - [Testing and benchmarks](dev/testing.md)

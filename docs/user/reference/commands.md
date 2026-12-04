@@ -81,6 +81,8 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `diff.comment_selection` | Diff: Comment on Selection |  |  | window | Open the comment box under the selected lines of a pull / merge request diff (else the cursor line) — the `c` key inside the diff does the same. Send it as a single comment or add it to your pending review. |
 | `diff.compare_with_branch` | Diff: Compare File with Branch… |  | `branch`: str | None = `None` | window | Pick a branch and show what the current branch changed in this file since it left that branch (`git diff <branch>...HEAD`, like a pull request: from the merge base). `branch`: compare with this one without asking. |
 | `diff.discard_selection` | Diff: Discard Selection… | `Ctrl+K, Ctrl+Z` |  | window | Throw away the selected changed lines in the file (asks first); without a selection the hunk at the cursor. |
+| `diff.expand_gap` | Diff: Load 10 More Lines into Gap |  | `direction`: str = `'down'` | window | Load ten more lines of the file into the gap at the cursor of a pull / merge request diff that shows only the changed parts (its commits are not in your repository) — the arrows on the gap row do the same; without the cursor on a gap the next gap below it. `direction`: `"down"` (from the hunk above, the default) or `"up"` (from the hunk below). The lines come from the host once per file. |
+| `diff.expand_gap_all` | Diff: Load All Lines into Gap |  |  | window | Load every line of the gap at the cursor (else the next gap below it) of a pull / merge request diff that shows only the changed parts; the gap row disappears. |
 | `diff.next_change` | Diff: Next Change | `Alt+F5` |  | window | Move the diff tab's cursor to the next change block and centre it (the status bar says which one: *Change 3 of 7*). |
 | `diff.next_comment` | Diff: Next Comment |  |  | window | Move the diff tab's cursor to the next review comment thread (pull / merge request diffs). |
 | `diff.open_in_editor` | Diff: Open in Editor | `F12` |  | window | Open the diff's file in the editor at the cursor line (a removed line goes to the nearest line of the new version); the old version of a deleted file opens read-only. Double-click / Enter on a line does the same. |
@@ -298,6 +300,14 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `help.tutorial` | Help: Tutorial |  |  | window | Show the tutorial — a tour of the editor's main features on a small Django project — in the documentation tab (the first page of the user guide). |
 | `help.whats_new` | Help: What's New |  |  | window | Show the changelog (CHANGELOG.md, shipped with the editor) in the documentation tab: what changed in each version, newest first. |
 
+## `history.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `history.restore_deleted` | Local History: Restore Deleted File… |  |  | window | List the files of the project that have local history but are gone from disk (with when they were last seen); the one you choose opens as an unsaved tab bound to its old path — Save writes it back. |
+| `history.restore_version` | Local History: Restore This Version |  |  | window | Replace the text of the file's tab with the version shown in the active local history diff — one undo step; nothing is written to disk until you save. The file is opened first when it is not open. |
+| `history.show_file` | Local History: Show File History |  | `path`: str | None = `None` | window | List the saved versions of the file (the active tab's, the tab or tree item the menu was opened on; `path`), newest first, with when, why and how big. Enter compares the version with the file's current text in a diff tab; Ctrl+Enter restores it into the tab. Versions are kept on every save, before a reload after an outside change and before a Git discard (settings `history.*`). |
+
 ## `line_tools.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
@@ -498,6 +508,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `view.toggle_preview_panel` | View: Toggle Preview Panel | `Ctrl+K, Ctrl+Alt+V` |  | text | Collapse / expand the preview panel of a preview shown next to the editor all the time (a plugin's choice); in other tabs the same as *Toggle Preview*. |
 | `view.toggle_problems` | View: Toggle Problems Pane | `Ctrl+K, Ctrl+E` |  | window | Show/hide the Problems pane: errors and warnings from the language servers for the whole project. Enter / double-click opens a problem; the buttons filter by severity. |
 | `view.toggle_sidebar` | View: Toggle Files Pane | `Ctrl+K, Ctrl+B` |  | window | Show/hide the Files pane (file tree). Drag its title to dock it elsewhere or float it. |
+| `view.toggle_sticky_scroll` | View: Toggle Sticky Scroll |  |  | window | Turn sticky scroll (the header lines of the scopes around the top line, pinned at the top of the editor) on or off. Changes ``editor.sticky_scroll`` in the user settings, so it applies to every tab; a syntax-specific value in the settings still wins for that syntax. Disabled in the diff view of a Claude proposal, which never has it. |
 | `view.toggle_whitespace` | View: Toggle Whitespace |  |  | text | Show/hide whitespace characters in this tab. |
 | `view.toggle_word_wrap` | View: Toggle Word Wrap |  |  | text | Toggle word wrap in this tab. |
 | `view.unsplit_all` | View: Single Group | `Alt+Shift+1` |  | window | Merge all tab groups back into one. |

@@ -132,6 +132,7 @@ class ForgeBridge:
         self._status = ""
         self._timer: Cancellable | None = self.app.dispatcher.call_later(START_DELAY, self._tick)
         self.hub.listeners.append(self._on_state)
+        self._register_problems()
         from untitled3000.ui.forge.inbox import InboxView
 
         self.inbox = InboxView(frame, self)  # review requests waiting for me (counter, pane)
@@ -165,6 +166,10 @@ class ForgeBridge:
             self._timer.cancel()
             self._timer = None
         self.inbox.close()
+        problems = self.hub.problems
+        if self.frame:  # the store is the app's: a closed window must not stay subscribed
+            self.frame.problems.remove_store(problems.window_store(id(self)))
+        problems.release(id(self))  # a repository nobody shows any more loses its entries
 
     def _tick(self) -> None:
         self._timer = None
@@ -202,6 +207,7 @@ class ForgeBridge:
         fs = self.hub.state_for(st) if st is not None else None
         if fs is not self.fs:
             self.fs = fs
+            self.hub.problems.follow(id(self), fs.key if fs is not None else None)
             self._changed()
             if fs is not None and fs.status == "idle" and self.wanted():
                 self.hub.load(fs)
@@ -805,7 +811,7 @@ class ForgeBridge:
         fs = self.need_repo()
         if fs is None:
             return None
-        sel = self.pane.selected if self.pane_shown() else None
+        sel = self.pane.selection_for(fs) if self.pane_shown() else None
         if sel is not None:
             return fs, sel
         return self.need_current(open_only=False)
@@ -819,7 +825,13 @@ class ForgeBridge:
         done: str | Callable[[Any], None] | None = None,
         on_error: Callable[[BaseException], None] | None = None,
         reload: bool = True,
+        cr: ChangeRequest | None = None,
+        what: str | None = None,
     ) -> None:
+        """Run a user-started operation: ``label`` names it (a failure becomes a Problems
+        entry, a success clears the same kind's for ``cr``); ``what`` is the entry's kind
+        when the label has a variable part (default: the label)."""
+
         def ok(result: Any) -> None:
             if callable(done):
                 done(result)
@@ -827,7 +839,16 @@ class ForgeBridge:
                 self.frame.set_status_message(done)
             self.pane.after_operation()
 
-        self.hub.run(fs, coro, label=label, on_done=ok, on_error=on_error, reload=reload)
+        self.hub.run(
+            fs,
+            coro,
+            label=label,
+            on_done=ok,
+            on_error=on_error,
+            reload=reload,
+            what=label if what is None else what,
+            cr=cr,
+        )
 
     def item_at_caret(self, view: EditorView | None) -> ThreadItem | None:
         if view is None:
@@ -868,7 +889,7 @@ class ForgeBridge:
             return await repo.reply(cr, thread, answer.body, review=review)
 
         msg = "Reply added to your review" if answer.mode == "review" else "Reply posted"
-        self.run(fs, op(), label="Replying…", done=msg)
+        self.run(fs, op(), label="Replying…", done=msg, cr=cr)
 
     def set_resolved(
         self, fs: ForgeState, cr: ChangeRequest, thread: ReviewThread, resolved: bool
@@ -882,6 +903,8 @@ class ForgeBridge:
             repo.set_resolved(cr, thread, resolved),
             label=f"{word[:-1]}ing…",
             done=f"{word} the thread",
+            cr=cr,
+            what="Changing the thread's resolved state",
         )
 
     def edit(self, fs: ForgeState, cr: ChangeRequest, comment: Comment) -> None:
@@ -891,7 +914,9 @@ class ForgeBridge:
         body = dialogs.ask_text(self.frame, "Edit Comment", initial=comment.body)
         if body is None or body == comment.body:
             return
-        self.run(fs, repo.edit_comment(cr, comment, body), label="Saving…", done="Comment edited")
+        self.run(
+            fs, repo.edit_comment(cr, comment, body), label="Saving…", done="Comment edited", cr=cr
+        )
 
     def delete(self, fs: ForgeState, cr: ChangeRequest, comment: Comment) -> None:
         repo = fs.repo
@@ -901,7 +926,9 @@ class ForgeBridge:
             self.frame, f"Delete your comment?\n\n{_short(comment.body, 200)}", action="Delete"
         ):
             return
-        self.run(fs, repo.delete_comment(cr, comment), label="Deleting…", done="Comment deleted")
+        self.run(
+            fs, repo.delete_comment(cr, comment), label="Deleting…", done="Comment deleted", cr=cr
+        )
 
     def own_comments(self, thread: ReviewThread) -> list[Comment]:
         return [c for c in thread.comments if c.viewer_can_edit]
@@ -913,7 +940,13 @@ class ForgeBridge:
         body = dialogs.ask_text(self.frame, f"Comment on {cr.ref}", f"{cr.ref} {cr.title}")
         if body is None:
             return
-        self.run(fs, repo.add_general_comment(cr, body), label="Commenting…", done="Comment posted")
+        self.run(
+            fs,
+            repo.add_general_comment(cr, body),
+            label="Commenting…",
+            done="Comment posted",
+            cr=cr,
+        )
 
     # -- suggestions ------------------------------------------------------------------------
     def apply_suggestion(
@@ -1082,7 +1115,7 @@ class ForgeBridge:
             return await repo.add_comment(cr, pos, answer.body, review=review)
 
         msg = "Comment added to your review" if answer.mode == "review" else "Comment posted"
-        self.run(fs, op(), label="Commenting…", done=msg)
+        self.run(fs, op(), label="Commenting…", done=msg, cr=cr)
 
     def _comment_in_patch(self, view: EditorView, tab: PatchTab) -> None:
         """A new comment on the caret's row / the selected rows of a diff tab, on the rows'
@@ -1183,7 +1216,7 @@ class ForgeBridge:
             return await repo.add_comment(cr, pos, answer.body, review=review)
 
         msg = "Comment added to your review" if answer.mode == "review" else "Comment posted"
-        self.run(fs, op(), label="Commenting…", done=msg)
+        self.run(fs, op(), label="Commenting…", done=msg, cr=cr)
 
     # -- reviews ----------------------------------------------------------------------------
     def start_review(self) -> None:
@@ -1202,6 +1235,7 @@ class ForgeBridge:
             repo.start_review(cr),
             label="Starting a review…",
             done="Review started: new comments and replies are added to it until you submit",
+            cr=cr,
         )
 
     def submit_review(self) -> None:
@@ -1226,6 +1260,8 @@ class ForgeBridge:
             label=f"Loading your pending review of {cr.ref}…",
             done=lambda pending: self._submit_review(fs, cr, pending),
             reload=False,
+            cr=cr,
+            what="Loading your pending review",
         )
 
     def _submit_review(
@@ -1237,12 +1273,15 @@ class ForgeBridge:
         note = ""
         if not repo.can_request_changes:
             note = "GitLab: Request changes is not available through its API."
+        from untitled3000.services.forge.approval import approval_blocker
+
         answer = dialogs.ask_submit(
             self.frame,
             noun=f"{cr.ref} {cr.title}",
             pending=pending.comments_count if pending is not None else 0,
             can_request_changes=repo.can_request_changes,
             note=note,
+            approve_blocked=approval_blocker(cr),
         )
         if answer is None:
             return
@@ -1262,6 +1301,7 @@ class ForgeBridge:
             repo.submit_review(cr, pending, answer.verdict, answer.body),
             label="Submitting the review…",
             done=done,
+            cr=cr,
         )
 
     def discard_review(self) -> None:
@@ -1282,7 +1322,13 @@ class ForgeBridge:
             action="Discard",
         ):
             return
-        self.run(fs, repo.discard_review(cr, pending), label="Discarding…", done="Review discarded")
+        self.run(
+            fs,
+            repo.discard_review(cr, pending),
+            label="Discarding…",
+            done="Review discarded",
+            cr=cr,
+        )
 
     def unapprove(self) -> None:
         found = self.target()
@@ -1296,7 +1342,9 @@ class ForgeBridge:
                 "GitHub has no un-approve (dismissing needs admin rights)"
             )
             return
-        self.run(fs, repo.unapprove(cr), label="Revoking…", done=f"Approval of {cr.ref} revoked")
+        self.run(
+            fs, repo.unapprove(cr), label="Revoking…", done=f"Approval of {cr.ref} revoked", cr=cr
+        )
 
     # -- navigation -------------------------------------------------------------------------
     def next_thread(self, view: EditorView | None, forward: bool = True) -> None:
@@ -1549,6 +1597,7 @@ class ForgeBridge:
         fs = self.ensure_loaded()
         if fs is None:
             return
+        self.hub.refresh_requested.add(fs.key)  # a good load clears this repository's entries
         if not fs.loading:
             self.hub.load(fs)
         self.pane.reload()
@@ -1581,7 +1630,14 @@ class ForgeBridge:
             self.frame.set_status_message(f"{cr.ref} is {'a draft' if draft else 'ready'} already")
             return
         what = "draft" if draft else "ready for review"
-        self.run(fs, repo.set_draft(cr, draft), label="Updating…", done=f"{cr.ref} is {what}")
+        self.run(
+            fs,
+            repo.set_draft(cr, draft),
+            label="Updating…",
+            done=f"{cr.ref} is {what}",
+            cr=cr,
+            what="Changing the draft state",
+        )
 
     def checkout(self, cr: ChangeRequest | None = None) -> None:
         fs = self.need_repo()
@@ -1620,7 +1676,7 @@ class ForgeBridge:
             self.app.git.refresh(git_state, delay=0)
             self.app.watcher.poll_all_now()
 
-        self.run(fs, repo.checkout(cr), label=f"Checking out {cr.ref}…", done=done)
+        self.run(fs, repo.checkout(cr), label=f"Checking out {cr.ref}…", done=done, cr=cr)
 
     def _pick_and_checkout(self, fs: ForgeState, repo: ForgeRepo) -> None:
         from untitled3000.ui.palette import QuickItem
@@ -1684,9 +1740,12 @@ class ForgeBridge:
                 repo.merge(full, answer.method, delete_branch=answer.delete_branch),  # type: ignore[arg-type]
                 label=f"Merging {full.ref}…",
                 done=f"Merged {full.ref}",
+                cr=full,
             )
 
-        self.hub.run(fs, repo.get(c.number), on_done=ask, reload=False)
+        self.hub.run(
+            fs, repo.get(c.number), on_done=ask, reload=False, what="Preparing the merge", cr=c
+        )
 
     def create(self) -> None:
         fs = self.need_repo()
@@ -1766,7 +1825,7 @@ class ForgeBridge:
                 ):
                     self._do_create(fs, inp, push=True)
                 return
-            self.hub.report(fs, exc)
+            self.hub.report(fs, exc, what="Creating")
 
         self.run(
             fs,
@@ -1808,10 +1867,45 @@ class ForgeBridge:
         """Show the pane filtered to the ones waiting for my review."""
         self.frame.panes.show("review", True)
         self.frame.after_layout_change()
-        self.pane.set_filter("waiting")
+        self.pane.set_filter("waiting", shortcut=True)  # shown, not saved for the project
 
-    def report(self, exc: BaseException) -> None:
-        self.hub.report(self.fs, exc)
+    def report(
+        self, exc: BaseException, *, what: str = "", cr: ChangeRequest | None = None
+    ) -> None:
+        self.hub.report(self.fs, exc, what=what, cr=cr)
+
+    # -- Problems pane ----------------------------------------------------------------------
+    def _register_problems(self) -> None:
+        """List the failed operations in this window's Problems pane; activating a row shows
+        the Code Review pane (``show_problem``)."""
+        from untitled3000.core import review_problems as rp
+        from untitled3000.ui.problems import PseudoSource
+
+        problems = self.hub.problems
+        self.frame.problems.add_store(problems.window_store(id(self)))
+
+        def label(row: Any) -> str:
+            e = problems.entry_for_uri(row.uri)
+            return (e.subject if e is not None else "") or "Code Review"
+
+        def open_row(row: Any) -> None:
+            e = problems.entry_for_uri(row.uri)
+            if e is not None:
+                self.show_problem(e)
+
+        self.frame.problems.add_pseudo(PseudoSource(rp.SCHEME, label, open_row))
+
+    def show_problem(self, entry: Any) -> None:
+        """Activate a Problems entry: the Code Review pane, with the change request the
+        operation was about selected (when it belongs to this window's repository)."""
+        fs = self.fs
+        if fs is None or fs.key != entry.repo:
+            return  # another repository's entry: nothing to show in this window
+        if entry.number is not None and fs.ok:
+            self.show_in_pane(entry.number)
+        else:
+            self.frame.panes.show("review", True)
+            self.frame.after_layout_change()
 
 
 def _first_changed_line(f: ChangedFile) -> int:

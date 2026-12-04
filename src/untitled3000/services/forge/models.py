@@ -241,6 +241,11 @@ class ChangeRequest:
     source_repository: str = ""  # "owner/name" / "group/project" of the head (forks)
     source_project_id: int | None = None  # GitLab
     target_project_id: int | None = None  # GitLab
+    # What the host says about the *viewer* (None = not known: a list entry, or the host did
+    # not tell): may they approve, have they approved, did they write it.
+    viewer_can_approve: bool | None = None  # GitLab: user_can_approve; GitHub: not the author
+    viewer_has_approved: bool | None = None
+    viewer_is_author: bool | None = None
 
     @property
     def ref(self) -> str:

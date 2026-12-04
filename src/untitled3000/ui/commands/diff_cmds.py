@@ -181,6 +181,36 @@ def comment_selection(ctx: CommandContext) -> None:
         r.comment_selection()
 
 
+def _can_expand(ctx: CommandContext) -> bool:
+    r = _review(ctx)
+    return r is not None and r.can_expand()
+
+
+@commands.command(
+    "diff.expand_gap", title="Diff: Load 10 More Lines into Gap", is_enabled=_can_expand
+)
+def expand_gap(ctx: CommandContext, direction: str = "down") -> None:
+    """Load ten more lines of the file into the gap at the cursor of a pull / merge request
+    diff that shows only the changed parts (its commits are not in your repository) — the
+    arrows on the gap row do the same; without the cursor on a gap the next gap below it.
+    `direction`: `"down"` (from the hunk above, the default) or `"up"` (from the hunk
+    below). The lines come from the host once per file."""
+    r = _review(ctx)
+    if r is not None:
+        r.expand_at_cursor("up" if direction == "up" else "down")
+
+
+@commands.command(
+    "diff.expand_gap_all", title="Diff: Load All Lines into Gap", is_enabled=_can_expand
+)
+def expand_gap_all(ctx: CommandContext) -> None:
+    """Load every line of the gap at the cursor (else the next gap below it) of a pull /
+    merge request diff that shows only the changed parts; the gap row disappears."""
+    r = _review(ctx)
+    if r is not None:
+        r.expand_at_cursor("all")
+
+
 @commands.command(
     "diff.toggle_viewed",
     title="Diff: Toggle Viewed",

@@ -11,10 +11,11 @@ plugins (their commands, key bindings and settings, read without importing their
 from __future__ import annotations
 
 import inspect
-import re
 import sys
 from pathlib import Path
 from typing import Any
+
+from untitled3000.core.settings_schema import settings_rows  # the one description walker
 
 ROOT = Path(__file__).resolve().parents[1]
 REF_DIR = ROOT / "docs" / "user" / "reference"
@@ -177,11 +178,9 @@ def keybindings_md() -> str:
     return "".join(lines)
 
 
-_KEY_LINE = re.compile(r'^\s*"(?P<key>[^"]+)"\s*:\s*(?P<rest>.*)$')
-
-
 def settings_md() -> str:
-    """Walk default_settings.jsonc line by line to keep the comments as descriptions."""
+    """The settings reference: the descriptions are the trailing comments of
+    default_settings.jsonc (``core.settings_schema.settings_rows``)."""
     from untitled3000.core import jsonc
     from untitled3000.core.paths import package_data_dir
     from untitled3000.core.settings import flatten, parse_settings_object
@@ -233,46 +232,6 @@ def settings_md() -> str:
         pairs = ", ".join(f"`{k}` = `{json.dumps(v)}`" for k, v in flatten(tree).items())
         out.append(f"| `{syn}` | {pairs} |\n")
     return "".join(out)
-
-
-def settings_rows(text: str, values: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """``(dotted key, comment, section)`` for every setting, in file order.
-
-    Line-based: ``"ns": {`` opens a namespace, ``}`` closes it, ``// --- x ---`` starts a
-    section, and a trailing ``// …`` after a value is its description. The top-level
-    ``"syntax"`` block is skipped (documented separately).
-    """
-    stack: list[str] = []
-    rows: list[tuple[str, str, str]] = []
-    section = ""
-    skip_depth = 0  # >0 while inside the "syntax" block
-    for raw in text.splitlines():
-        line = raw.strip()
-        if line.startswith("// ---"):
-            section = line.strip("/ -")
-            continue
-        m = _KEY_LINE.match(raw)
-        if m:
-            key, rest = m.group("key"), m.group("rest")
-            opens = rest.startswith("{") and not rest.split("//")[0].rstrip(", ").endswith("}")
-            if skip_depth or (not stack and key == "syntax"):
-                if opens:
-                    skip_depth += 1
-                continue
-            if opens:
-                stack.append(key)
-                continue
-            full = ".".join([*stack, key])
-            comment = rest.split("//", 1)[1].strip() if "//" in rest else ""
-            if full in values or any(v.startswith(full + ".") for v in values):
-                rows.append((full, comment, section))
-            continue
-        if line.startswith("}"):
-            if skip_depth:
-                skip_depth -= 1
-            elif stack:
-                stack.pop()
-    return rows
 
 
 GENERATORS = {

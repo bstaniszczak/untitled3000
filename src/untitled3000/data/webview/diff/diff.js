@@ -729,16 +729,44 @@
   }
 
   function plusHtml(row, side) {
-    if (!M.commentable(row, S.caps)) return '<span class="gp"></span>';
+    if (!M.commentable(row, S.caps)) {
+      // an unchanged line outside the host's hunks (e.g. loaded into a gap): say why no "+"
+      var why = S.caps.comment && row[K] === " " && row[HUNK] == null ? ' title="This host only accepts comments on lines of the diff"' : "";
+      return '<span class="gp"' + why + "></span>";
+    }
     return '<span class="gp"><span class="plus" data-side="' + (side || "") + '" title="Comment (drag for several lines)">+</span></span>';
   }
 
-  function gapHtml(line, row) {
+  function gapButton(action, label, title, r) {
+    return '<button type="button" class="act gapb" data-a="' + action + '" data-r="' + r + '" title="' + esc(title) + '" aria-label="' + esc(title) + '">' + esc(label) + "</button>";
+  }
+
+  /** The "load more lines" buttons of a gap row (a host-patch-only document: the flags say
+   *  which hunks border the gap; none: nothing can be loaded). */
+  function gapButtons(row, r, size) {
+    var fl = row[FLAGS] | 0;
+    var above = !!(fl & M.FLAG_GAP_ABOVE);
+    var below = !!(fl & M.FLAG_GAP_BELOW);
+    if (!above && !below) return "";
+    var step = M.GAP_STEP;
+    var unknown = size < 0;
+    if (!unknown && size <= step) {
+      return gapButton("gap-all", size === 1 ? "Load line" : "Load " + size + " lines", "Load the " + (size === 1 ? "line" : size + " lines") + " of this gap", r);
+    }
+    var h = "";
+    if (above) h += gapButton("gap-down", "\u2193 " + step, "Load " + step + " more lines below the hunk above", r);
+    if (below) h += gapButton("gap-up", "\u2191 " + step, "Load " + step + " more lines above the hunk below", r);
+    return h + gapButton("gap-all", "All", unknown ? "Load all the remaining lines of the file" : "Load all " + size + " lines of this gap", r);
+  }
+
+  function gapHtml(line, row, r) {
     var counts = row[RUNS] || [];
     var o = counts[0] | 0;
     var n = counts[1] | 0;
-    var text = o === n || !n ? o + (o === 1 ? " line" : " lines") : o + " old / " + n + " new lines";
-    return '<div class="ln gap" data-l="' + line + '"><span>\u22ef ' + text + " not loaded \u22ef</span></div>";
+    var text;
+    if (o < 0) text = "more lines below";
+    else text = (o === n || !n ? o + (o === 1 ? " line" : " lines") : o + " old / " + n + " new lines") + " not loaded";
+    return '<div class="ln gap" data-l="' + line + '"><span>\u22ef ' + text + " \u22ef</span>" + gapButtons(row, r, o < 0 ? -1 : Math.max(o, n)) + "</div>";
   }
 
   function lineHtml(line) {
@@ -746,11 +774,11 @@
     if (L.pairs) {
       var p = L.pairs[line];
       var gr = p[0] >= 0 ? p[0] : p[1];
-      if (S.rows[gr][K] === "gap") return gapHtml(line, S.rows[gr]);
+      if (S.rows[gr][K] === "gap") return gapHtml(line, S.rows[gr], gr);
       return '<div class="ln sp" data-l="' + line + '">' + sideHtml(p[0], "old") + sideHtml(p[1], "new") + "</div>";
     }
     var row = S.rows[line];
-    if (row[K] === "gap") return gapHtml(line, row);
+    if (row[K] === "gap") return gapHtml(line, row, line);
     return (
       '<div class="ln uni ' + kindClass(row[K]) + '" data-l="' + line + '">' +
       '<span class="g go">' + num(row[OLD]) + '</span><span class="g gn">' + num(row[NEW]) + "</span>" +
@@ -1981,6 +2009,11 @@
       case "unstage-hunk":
       case "discard-hunk":
         if (!S.busy) request({ op: a.split("-")[0], hunk: +el.getAttribute("data-h") });
+        return;
+      case "gap-down":
+      case "gap-up":
+      case "gap-all":
+        if (!S.busy) request({ op: "expandGap", row: +el.getAttribute("data-r"), how: a.slice(4) });
         return;
       case "stage-file":
       case "unstage-file":

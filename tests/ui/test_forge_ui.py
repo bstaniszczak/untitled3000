@@ -1179,6 +1179,26 @@ def test_submit_review_acts_on_the_selected_change_request(u3k, tmp_path: Path, 
     assert not fake.calls(f"POST {GH}/pulls/7/reviews")
 
 
+def test_late_details_of_another_repository_are_dropped(u3k, tmp_path: Path) -> None:
+    """A details reply that arrives after the pane moved to another repository is dropped,
+    and a selection never targets a repository it does not belong to."""
+    r, fake = github(tmp_path)
+    fs = loaded(u3k, r, gh=fake)
+    u3k.run_command("forge.toggle_pane")
+    pane = u3k.review_pane
+    assert pump(lambda: pane.built and pane.rows and pane.selected is not None, timeout=TIMEOUT)
+    pane.select_number(8)
+    assert pump(lambda: pane.selected is not None and pane.selected.number == 8, timeout=TIMEOUT)
+    assert pane.selection_for(fs) is pane.selected
+    pane.load_details(8)  # a reply in flight ...
+    gen = pane._details_gen
+    pane._fs_key = "another/repository"  # ... while the window moved to another repository
+    assert pane.selection_for(fs) is None
+    assert u3k.forge.target() is not None  # falls back to the current branch's, not #8
+    assert u3k.forge.target()[1].number == fs.current.number
+    assert gen == pane._details_gen
+
+
 # ------------------------------------------------------------------------------- diff tab
 
 

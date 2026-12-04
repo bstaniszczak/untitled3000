@@ -80,6 +80,7 @@ class ReviewPane(wx.Panel):
         self._built = False
         self._theme: Theme | None = None
         self.filter: PaneFilter = "open"
+        self.saved_filter: PaneFilter = "open"  # what the session keeps (``model.filter_to_save``)
         self.rows: list[ChangeRequest] = []  # the loaded page (shown_rows() orders it)
         self.waiting: set[int] = set()  # numbers shown as waiting for my review
         self.cursor: str | None = None  # next page
@@ -127,7 +128,9 @@ class ReviewPane(wx.Panel):
         self.header.SetFont(self.header.GetFont().Bold())
         self.hint = wx.StaticText(self, label="")
         self.choice = wx.Choice(self, choices=[label for _, label in model.FILTERS])
-        self.choice.SetSelection(0)
+        self.choice.SetSelection(
+            next((i for i, (f, _) in enumerate(model.FILTERS) if f == self.filter), 0)
+        )
         self.choice.Bind(wx.EVT_CHOICE, self._on_filter)
         self.buttons: dict[str, wx.Button] = {}
         top = wx.BoxSizer(wx.HORIZONTAL)
@@ -240,6 +243,10 @@ class ReviewPane(wx.Panel):
         key = fs.key if fs is not None and fs.ok else None
         if key != self._fs_key:
             self._fs_key = key
+            # replies still in flight belong to the previous repository
+            self._list_gen += 1
+            self._details_gen += 1
+            self.loading_list = self.loading_details = False
             self._fs_version = fs.version if fs is not None else -1
             self.rows, self.cursor, self.selected = [], None, None
             self.list_loaded = False
@@ -256,6 +263,10 @@ class ReviewPane(wx.Panel):
             sel = self.selected
             if sel is not None and fs.current is not None and fs.current.number == sel.number:
                 self.load_details(sel.number)
+
+    def selection_for(self, fs: ForgeState) -> ChangeRequest | None:
+        """The selected change request, only when it belongs to ``fs``'s repository."""
+        return self.selected if fs.ok and fs.key == self._fs_key else None
 
     def _show_header(self) -> None:
         fs = self.fs
@@ -329,15 +340,29 @@ class ReviewPane(wx.Panel):
         else:
             self._fill_list()
 
-    def set_filter(self, name: PaneFilter) -> None:
+    def set_filter(self, name: PaneFilter, *, shortcut: bool = False) -> None:
         idx = next((i for i, (f, _) in enumerate(model.FILTERS) if f == name), 0)
         if self._built:
             self.choice.SetSelection(idx)
         self.filter = model.FILTERS[idx][0]
+        self.saved_filter = model.filter_to_save(self.saved_filter, self.filter, shortcut=shortcut)
         self.load_list()
+
+    def restore_filter(self, value: object) -> None:
+        """The filter of the project's session (``Session.misc``; None / unknown: *Open*).
+        Loads the list only when the filter changed and the pane already shows one."""
+        name = model.parse_filter(value)
+        self.saved_filter = name
+        if name == self.filter:
+            return
+        if self._built:
+            self.set_filter(name)
+        else:
+            self.filter = name
 
     def _on_filter(self, evt: wx.CommandEvent) -> None:
         self.filter = model.FILTERS[max(0, self.choice.GetSelection())][0]
+        self.saved_filter = self.filter
         self.load_list()
 
     def load_list(self, *, more: bool = False) -> None:
@@ -351,6 +376,7 @@ class ReviewPane(wx.Panel):
         repo = fs.repo
         self._list_gen += 1
         gen = self._list_gen
+        fs_key = fs.key
         filt = self.filter
         key = (fs.key, filt)
         self.list_error = None
@@ -374,6 +400,8 @@ class ReviewPane(wx.Panel):
 
         def done(page: Any) -> None:
             if not self:
+                return
+            if fs_key != self._fs_key:  # a reply for another repository
                 return
             items = list(page.items)
             if not more:
@@ -402,7 +430,7 @@ class ReviewPane(wx.Panel):
                     self.select_number(cur.number)
 
         def failed(exc: BaseException) -> None:
-            if gen != self._list_gen or not self:
+            if gen != self._list_gen or not self or fs_key != self._fs_key:
                 return
             self.loading_list = False
             problem = model.classify_error(exc)
@@ -413,7 +441,7 @@ class ReviewPane(wx.Panel):
                 self.rows, self.cursor = [], None
                 self.list_loaded = False
             self._fill_list()
-            self.bridge.report(exc)
+            self.bridge.report(exc, what="Loading the list")
 
         self.bridge.hub.run(
             fs,
@@ -421,6 +449,7 @@ class ReviewPane(wx.Panel):
             on_done=done,
             on_error=failed,
             reload=False,
+            what="Loading the list",
         )
 
     def _remember(
@@ -577,6 +606,7 @@ class ReviewPane(wx.Panel):
         repo = fs.repo
         self._details_gen += 1
         gen = self._details_gen
+        fs_key = fs.key
         self.loading_details = True
 
         async def work() -> tuple[Any, ...]:
@@ -591,7 +621,7 @@ class ReviewPane(wx.Panel):
             return full, threads, comments, body, files
 
         def done(result: tuple[Any, ...]) -> None:
-            if gen != self._details_gen or not self:
+            if gen != self._details_gen or not self or fs_key != self._fs_key:
                 return
             self.loading_details = False
             full, threads, comments, body, files = result
@@ -601,13 +631,25 @@ class ReviewPane(wx.Panel):
             self._body_html = body
             self._show_details()
 
+        shown = (
+            self.selected if self.selected is not None and self.selected.number == number else None
+        )
+
         def failed(exc: BaseException) -> None:
-            if gen != self._details_gen:
+            if gen != self._details_gen or fs_key != self._fs_key:
                 return
             self.loading_details = False
-            self.bridge.report(exc)
+            self.bridge.report(exc, what="Loading the details", cr=shown)
 
-        self.bridge.hub.run(fs, work(), on_done=done, on_error=failed, reload=False)
+        self.bridge.hub.run(
+            fs,
+            work(),
+            on_done=done,
+            on_error=failed,
+            reload=False,
+            what="Loading the details",
+            cr=shown,
+        )
 
     def _show_details(self) -> None:
         if not self._built:

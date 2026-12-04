@@ -312,6 +312,8 @@ def test_tree_menu_entries(u3k, tmp_path: Path) -> None:
         "Rename…",
         "Delete File…",
         "-",
+        "Local History: Show File History",
+        "-",
         "Copy Path",
         "Reveal in Explorer",
     ]

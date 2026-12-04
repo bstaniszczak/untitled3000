@@ -3,7 +3,7 @@
 A plugin registers a provider with ``ctx.completion_provider(fn, syntaxes=…, globs=…,
 trigger_characters=…)`` (which files: ``core/providers.py`` selectors); the editor asks the
 providers that apply next to its language servers and shows their items in one list
-(``ui/plugins/providers.py`` runs them, ``ui/lsp/features.py`` owns the popup).
+(``ui/plugins/providers.py`` runs them, ``ui/lsp/completion.py`` owns the popup).
 
 * :func:`check_trigger_characters` — a provider's trigger characters, validated.
 * :func:`replace_columns` — a plugin item's ``replace`` region (character offsets) → UTF-8

@@ -14,6 +14,12 @@ AsyncRuntime loop; results come back on the GUI thread.
   hunks (``ChangedFile.patch``), the file's threads, the viewer's pending review, the
   viewed mark, whether the branch is checked out, and every comment rendered. Commits that
   are not local → texts None → a hunks-only document plus a *Fetch* notice.
+* **Expanding gaps** (:meth:`ReviewController.expand_gap`): with the commits missing the
+  document shows only the host's hunks; the page's *load more lines* controls fetch the file
+  at the head commit once (:meth:`~untitled3000.services.forge.ForgeRepo.file_at_head`,
+  kept by the source), check it against the hunks and rebuild the document with the lines
+  of the gap as context rows (``core.diffdoc``, *Expanding gaps*). Refusals (binary, too
+  large, not the file of the diff, not found) are said once per head and not asked again.
 * **Threads** are placed on the document's rows like ``services.forge.patch.place_threads``
   (GitHub: the last line of ``diff_hunk`` must equal the row's text; GitLab: same version,
   else the commented line's text from git); the others are orphans with an excerpt.
@@ -28,14 +34,17 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from untitled3000.core import diffview as rules
+from untitled3000.core.diffdoc import count_lines, expand_step, head_matches, lines_after
 from untitled3000.core.gitdiff import DiffLine
 from untitled3000.core.patch_lines import RangeError
 from untitled3000.core.review_lines import find_diff_line
+from untitled3000.core.textfile import looks_binary
+from untitled3000.services.forge import ForgeException
 from untitled3000.ui.diffview.sources import Loaded, caps, decode_pair
 
 if TYPE_CHECKING:
@@ -131,6 +140,12 @@ class ChangeRequestFile:
         self.data: ReviewData | None = None
         self.loads = 0
         self.fetch_first = False  # the next load fetches the commits first (*Fetch*)
+        #: the file at the head commit, fetched to expand gaps: (head sha, text)
+        self.head_file: tuple[str, str] | None = None
+        #: why that file cannot be had: (head sha, message) — asked only once per head
+        self.head_error: tuple[str, str] | None = None
+        #: gap key → lines loaded into the gap (``core.diffdoc.expand_step``)
+        self.expanded: dict[int, tuple[int, int]] = {}
 
     @property
     def key(self) -> tuple[str, ...]:
@@ -196,6 +211,17 @@ class ChangeRequestFile:
         if f.status == "deleted" and not missing:
             new_text = ""
         fd = f.diff()
+        patch_only = missing and fd is not None and not f.binary
+        expand: dict[int, tuple[int, int]] = {}
+        if patch_only:
+            if self.head_file is not None and self.head_file[0] == cr.head_sha:
+                new_text, enc = self.head_file[1], "utf-8"  # the hunks are UTF-8 text
+                expand = dict(self.expanded)
+            else:  # a newer head: what was loaded belongs to another version
+                self.head_file = None
+                self.expanded.clear()
+                if self.head_error is not None and self.head_error[0] != cr.head_sha:
+                    self.head_error = None
         facts: dict[str, Any] = {
             "path": f.path,
             "oldPath": f.old_path if f.old_path and f.old_path != f.path else None,
@@ -245,6 +271,8 @@ class ChangeRequestFile:
             computed=computed,
             detail=detail,
             extra=self.data,
+            patch_only=patch_only,
+            expand=expand,
         )
 
 
@@ -405,6 +433,10 @@ class _HeadMoved(Exception):
     pass
 
 
+class _Refused(ForgeException):
+    """The file at the head commit cannot be shown in the diff (a message for the user)."""
+
+
 class ReviewController:
     """The review side of one change request's diff tab (see the module docstring)."""
 
@@ -417,6 +449,7 @@ class ReviewController:
         self.reloads = 0  # thread reloads finished (tests)
         self._reloading = False
         self._again = False
+        self._expanding = False  # the file at the head is being fetched
         ctl.ops.update(
             {
                 "comment": self._on_comment,
@@ -431,6 +464,7 @@ class ReviewController:
                 "openThread": self._on_open_thread,
                 "link": self._on_link,
                 "action": self._on_action,
+                "expandGap": self._on_expand_gap,
             }
         )
         ctl.init_extras.append(self.init_fields)
@@ -483,6 +517,8 @@ class ReviewController:
                 "changed parts are shown.",
                 "action": {"id": "fetch", "label": "Fetch Commits"},
             }
+            if self.can_expand():
+                out["notice"]["text"] += " The arrows on the gaps load more lines from the host."
         return out
 
     def wire_review(self) -> dict[str, Any] | None:
@@ -1086,6 +1122,128 @@ class ReviewController:
         self.source.fetch_first = True
         self._result(req, True)
         self.ctl.refresh(keep=True)
+
+    # -- expanding gaps ------------------------------------------------------------------------
+    def can_expand(self) -> bool:
+        """The shown document has gaps that *load more lines* can fill."""
+        doc, loaded = self.ctl.doc, self.ctl.loaded
+        return (
+            loaded is not None
+            and loaded.patch_only
+            and doc is not None
+            and any(r.kind == "gap" and r.gap_key >= 0 for r in doc.rows)
+        )
+
+    def _on_expand_gap(self, msg: dict[str, Any]) -> None:
+        row = msg.get("row")
+        self.expand_gap(row if _is_int(row) else None, msg.get("how"), msg.get("req"))
+
+    def expand_at_cursor(self, how: str) -> None:
+        """``diff.expand_gap`` & co.: the gap row at the cursor, else the next one below
+        it, else the first."""
+        doc = self.ctl.doc
+        if doc is None or not self.can_expand():
+            self.ctl.host.status("No gaps to load lines into")
+            return
+        gaps = [i for i, r in enumerate(doc.rows) if r.kind == "gap" and r.gap_key >= 0]
+        at = self.ctl.cursor if self.ctl.cursor is not None else -1
+        self.expand_gap(next((i for i in gaps if i >= at), gaps[0]), how)
+
+    def expand_gap(self, row: int | None, how: Any, req: Any = None) -> None:
+        """Load lines into the gap shown by ``row``: ``how`` is ``"down"`` / ``"up"`` (ten
+        lines from the hunk above / below) or ``"all"``. The file at the head commit comes
+        from the host once (kept by the source); every refusal answers ``req`` (or the
+        status bar) with its reason."""
+        d, doc, loaded = self.data, self.ctl.doc, self.ctl.loaded
+        if d is None or doc is None or loaded is None or not loaded.patch_only:
+            self._fail(req, "Lines can only be loaded while just the changed parts are shown")
+            return
+        if how not in ("down", "up", "all"):
+            self._fail(req, "Nothing to load")
+            return
+        if row is None or not 0 <= row < len(doc.rows) or doc.rows[row].gap_key < 0:
+            self._fail(req, "There is no gap to load lines into here")
+            return
+        if self._expanding:
+            self._fail(req, "Still loading lines…")
+            return
+        r = doc.rows[row]
+        fd = d.file.diff()
+        if fd is None:
+            self._fail(req, "The host sent no diff for this file")
+            return
+        src, key, sha, patch = self.source, r.gap_key, d.cr.head_sha, d.file.patch
+        if src.head_error is not None and src.head_error[0] == sha:
+            self._fail(req, src.head_error[1])
+            return
+
+        def current() -> bool:
+            """The tab still shows the head and the file diff the lines were asked for."""
+            now = self.data
+            return now is not None and now.cr.head_sha == sha and now.file.patch == patch
+
+        def apply(text: str) -> None:
+            remaining = r.gap if r.gap >= 0 else lines_after(fd, count_lines(text))
+            state = expand_step(
+                src.expanded.get(key, (0, 0)),
+                how,
+                remaining,
+                above=r.gap_above,
+                below=r.gap_below,
+            )
+            src.expanded[key] = state
+            latest = self.ctl.latest
+            if latest is not None:
+                self.ctl.latest = replace(latest, new_text=text, expand=dict(src.expanded))
+            self._result(req, True)
+            self.ctl.refresh(keep=True, reload=False)
+
+        if src.head_file is not None and src.head_file[0] == sha:
+            apply(src.head_file[1])
+            return
+        self._expanding = True
+        self.ctl.send({"op": "busy", "text": "Loading lines…"})
+        repo, cr, path, max_lines = self.repo, d.cr, d.file.path, self.ctl.max_lines()
+
+        async def work() -> str:
+            data = await repo.file_at_head(cr, path)
+            if looks_binary(data):
+                raise _Refused(f"{path} is a binary file")
+            text = data.decode("utf-8", "replace").removeprefix("\ufeff")
+            if count_lines(text) > max_lines:
+                raise _Refused(
+                    f"{path} has more than {max_lines} lines (setting diff.max_lines): "
+                    "fetch the commits instead"
+                )
+            if not head_matches(text, fd):
+                raise _Refused(
+                    f"{path} at the head commit is not the file this diff was made from (the "
+                    f"branch of {cr.ref} may have moved): Diff: Refresh loads the new diff"
+                )
+            return text
+
+        def done(text: str) -> None:
+            self._expanding = False
+            self.ctl.send({"op": "busy", "text": None})
+            if self.ctl.closed or not current():
+                # another head was loaded meanwhile: these lines belong to the old one
+                self._fail(req, "The change request changed meanwhile: try again")
+                return
+            src.head_file = (sha, text)
+            apply(text)
+
+        def failed(exc: BaseException) -> None:
+            self._expanding = False
+            self.ctl.send({"op": "busy", "text": None})
+            text = _short(exc)
+            # permanent for this head: refused for good (not a transient or fixable failure:
+            # not logged in, tool missing, host error)
+            if (isinstance(exc, _Refused) or type(exc) is ForgeException) and current():
+                src.head_error = (sha, text)
+            log.info("diff view: loading lines of %s failed: %s", path, exc)
+            self._fail(req, text)
+
+        self.host.forge_run(work(), done, failed)
 
     # -- menu / text ---------------------------------------------------------------------------
     def menu_items(self, rows: list[int] | None) -> list[MenuItem]:

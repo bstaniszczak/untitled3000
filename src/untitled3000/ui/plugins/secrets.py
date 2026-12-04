@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from untitled3000.ui.app import Application
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.plugins.host import PluginHost
-    from untitled3000.ui.plugins.wx_api import PluginRuntime
+    from untitled3000.ui.plugins.wx_runtime import PluginRuntime
 
 log = logging.getLogger(__name__)
 

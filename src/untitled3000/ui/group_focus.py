@@ -1,5 +1,5 @@
 """Focusing a tab group by index or direction: shared by the plugin API's
-``Window.focus_group`` (``ui/plugins/wx_api.py``) and the ``view.focus_group`` command, so
+``Window.focus_group`` (``ui/plugins/wx_window.py``) and the ``view.focus_group`` command, so
 both pick the same group (``core/group_nav.pick_group``) with the same direction names."""
 
 from __future__ import annotations

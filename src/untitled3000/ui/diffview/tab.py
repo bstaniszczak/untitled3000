@@ -73,6 +73,8 @@ class DiffTab(wx.Panel):
         sizer.Add(self.page, 1, wx.EXPAND)
         self.SetSizer(sizer)
         self.controller = DiffController(source, self._send, self)
+        if hasattr(source, "before_discard"):  # a git source: local history keeps what goes
+            source.before_discard = self.app.history_recorder.snapshot_before_revert  # pyright: ignore[reportAttributeAccessIssue]
         #: the review side of a pull / merge request's file (``review.py``), else None
         self.review: ReviewController | None = None
         if source.kind == "pr":
@@ -156,6 +158,9 @@ class DiffTab(wx.Panel):
         if not self.controller.source.live or own is None:
             return
         if normalize_path(own) == normalize_path(path):
+            sync = getattr(self.controller.source, "sync_buffer", None)
+            if sync is not None:  # a local history diff: its right side is the buffer's text
+                sync()
             self.controller.schedule_refresh()
 
     # -- DiffHost -----------------------------------------------------------------------------

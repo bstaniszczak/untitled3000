@@ -82,6 +82,36 @@ def test_hide_from_taskbar_owns_the_window_and_drops_app_window() -> None:
     assert not platform.hide_from_taskbar(hwnd)  # gone
 
 
+# -- clip_siblings (the sticky scroll panel over the editor) ------------------------------------
+def test_clip_siblings_is_false_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform, "IS_WINDOWS", False)
+    assert platform.clip_siblings(1234) is False
+    assert platform.clip_siblings(0) is False
+
+
+@pytest.mark.skipif(not platform.IS_WINDOWS, reason="Win32 window styles")
+def test_clip_siblings_sets_the_window_style() -> None:
+    # a never-shown ctypes window: nothing appears on the screen
+    from untitled3000.platform import winclip, winquiet
+
+    top = winquiet.hidden_window(0)
+    try:
+        # a child: Windows gives every top-level window the style by itself
+        hwnd = int(
+            winquiet._user32.CreateWindowExW(  # pyright: ignore[reportPrivateUsage]
+                0, "STATIC", "", 0x40000000, 0, 0, 0, 0, top, None, None, None
+            )
+        )
+        assert hwnd
+        assert not winclip.style(hwnd) & winclip.WS_CLIPSIBLINGS
+        assert platform.clip_siblings(hwnd)
+        assert winclip.style(hwnd) & winclip.WS_CLIPSIBLINGS
+        assert platform.clip_siblings(hwnd)  # again: still there
+    finally:
+        winquiet.destroy(top)  # takes the child with it
+    assert not platform.clip_siblings(hwnd)  # gone
+
+
 def test_is_redirected_sees_links_and_junctions(tmp_path: Path) -> None:
     target = tmp_path / "target"
     target.mkdir()

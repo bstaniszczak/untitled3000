@@ -204,3 +204,42 @@ def test_setting_scope_unknown_value_is_a_problem(scope: Any) -> None:
     assert 'settings["vice"]: "scope" must be "machine" or "project"' in " | ".join(
         e.value.problems
     )
+
+
+# -- permissions (API 1.6.0) -------------------------------------------------------------------
+def test_permissions_are_optional_and_parsed() -> None:
+    assert parse_manifest(good()).permissions == ()
+    m = parse_manifest(good(permissions=["settings.write_any"]))
+    assert m.permissions == ("settings.write_any",)
+    assert not m.warnings  # a known top-level key
+
+
+@pytest.mark.parametrize(
+    ("raw", "problem"),
+    [
+        ("settings.write_any", '"permissions" must be a list of strings, not "settings.write_any"'),
+        ([1], "permissions[0]: must be a string, not 1"),
+        (
+            ["files.read_any"],
+            'permissions[0]: "files.read_any" is not a permission (valid: "settings.write_any")',
+        ),
+        (
+            ["settings.write_any", "settings.write_any"],
+            'permissions[1]: "settings.write_any" is listed twice',
+        ),
+    ],
+)
+def test_bad_permissions_refuse_the_manifest(raw: Any, problem: str) -> None:
+    with pytest.raises(ManifestError) as e:
+        parse_manifest(good(permissions=raw))
+    assert e.value.problems == [problem]
+
+
+@pytest.mark.parametrize("name", ["git", "lsp", "terminal", "editor", "forge", "theme"])
+def test_a_name_that_is_an_editor_settings_section_is_refused(name: str) -> None:
+    with pytest.raises(ManifestError) as e:
+        parse_manifest(good(name=name))
+    assert "section of the editor's settings" in str(e.value)
+    # a built-in plugin ships with the editor: no check (none is named like a section today)
+    assert parse_manifest(good(name=name), builtin=True).name == name
+    assert parse_manifest(good(name="demo")).name == "demo"

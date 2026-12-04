@@ -37,8 +37,9 @@ def open_folder(path: object) -> None:
 
 
 def _describe(rec: PluginRecord, host: PluginHost) -> str:
-    """``version · <source> · pinned · update: … · state`` for the plugin lists (source:
-    repository, folder, tag — :func:`~untitled3000.core.plugin_source.source_label`)."""
+    """``version · <source> · pinned · permissions · update: … · state`` for the plugin
+    lists (source: repository, folder, tag —
+    :func:`~untitled3000.core.plugin_source.source_label`)."""
     from untitled3000.core.plugin_source import source_label
 
     parts = [rec.version or "?", "built-in" if rec.builtin else ""]
@@ -49,6 +50,7 @@ def _describe(rec: PluginRecord, host: PluginHost) -> str:
         )
         if entry.pinned:
             parts.append("pinned")
+    parts.append(_permissions_note(rec, host))
     mgr = host._manager
     upd = mgr.updates.get(rec.name) if mgr is not None else None
     if upd is not None:
@@ -59,6 +61,22 @@ def _describe(rec: PluginRecord, host: PluginHost) -> str:
     else:
         parts.append(_STATE.get(rec.state, rec.state))
     return " · ".join(p for p in parts if p)
+
+
+def _permissions_note(rec: PluginRecord, host: PluginHost) -> str:
+    """``may change any setting`` for a granted permission (API 1.6.0); one the manifest asks
+    for but the user never accepted (files changed on disk): ``permission not given: …``."""
+    from untitled3000.core.plugin_permissions import describe
+    from untitled3000.ui.plugins.host_services import granted_permissions
+
+    if rec.manifest is None or not rec.manifest.permissions:
+        return ""
+    have = granted_permissions(host, rec)
+    missing = [p for p in rec.manifest.permissions if p not in have]
+    notes = [describe(p for p in rec.manifest.permissions if p in have)]
+    if missing:
+        notes.append(f"permission not given: {', '.join(missing)}")
+    return " · ".join(n for n in notes if n)
 
 
 def _ref_text(ref: str, prefix: str) -> str:

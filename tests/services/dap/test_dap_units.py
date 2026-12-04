@@ -506,3 +506,12 @@ def test_installed_build_keeps_bytecode_out_of_the_bundle(
     assert mine == {"PYTHONPYCACHEPREFIX": "/mine"}  # the user's own prefix wins
     # a source run (these tests): the adapter gets the editor's environment unchanged
     assert PythonAdapter().command().env is None
+
+
+def test_dap_client_kills_the_adapter_on_a_reader_failure_but_not_a_plain_disconnect() -> None:
+    from untitled3000.services.dap.client import DebugAdapterClient
+
+    client = DebugAdapterClient("x", AdapterSocket("127.0.0.1", 1), object())  # type: ignore[arg-type]
+    io = client._io
+    assert io._kill_on_reader_error is True
+    assert io._quiet_connection_errors is True  # ConnectionError takes the quiet branch

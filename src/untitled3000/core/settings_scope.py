@@ -122,6 +122,14 @@ def is_machine_key(key: str | Sequence[str]) -> bool:
     return scope_of(key) == "machine"
 
 
+def touches_machine(key: str | Sequence[str]) -> bool:
+    """``key`` is a machine setting, lies inside one or holds one below it
+    (``lsp.servers`` holds ``lsp.servers.*.command``): an untrusted project's value of it is
+    held back, at least in part."""
+    parts = key.split(".") if isinstance(key, str) else tuple(key)
+    return is_machine_key(parts) or _may_contain_machine(parts)
+
+
 def split_tree(
     tree: dict[str, Any], prefix: tuple[str, ...] = ()
 ) -> tuple[dict[str, Any], list[str]]:

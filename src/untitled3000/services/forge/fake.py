@@ -691,6 +691,23 @@ def rest_contents(path: str, text: str, *, blob: str = "d" * 40) -> dict[str, An
     }
 
 
+def gl_file(path: str, text: str | bytes, *, ref: str = _SHA_HEAD) -> dict[str, Any]:
+    """``GET projects/:id/repository/files/:path?ref=…`` (the JSON form, base64 content)."""
+    data = text.encode("utf-8") if isinstance(text, str) else text
+    return {
+        "file_name": path.rsplit("/", 1)[-1],
+        "file_path": path,
+        "size": len(data),
+        "encoding": "base64",
+        "content_sha256": "e" * 64,
+        "ref": ref,
+        "blob_id": "b" * 40,
+        "commit_id": ref,
+        "last_commit_id": ref,
+        "content": base64.b64encode(data).decode("ascii"),
+    }
+
+
 def gl_position(
     path: str = "src/app.py",
     *,

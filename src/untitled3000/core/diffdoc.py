@@ -7,7 +7,8 @@ A :class:`DiffDocument` is what the diff page renders (``docs/dev/diffview.md``)
   number), placed **in the file** like GitHub / GitLab show them;
 * ``"gap"`` — lines that are not available (``gap`` old / ``gap_new`` new lines), only in a
   *hunks-only* document (texts missing, too big, or not matching the hunks) or with a
-  limited ``context``.
+  limited ``context``. ``gap == -1`` is a gap of unknown size after the last hunk (see
+  *Expanding gaps*).
 
 Line numbers are **1-based**. ``text`` is the decoded line without its EOL; lines are split
 like the editor splits them (``\\n``, ``\\r\\n``, lone ``\\r`` — see
@@ -41,6 +42,18 @@ Builders
   closer than ``2 * context`` lines merge; ``context=None`` keeps the whole file and uses
   git's default of 3 lines for the hunk ranges) and are not stageable. None = empty text.
 
+Expanding gaps
+--------------
+A hunks-only document of a change request whose commits are not local can load the lines of
+its gaps from the host (the file at the head commit). ``from_hunks(..., expand=...)`` lays
+those lines out as ordinary context rows (``hunk=None``: outside the host's hunks, so a host
+that only takes comments inside the diff refuses them — the page shows why). ``expand`` maps a
+*gap key* (the index of the host hunk after the gap; ``len(fd.hunks)`` for the end of the
+file) to ``(from_above, from_below)``: lines shown below the hunk above the gap / above the
+hunk below it. :func:`expand_step` computes the new pair for a click; :func:`head_matches`
+checks that a fetched file is the one the hunks describe. With ``open_end`` a gap of unknown
+size follows the last hunk when it ends in full context (the file probably continues).
+
 :meth:`DiffDocument.to_wire` produces the page's compact JSON form (see the spec's "Wire
 form"); syntax style runs come from the host (already UTF-16), word spans from
 :mod:`~untitled3000.core.intraline`. :func:`anchor` places a review thread on rows.
@@ -68,6 +81,12 @@ DEFAULT_CONTEXT = 3
 #: Wire ``flags`` bits.
 FLAG_NO_EOL = 1
 FLAG_EOL_CHANGED = 2
+#: Wire ``flags`` of a gap row (only when the gap can be expanded): a hunk lies above /
+#: below it (lines can be loaded downwards from the one above / upwards from the one below).
+FLAG_GAP_ABOVE = 4
+FLAG_GAP_BELOW = 8
+#: Lines one *load more* click adds to a gap.
+EXPAND_STEP = 10
 
 _EOL = re.compile(r"(\r\n|\r|\n)")
 _WS = re.compile(r"\s+")
@@ -87,6 +106,9 @@ class Row:
     eol_changed: bool = False  # "-"/"+" pair that differs only in "\r"
     gap: int = 0  # "gap": number of old lines not available
     gap_new: int = 0  # "gap": number of new lines not available
+    gap_key: int = -1  # "gap": the key of ``from_hunks(expand=...)`` (-1: not expandable)
+    gap_above: bool = False  # "gap": a hunk lies above it (lines can load downwards)
+    gap_below: bool = False  # "gap": a hunk lies below it (lines can load upwards)
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,13 +181,18 @@ class DiffDocument:
         return {k: frozenset(v) for k, v in sorted(out.items())}
 
     def to_wire(
-        self, styles: Mapping[int, StyleRuns] | None = None, *, word_diff: bool = True
+        self,
+        styles: Mapping[int, StyleRuns] | None = None,
+        *,
+        word_diff: bool = True,
+        expandable: bool = False,
     ) -> dict[str, Any]:
         """The page's JSON form (spec: "Wire form").
 
         ``styles`` maps a row to its syntax style runs ``[(start, length, style)]`` in UTF-16
         code units (computed by the host); rows without an entry get ``[]``. ``word_diff``
-        adds the intraline spans of every split pair.
+        adds the intraline spans of every split pair. ``expandable``: the gap rows carry
+        the flags that make the page offer *load more lines*.
         """
         rows = self.rows
         words: dict[int, list[intraline.Span]] = {}
@@ -184,7 +211,12 @@ class DiffDocument:
         out_rows: list[list[Any]] = []
         for i, r in enumerate(rows):
             if r.kind == "gap":
-                out_rows.append(["gap", None, None, None, 0, "", [r.gap, r.gap_new], []])
+                gflags = 0
+                if expandable and r.gap_key >= 0:
+                    gflags = (FLAG_GAP_ABOVE if r.gap_above else 0) | (
+                        FLAG_GAP_BELOW if r.gap_below else 0
+                    )
+                out_rows.append(["gap", None, None, None, gflags, "", [r.gap, r.gap_new], []])
                 continue
             flags = (FLAG_NO_EOL if r.no_eol else 0) | (FLAG_EOL_CHANGED if r.eol_changed else 0)
             runs = styles.get(i) if styles else None
@@ -305,11 +337,15 @@ def from_hunks(
     *,
     max_lines: int = MAX_LINES,
     encoding: str = "utf-8",
+    expand: Mapping[int, tuple[int, int]] | None = None,
+    open_end: bool = False,
 ) -> DiffDocument:
     """``fd``'s hunks over the whole file, or hunks only (see the module docstring).
 
     ``encoding`` decodes the hunk lines (bytes); it must be the encoding the host used for
     the texts, or the lines will not match and the document falls back to hunks only.
+    ``expand`` / ``open_end``: see *Expanding gaps*; only a hunks-only document uses them
+    (``new_text`` is then the file at the head commit, ``old_text`` None).
     """
     if fd.binary:
         return DiffDocument((), (), (), True)
@@ -333,7 +369,56 @@ def from_hunks(
         len(old[0]) if old is not None else None,
         len(new[0]) if new is not None else None,
         encoding,
+        new if expand is not None else None,
+        expand or {},
+        open_end,
     )
+
+
+def head_matches(new_text: str, fd: FileDiff, encoding: str = "utf-8") -> bool:
+    """``new_text`` has every line the hunks of ``fd`` show on the new side, where they say."""
+    new = _split(new_text)[0]
+    for h in fd.hunks:
+        n = _before(h.new_start, h.new_count)
+        for ln in h.lines:
+            if ln.kind == "-":
+                continue
+            text = _line_text(ln, encoding)
+            if n >= len(new) or new[n].removeprefix("\ufeff") != text.removeprefix("\ufeff"):
+                return False
+            n += 1
+    return True
+
+
+def count_lines(text: str) -> int:
+    """Lines of ``text`` as the document splits them."""
+    return len(_split(text)[0])
+
+
+def lines_after(fd: FileDiff, total: int) -> int:
+    """Lines of a ``total``-line new side after the last hunk of ``fd``."""
+    if not fd.hunks:
+        return total
+    h = fd.hunks[-1]
+    return max(total - (_before(h.new_start, h.new_count) + h.new_count), 0)
+
+
+def expand_step(
+    state: tuple[int, int], how: str, remaining: int, *, above: bool, below: bool
+) -> tuple[int, int]:
+    """The ``expand`` entry of a gap after a click: ``how`` is ``"down"`` (:data:`EXPAND_STEP`
+    lines from the hunk above), ``"up"`` (from the hunk below) or ``"all"``; ``remaining``
+    is the gap's current size. A gap of at most one step is loaded whole. A direction the
+    gap has no hunk for loads from the side it has (the start / the end of the file)."""
+    a, b = state
+    if how == "down" and not above:
+        how = "up"
+    elif how == "up" and not below:
+        how = "down"
+    take = remaining if how == "all" or remaining <= EXPAND_STEP else EXPAND_STEP
+    if how == "up" or (how == "all" and not above):
+        return a, b + take
+    return a + take, b
 
 
 def _line_text(ln: DiffLine, encoding: str) -> str:
@@ -398,24 +483,76 @@ def _whole(
     return _finish(rows, cr, hunks, True)
 
 
+def _may_continue(fd: FileDiff) -> bool:
+    """The last hunk ends in a full default context, so the file probably goes on."""
+    if fd.status == "deleted" or not fd.hunks:
+        return False
+    tail = 0
+    for ln in reversed(fd.hunks[-1].lines):
+        if ln.kind != " ":
+            break
+        tail += 1
+    return tail >= DEFAULT_CONTEXT
+
+
 def _hunks_only(
-    fd: FileDiff, old_total: int | None, new_total: int | None, encoding: str
+    fd: FileDiff,
+    old_total: int | None,
+    new_total: int | None,
+    encoding: str,
+    new_src: tuple[list[str], list[str]] | None = None,
+    expand: Mapping[int, tuple[int, int]] | None = None,
+    open_end: bool = False,
 ) -> DiffDocument:
-    """The hunks' rows with gap rows between / around them."""
+    """The hunks' rows with gap rows between / around them (``new_src``: the new side's
+    lines + terminators, to lay the lines of an expanded gap out as context)."""
     rows: list[Row] = []
     cr: list[bool] = []
     hunks: list[DocHunk] = []
     o = n = 0  # lines covered so far on each side
+    last = len(fd.hunks)  # the gap key of the end of the file
 
-    def gap(go: int, gn: int) -> None:
+    def context(o0: int, n0: int, count: int) -> None:
+        assert new_src is not None
+        lines, eols = new_src
+        for i in range(count):
+            rows.append(Row(" ", o0 + i + 1, n0 + i + 1, lines[n0 + i], no_eol=eols[n0 + i] == ""))
+            cr.append(eols[n0 + i] == "\r\n")
+
+    def gap_row(key: int, go: int, gn: int) -> None:
+        rows.append(
+            Row(
+                "gap",
+                None,
+                None,
+                "",
+                gap=go,
+                gap_new=gn,
+                gap_key=key,
+                gap_above=key > 0,
+                gap_below=key < last,
+            )
+        )
+        cr.append(False)
+
+    def gap(key: int, go: int, gn: int) -> None:
         go, gn = max(go, 0), max(gn, 0)
-        if go or gn:
-            rows.append(Row("gap", None, None, "", gap=go, gap_new=gn))
-            cr.append(False)
+        if not (go or gn):
+            return
+        if new_src is None or go != gn or n + gn > len(new_src[0]):
+            gap_row(key, go, gn)
+            return
+        a, b = (expand or {}).get(key, (0, 0))
+        a = min(max(a, 0), gn) if key > 0 else 0
+        b = min(max(b, 0), gn - a) if key < last else 0
+        context(o, n, a)
+        if gn - a - b > 0:
+            gap_row(key, gn - a - b, gn - a - b)
+        context(o + gn - b, n + gn - b, b)
 
     for k, h in enumerate(fd.hunks):
         bo, bn = _before(h.old_start, h.old_count), _before(h.new_start, h.new_count)
-        gap(bo - o, bn - n)
+        gap(k, bo - o, bn - n)
         o, n = bo + h.old_count, bn + h.new_count
         if not h.lines:
             continue
@@ -434,10 +571,12 @@ def _hunks_only(
     if rest_new is None:
         rest_new = rest_old
     if rest_old is not None and rest_new is not None:
-        gap(rest_old, rest_new)
+        gap(last, rest_old, rest_new)
         complete = not any(r.kind == "gap" for r in rows)
     else:  # both texts missing: what follows the last hunk is unknown
         complete = False
+        if open_end and _may_continue(fd):
+            gap_row(last, -1, -1)
     return _finish(rows, cr, hunks, complete)
 
 

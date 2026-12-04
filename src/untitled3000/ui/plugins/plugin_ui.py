@@ -13,7 +13,7 @@ opened later); ``main_frame.py`` only passes typed text on (``MainFrame._add_vie
 * **Context keys** — :class:`~untitled3000.core.plugin_context.ContextStore` (pure): global
   keys plus keys per view; a window's context provider returns them for the focused
   editor (else the window's active tab). No plugin code runs on a key press.
-* **Status fields** — the plugins' fields (``wx_api._StatusField``, one
+* **Status fields** — the plugins' fields (``wx_fields._StatusField``, one
   ``ui/extensions.StatusField`` per window); :meth:`install` adds the existing ones to a
   new window.
 * **Typed text** — ``EditorView._on_char`` (EVT_CHAR: a character no key binding took,
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
 
 class WindowField(Protocol):
-    """A plugin's status field as kept here (``wx_api._StatusField``)."""
+    """A plugin's status field as kept here (``wx_fields._StatusField``)."""
 
     key: str
 
@@ -55,7 +55,7 @@ class WindowField(Protocol):
 
 
 class TextHook(Protocol):
-    """A plugin's text input hook as kept here (``wx_api._TextInputHook``)."""
+    """A plugin's text input hook as kept here (``wx_fields._TextInputHook``)."""
 
     when: Callable[[Mapping[str, Any]], bool] | None
 
@@ -107,7 +107,7 @@ class PluginUI:
 
         def later() -> None:
             if frame:
-                self.host.restore_declared_panes(frame)
+                self.host.contributions.restore_declared_panes(frame)
 
         self.host.app.dispatcher.call_later(0.3, later)
 
@@ -210,7 +210,7 @@ class PluginUI:
 
             self._view_events = ViewEvents(
                 dispatcher=self.host.app.dispatcher,
-                emit=self.host.emit_view_event,
+                emit=self.host.event_hub.emit_view_event,
                 views=self._all_views,
                 delay=self._text_changed_delay,
             )
@@ -234,7 +234,7 @@ class PluginUI:
         decor.view_moved(old, new)
         for rec in list(self.host.records.values()):
             if rec.runtime is not None:
-                rec.runtime.view_moved(old, new)
+                rec.runtime.decorations.view_moved(old, new)
 
     def _all_views(self) -> list[EditorView]:
         out: list[EditorView] = []

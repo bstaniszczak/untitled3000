@@ -42,6 +42,7 @@ src/untitled3000/
     log.py
   services/              # NO wx imports; asyncio-based
     process.py           # async subprocess helper (Windows-safe, no console windows)
+    rpc/                 # stream transport + pending requests shared by the LSP/DAP clients
     search/              # find in files: rg backend + Python fallback
     lsp/                 # generic LSP client, server registry, per-project server pool
     dap/                 # generic DAP client, debugpy adapter config
@@ -270,6 +271,13 @@ where relevant, and exposing results via events/callbacks — never wx.
 
 - **process.py**: `asyncio.create_subprocess_exec` with `CREATE_NO_WINDOW` on Windows, line/
   framed readers, timeouts, kill-tree on shutdown.
+- **rpc**: the transport mechanics of the LSP and DAP clients, written once and composed into
+  each client: `StreamTransport` (spawned process or connected stream pair: read loop into a
+  sans-IO connection, stderr drain, writes, end of stream, kill / close) and
+  `PendingRequests` (request futures, timeouts, cancel hook, failing all at the end). The
+  protocols (JSON-RPC envelope + LSP handshake; DAP `seq` envelope, reverse requests) stay
+  in the clients. The plugin backend host (`plugin_backend.py`) keeps its own copy (restart
+  per process, stderr to the plugin log).
 - **search**: `rg --json` streaming into a results model; fallback: `os.scandir` walk + `re` in
   the executor. `rg` lookup: `search.rg_path` setting → PATH → fallback (+ one-time notice).
 - **file_index**: initial list via `rg --files` (respects `.gitignore`) or scandir walk with

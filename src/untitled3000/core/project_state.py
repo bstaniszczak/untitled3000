@@ -5,7 +5,7 @@ What lives there (ARCHITECTURE §7, docs/dev/sessions.md)::
     .untitled/local/.gitignore                 "*": the folder ignores itself (never committed)
     .untitled/local/session.json               the project's session (layout, tabs, carets ...)
     .untitled/local/plugin-storage/<p>.json    plugins' per-project storage (trusted folders)
-    .untitled/local/history/                   reserved (local history, later)
+    .untitled/local/history/                   local history of the project's files
 
 Hot-exit buffers (``<data>/sessions/<key>/buffers/``), the no-project session, the global
 default layout and the trusted-folders list stay in the user data folder.
@@ -76,7 +76,9 @@ GITIGNORE = ".gitignore"
 GITIGNORE_TEXT = "# Untitled 3000: local editor state, never committed\n*\n"
 SESSION_FILE = "session.json"
 PLUGIN_STORAGE_DIR = "plugin-storage"
-HISTORY_DIR = "history"  # reserved for local history (not used yet)
+HISTORY_DIR = "history"  # local history (services/local_history)
+#: the files SQLite uses for the history index (none may be a link / junction)
+HISTORY_DB_FILES = ("index.db", "index.db-wal", "index.db-shm", "index.db-journal")
 KEY_FILE = "project-state.key"
 SIGNATURE_KEY = "signature"
 BUFFERS_KEY = "buffers_key"
@@ -380,6 +382,25 @@ class LocalState:
             return None
         return local_dir(root) / PLUGIN_STORAGE_DIR / name
 
+    def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
+        """``.untitled/local/history/`` of ``root``, the home of its local history; None: the
+        user data folder (no project, not eligible, a link or junction on the way). For
+        ``writing`` also None once a write into the project failed (:meth:`failed`);
+        reading still looks there, so versions recorded before the failure stay visible.
+        A few ``lstat`` calls (blocking)."""
+        if root is None:
+            return None
+        if writing:
+            if not self.usable(root):
+                return None
+        elif not eligible(root, path_class=self._path_class):
+            return None
+        # SQLite opens (and writes) the journal files next to the database too: a link
+        # there would let it write outside the store
+        if any(self.redirected(root, HISTORY_DIR, file=f) for f in HISTORY_DB_FILES):
+            return None
+        return local_dir(root) / HISTORY_DIR
+
     def ensure(self, root: Path, *sub: str) -> None:
         """Before a write into ``root``'s local folder (``sub``: folders below it); a link
         or junction on the way raises (blocking; ``OSError``)."""
@@ -493,6 +514,20 @@ def rebase(session: Session, old_root: str | os.PathLike[str], new_root: Path) -
     return n
 
 
+def safe_wsl_path(path: str, root: str) -> bool:
+    r"""``path`` may be used for a project inside WSL (``root`` is
+    ``\\wsl.localhost\<distro>\...``; Windows only): only the canonical spelling
+    ``\\wsl.localhost\<distro>\...`` (what ``normalize_path`` writes) is accepted —
+    ``\\wsl$\``, ``\\?\UNC\...``, ``//``, ``..`` or any other UNC / device form is refused —
+    and it must be in the root's distribution, below the root's Linux path, every part a
+    name Windows can open (:func:`~untitled3000.core.paths.safe_parts`). Shared by the tabs
+    of a foreign session and the entries of a foreign local history."""
+    if not is_wsl_path(path) or str(normalize_path(path)) != path:
+        return False
+    rel = rel_under(path, root)
+    return rel is not None and safe_parts(rel, windows=True) is not None
+
+
 def safe_tab_path(path: Path, root: Path) -> bool:
     r"""A tab path a foreign session may open: inside ``root`` (lexically), no UNC / device
     spelling (``\\server\share``, ``\\?\``, ``\\.\``: opening it would connect to a server
@@ -500,6 +535,8 @@ def safe_tab_path(path: Path, root: Path) -> bool:
     root a name Windows stores as a file (no ``CON``, ``NUL``, ``COM1``, ``a.py:stream`` …: an
     asynchronous read of a device can hang a worker)."""
     s = str(path)
+    if IS_WINDOWS and is_wsl_path(root):
+        return safe_wsl_path(s, str(root))
     if s.startswith(("\\\\", "//")) or not is_inside(path, root):
         return False
     rel = rel_under(s, str(root), windows=True if IS_WINDOWS else None)

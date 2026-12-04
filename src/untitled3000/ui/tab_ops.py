@@ -35,9 +35,10 @@ if TYPE_CHECKING:
 type CloseKind = Literal["close", "others", "right", "unmodified", "deleted"]
 type CopyKind = Literal["name", "path"]
 type MoveKind = Literal["new_window", "main_window"]
+type HistoryKind = Literal["history"]
 
 # (command id, kind) in menu order; None = separator
-MENU: tuple[tuple[str, CloseKind | CopyKind | MoveKind] | None, ...] = (
+MENU: tuple[tuple[str, CloseKind | CopyKind | MoveKind | HistoryKind] | None, ...] = (
     ("tab.close", "close"),
     ("tab.close_others", "others"),
     None,
@@ -47,6 +48,8 @@ MENU: tuple[tuple[str, CloseKind | CopyKind | MoveKind] | None, ...] = (
     None,
     ("tab.copy_file_name", "name"),
     ("tab.copy_path", "path"),
+    None,
+    ("history.show_file", "history"),
     None,
     ("tab.move_to_new_window", "new_window"),
     ("tab.move_to_main_window", "main_window"),
@@ -308,7 +311,7 @@ def show_tab_menu(frame: MainFrame, page: wx.Window) -> None:
             if keys:
                 label = f"{label}\t{format_keys(keys)}{SHORTCUT_GUARD}"
             item = menu.Append(wx.ID_ANY, label, info.description or "")
-            if kind == "name" or kind == "path":
+            if kind == "name" or kind == "path" or kind == "history":
                 item.Enable(page_path(target_page(frame, None, page)) is not None)
             elif kind == "new_window" or kind == "main_window":
                 item.Enable(can_move(frame, kind, None, page))

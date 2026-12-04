@@ -317,7 +317,7 @@ through the git service, i.e. inside WSL.
 | review comment | `addPullRequestReviewThread(pullRequestReviewId, path, line, side, startLine, startSide, subjectType: LINE)` | `POST …/draft_notes` with `position` |
 | submit | `submitPullRequestReview(event: APPROVE / REQUEST_CHANGES / COMMENT, body)`; without a pending review REST `POST pulls/{n}/reviews` | body as a draft note, `POST …/draft_notes/bulk_publish`, then `POST …/approve` for approve; **request changes** → warning (not in the REST API) |
 | discard | `deletePullRequestReview` | `DELETE …/draft_notes/{id}` each |
-| approve / unapprove | approve = submit APPROVE; unapprove → `ForgeUnsupported` | `POST …/approve` (`sha` guard) / `POST …/unapprove` |
+| approve / unapprove | approve = submit APPROVE; unapprove → `ForgeUnsupported` | `POST …/approve` (`sha` guard; after a 401 / 409 re-sent without it, then the MR is read again and an approval on a newer head is revoked; an empty `head_sha` is first read from the MR) / `POST …/unapprove` |
 
 GitLab positions: `position_type: "text"`, `base_sha` / `start_sha` / `head_sha` (from the
 MR's `diff_refs`; a list item is upgraded with `get()` first), `old_path`, `new_path`,
@@ -653,6 +653,25 @@ other GUI test at a CLI that fails at once (`NO_FORGE_CLI`), so no test reaches 
 / glab. **The review inbox polls both CLIs whatever the repository's host**: a test that
 scripts only one passes `NO_FORGE_CLI` for the other (`start()` does) — `use_cli(…=None)`
 means the real CLI on PATH.
+
+### Approval state and Problems entries
+
+* `ChangeRequest.viewer_can_approve` / `viewer_has_approved` / `viewer_is_author` (None =
+  unknown). GitLab: `user_can_approve` / `user_has_approved` of `GET …/approvals` + the cached
+  viewer login (only `get`, not list entries). GitHub: `viewerDidAuthor` (-> cannot approve)
+  and `viewerLatestReview` in `ForgePRCore`. `services/forge/approval.py:approval_blocker` is
+  the single pure decision: the Submit Review dialog disables Approve with it, and
+  `GitLabRepo.approve` uses it to name the reason of a refusal.
+* Failed user operations: `ForgeHub.run(…, what=, cr=)` / `ForgeHub.report` add an entry to
+  `hub.problems` (`ui/forge/problems.py`, rules in `core/review_problems.py`: one entry per
+  (repo, operation, change request), cap 50, one "cannot load" per repo). Each window's
+  Problems pane lists its own store (`hub.problems.window_store`, `ProblemsPane.add_store`)
+  with only the entries of the repository the window shows (`RepoViewers`; `follow` on every
+  repository switch, `release` on close); entries of a repository nobody shows any more are
+  cleared, and `show_problem` ignores another repository's entry. Rows are `forge-review:<id>`
+  pseudo URIs handled through `ProblemsPane.add_pseudo` (`ForgeBridge.show_problem`).
+  `ForgeBridge.refresh` sets `hub.refresh_requested`; the next good load clears the repo's
+  operation entries.
 
 ## Gaps / later
 

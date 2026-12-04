@@ -68,7 +68,9 @@ Every mark and status line it uses is explained in the
 
 - the repository (or why code review is not available, with the CLI's hint);
 - a filter: *Open*, *Waiting for my review*, *Mine*, *Review requested*, *Assigned to me*,
-  *Closed*, *Merged*; ↻ reloads; *Create…*; *Load more* for the next page;
+  *Closed*, *Merged* — remembered per project (it comes back when you open the project
+  again; a filter that the status-bar counter of review requests switches to is shown but not
+  remembered); ↻ reloads; *Create…*; *Load more* for the next page;
 - a line above the list says what is going on: *Loading…* the first time a filter is
   chosen; *Updating…* when you come back to a filter — its last list shows at once while
   the fresh one loads (GitLab answers "unchanged" cheaply then); *No merge requests
@@ -299,6 +301,22 @@ above the diff offers **Fetch Commits** (also in the right-click menu): it fetch
 / merge request's head and its target branch from the remote — no branch is created or
 moved — and shows the whole file.
 
+**Loading just the gaps.** Without fetching, every "N lines not loaded" row has small
+buttons: **↓ 10** loads ten lines below the hunk above, **↑ 10** ten lines above the hunk
+below, **All** the whole gap (a gap of ten lines or fewer has one button that loads it, and
+the row disappears; the number on the row counts down after each step). The row after the
+last hunk reads "more lines below" until the file has been fetched once. The buttons are
+reachable with Tab and Enter; **Diff: Load 10 More Lines into Gap** (`diff.expand_gap`, also
+`"direction": "up"`) and **Diff: Load All Lines into Gap** (`diff.expand_gap_all`) act on the
+gap at the cursor (else the next one below it). The lines come from GitHub / GitLab at the
+pull request's head commit, once per file while the tab is open (a message says when the
+host cannot give the file: binary, over `diff.max_lines` lines or 2 MB, not found, not the
+version the diff was made from). Loaded lines are normal context lines. **GitHub** accepts
+comments only on lines inside the diff, so loaded lines have no **+** (its tooltip says so);
+**GitLab** accepts comments on unchanged lines too. *Ignore whitespace* does not apply
+while only the changed parts are shown. Expanding needs the web view: the text form of the
+diff has no gaps (it is the host's patch).
+
 **Diff: Show as Text** (`diff.as_text`) opens the earlier text form of the diff (a
 read-only `diff` tab where comments work through the symbols margin and **Code Review:
 Comment on Line / Selection…**). With `diff.web_view` off, or without a web view engine,
@@ -317,8 +335,32 @@ says so.
   the current branch's; the dialog's title line names it.
   An approval applies to the commits you loaded: when the merge request got new commits in
   the meantime, the editor asks you to reload and review them first.
+  (GitLab: when the approval had to be sent without the commit check and new commits turn up
+  right then, it is revoked again and you get the same message.)
+  **Approve** is disabled, with the reason beside it, when the host says you cannot approve:
+  "You are the author of this merge request", "You have already approved it", "You are not
+  among the eligible approvers" (or "GitLab does not let you approve this merge request"
+  when the cause is not known). GitLab tells all of this in advance; GitHub only that you
+  wrote the pull request (an author cannot approve their own) — whether you may review the
+  repository is decided by GitHub when you submit. Approving again is allowed on GitHub.
+  When the pane's entry comes from a list and the host did not say anything yet, Approve
+  stays enabled and a refusal explains itself (GitLab names the real reason).
 - **Code Review: Discard Pending Review…** — delete the pending review and its comments
   (asks first).
+
+### Errors stay in the Problems pane
+
+When something you started fails (approve, submit a review, comment, reply, resolve, merge,
+check out, create, loading the list or details), the status bar shows a short message ending
+with "(see Problems)" and the **Problems** pane gets a *Code Review* entry: what failed, the
+host's message, the hint, and the change request it was about (`!330 title`). Enter or
+double-click shows the Code Review pane with that change request selected.
+
+An entry leaves when the same kind of operation on the same change request succeeds, and
+all of them on **Code Review: Refresh** (once the reload succeeds). At most 50 are kept
+(the oldest go first). When the periodic background reload cannot reach the host there is
+one *cannot load* warning per repository, replaced in place and removed by the next
+successful reload; it never piles up. Entries never contain tokens or command lines.
 
 ### GitHub vs. GitLab
 

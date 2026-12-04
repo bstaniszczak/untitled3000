@@ -554,6 +554,67 @@ def test_approve_is_not_repeated_when_the_merge_request_has_new_commits(
     assert len(gl_fake.calls(f"POST {MR}/3/approve")) == 1
 
 
+def _moved_branch(fake: FakeForgeCli, *reads: dict[str, object]) -> None:
+    """The first approval (with the ``sha``) is refused; the merge request answers ``reads``
+    one after the other (the last one repeats)."""
+    _view(fake, reads[0])
+    fake.route(f"GET {MR}/3", *({"json": r} for r in reads))
+    fake.rest("POST", f"{MR}/3/approve", {"approved": True})
+    fake.rest("POST", f"{MR}/3/approve", {"message": "SHA"}, status=409, body={"sha": "a" * 40})
+
+
+def test_approve_without_the_sha_checks_the_head_afterwards(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    _moved_branch(gl_fake, gl_mr(3))
+    run(gl_repo.approve(cr))
+    reads = [c for c in gl_fake.calls("GET") if c["endpoint"] == f"{MR}/3"]
+    assert len(reads) == 2  # the check before, one more afterwards
+    assert not gl_fake.calls(f"POST {MR}/3/unapprove")
+
+
+def test_approve_is_revoked_when_the_head_moved_during_it(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    _moved_branch(gl_fake, gl_mr(3), gl_mr(3, head_sha="c" * 40))
+    gl_fake.rest("POST", f"{MR}/3/unapprove", {})
+    with pytest.raises(ForgeException, match="new commits: reload it"):
+        run(gl_repo.approve(cr))
+    assert len(gl_fake.calls(f"POST {MR}/3/unapprove")) == 1
+
+
+def test_approve_that_cannot_be_revoked_says_so(gl_fake: FakeForgeCli, gl_repo: ForgeRepo) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    _moved_branch(gl_fake, gl_mr(3), gl_mr(3, head_sha="c" * 40))
+    gl_fake.rest("POST", f"{MR}/3/unapprove", {"message": "500"}, status=500)
+    with pytest.raises(ForgeException, match="given to the newer head") as info:
+        run(gl_repo.approve(cr))
+    assert "revoke it by hand" in str(info.value)
+
+
+def test_approve_without_a_known_head_uses_the_head_read_now(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    from dataclasses import replace
+
+    cr = replace(parse_merge_request(gl_mr(3)), head_sha="")
+    _view(gl_fake, gl_mr(3))
+    gl_fake.rest("POST", f"{MR}/3/approve", {"approved": True})
+    run(gl_repo.approve(cr))
+    assert [c["body"] for c in gl_fake.calls(f"POST {MR}/3/approve")] == [{"sha": "a" * 40}]
+
+
+def test_request_changes_warning_says_published_only_when_something_was(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo
+) -> None:
+    cr = parse_merge_request(gl_mr(3))
+    gl_fake.graphql("ForgeRequestChanges", {"mergeRequestRequestChanges": {"errors": ["No"]}})
+    (warning,) = run(gl_repo.submit_review(cr, None, "request_changes"))
+    assert "No" in warning and "published" not in warning
+
+
 def test_a_refused_approval_does_not_ask_to_log_in(
     gl_fake: FakeForgeCli, gl_repo: ForgeRepo
 ) -> None:
@@ -564,6 +625,87 @@ def test_a_refused_approval_does_not_ask_to_log_in(
     with pytest.raises(ForgeException, match="refused the approval") as info:
         run(gl_repo.approve(cr))
     assert not info.value.hint
+
+
+def _viewer_state(
+    fake: FakeForgeCli,
+    mr: dict[str, object],
+    *,
+    can: bool,
+    has: bool = False,
+    approved_by: tuple[str, ...] = (),
+) -> None:
+    """The merge request as the logged-in viewer (alice) sees it (``user_can_approve`` …)."""
+    iid = mr["iid"]
+    fake.rest("GET", f"{MR}/{iid}", mr)
+    fake.rest(
+        "GET",
+        f"{MR}/{iid}/approvals",
+        {
+            "approved": bool(approved_by),
+            "approvals_required": 1,
+            "approvals_left": 0 if approved_by else 1,
+            "approved_by": [{"user": gl_user(u)} for u in approved_by],
+            "user_can_approve": can,
+            "user_has_approved": has,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("author", "can", "has", "reason"),
+    [
+        ("alice", False, False, "You are the author of this merge request"),
+        ("bob", False, True, "You have already approved it"),
+        ("bob", False, False, "You are not among the eligible approvers"),
+        ("bob", True, False, ""),
+        ("alice", True, False, ""),  # this project lets authors approve
+    ],
+)
+def test_the_viewer_state_comes_with_the_merge_request(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo, author: str, can: bool, has: bool, reason: str
+) -> None:
+    from untitled3000.services.forge.approval import approval_blocker
+
+    _viewer_state(gl_fake, gl_mr(3, author=author), can=can, has=has)
+    cr = run(gl_repo.get(3))
+    assert (cr.viewer_can_approve, cr.viewer_has_approved) == (can, has)
+    assert cr.viewer_is_author is (author == "alice")
+    assert approval_blocker(cr) == reason
+
+
+def test_a_list_entry_knows_nothing_about_the_viewer() -> None:
+    cr = parse_merge_request(gl_mr(3))
+    assert (cr.viewer_can_approve, cr.viewer_has_approved, cr.viewer_is_author) == (None,) * 3
+
+
+@pytest.mark.parametrize(
+    ("author", "can", "has", "reason"),
+    [
+        ("alice", False, False, "you are the author of this merge request"),
+        ("bob", False, True, "you have already approved it"),
+        ("bob", False, False, "you are not among the eligible approvers"),
+    ],
+)
+def test_a_refused_approval_names_the_reason(
+    gl_fake: FakeForgeCli, gl_repo: ForgeRepo, author: str, can: bool, has: bool, reason: str
+) -> None:
+    cr = parse_merge_request(gl_mr(3, author=author))
+    _viewer_state(gl_fake, gl_mr(3, author=author), can=can, has=has)
+    gl_fake.rest("POST", f"{MR}/3/approve", {"message": "401 Unauthorized"}, status=401)
+    with pytest.raises(ForgeException) as info:
+        run(gl_repo.approve(cr))
+    assert str(info.value).lower().endswith(reason)
+    assert "!3" in str(info.value) and not info.value.hint
+    assert len(gl_fake.calls(f"POST {MR}/3/approve")) == 1  # not asked again
+
+
+def test_a_refusal_without_a_known_cause_says_so(gl_fake: FakeForgeCli, gl_repo: ForgeRepo) -> None:
+    cr = parse_merge_request(gl_mr(3, author="bob"))
+    _viewer_state(gl_fake, gl_mr(3, author="bob"), can=True)
+    gl_fake.rest("POST", f"{MR}/3/approve", {"message": "401 Unauthorized"}, status=401)
+    with pytest.raises(ForgeException, match="gave no reason"):
+        run(gl_repo.approve(cr))
 
 
 # ----------------------------------------------------------------------------- checkout

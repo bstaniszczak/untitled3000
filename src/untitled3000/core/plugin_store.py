@@ -1,9 +1,9 @@
 """The installed-plugins list: ``<user data>/plugins.json`` (ARCHITECTURE §10).
 
 ``{name: {"repo_url", "ref", "ref_kind", "version", "enabled", "source", "installed",
-"subdir", "tag_prefix", "commit", "tree", "pinned"}}`` — one entry per user plugin (its code lives
-in ``<user data>/plugins/<name>/``), plus an entry ``{"builtin": true, "enabled": false}``
-for every built-in plugin the user disabled.
+"subdir", "tag_prefix", "commit", "tree", "pinned", "permissions"}}`` — one entry per user
+plugin (its code lives in ``<user data>/plugins/<name>/``), plus an entry
+``{"builtin": true, "enabled": false}`` for every built-in plugin the user disabled.
 
 * ``ref`` is what the install is pinned to: a tag (``ref_kind: "tag"``, the default — the
   newest semver tag at install time) or a branch (``"branch"``, only when asked for).
@@ -21,7 +21,11 @@ for every built-in plugin the user disabled.
   install: ``sha256:<hex>`` of its files (``services.plugin_manager.tree_hash``);
   ``pinned`` holds the plugin at its version: update checks, *Update all* and
   ``plugins.auto_update`` skip it.
-* The five fields above are written only when set, so older records stay unchanged.
+* ``permissions`` (API 1.6.0) are the plugin permissions the user accepted when installing
+  or updating it (``["settings.write_any"]``, :mod:`untitled3000.core.plugin_permissions`);
+  the host grants a permission only when the plugin's manifest asks for it and it is listed
+  here. For a plugin put there by hand, adding it here is how the user grants it.
+* The six fields above are written only when set, so older records stay unchanged.
 
 Pure data + JSON (de)serialisation; the file is written atomically
 (:mod:`untitled3000.core.jsonstore`) and a corrupt file is moved aside, never crashing
@@ -60,6 +64,8 @@ class InstalledPlugin:
     commit: str = ""  # the commit installed (git installs)
     pinned: bool = False  # held at this version: no update notices / auto updates
     tree: str = ""  # "sha256:<hex>" of the installed files (zip installs)
+    # the permissions the user accepted for it (API 1.6.0, core.plugin_permissions)
+    permissions: tuple[str, ...] = ()
 
     @property
     def pinned_to_tag(self) -> bool:
@@ -74,10 +80,12 @@ class InstalledPlugin:
         for key in _OPTIONAL:  # written only when set: older records stay as they were
             if not d[key]:
                 d.pop(key)
+        if "permissions" in d:
+            d["permissions"] = list(d["permissions"])
         return d
 
 
-_OPTIONAL = ("subdir", "tag_prefix", "commit", "tree", "pinned")
+_OPTIONAL = ("subdir", "tag_prefix", "commit", "tree", "pinned", "permissions")
 
 
 def _from_json(name: str, obj: Any) -> InstalledPlugin | None:
@@ -105,7 +113,15 @@ def _from_json(name: str, obj: Any) -> InstalledPlugin | None:
         commit=s("commit"),
         tree=s("tree"),
         pinned=obj.get("pinned") is True,
+        permissions=_names(obj.get("permissions")),
     )
+
+
+def _names(v: Any) -> tuple[str, ...]:
+    """A list of strings (anything else is no list: nothing accepted)."""
+    if not isinstance(v, list):
+        return ()
+    return tuple(dict.fromkeys(p for p in v if isinstance(p, str)))
 
 
 class PluginStore:

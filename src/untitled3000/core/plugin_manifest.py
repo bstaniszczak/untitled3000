@@ -23,7 +23,10 @@ from untitled3000.core import jsonc, semver
 from untitled3000.core import webview as web_rules
 from untitled3000.core import when as when_mod
 from untitled3000.core.keymap import KeymapError, normalize_key
+from untitled3000.core.paths import package_data_dir
 from untitled3000.core.plugin_env import ENV_KINDS, EnvKind, parse_requirement
+from untitled3000.core.plugin_permissions import PERMISSIONS, valid_list
+from untitled3000.core.settings_schema import editor_sections
 
 _q = jsonc.quote
 
@@ -51,6 +54,7 @@ _TOP_KEYS = {
     "env",
     "web",
     "backends",
+    "permissions",
     "$schema",
 }
 _WEB_KEYS = {"wasm"}
@@ -190,6 +194,9 @@ class Manifest:
     env: EnvKind = "plugin"  # where they come from: a private venv, or the project's
     web_wasm: bool = False  # "web": {"wasm": true} — its pages may compile WebAssembly
     backends: tuple[BackendContribution, ...] = ()  # out-of-process backends (API 1.2.0)
+    # what it asks the user for (API 1.6.0, core.plugin_permissions): granted only when
+    # accepted at install / update
+    permissions: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
 
     @property
@@ -271,7 +278,11 @@ def _str(obj: Mapping[str, Any], key: str, problems: list[str], *, where: str = 
     return v
 
 
-def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
+def _default_file() -> Path:
+    return package_data_dir() / "default_settings.jsonc"
+
+
+def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE, builtin: bool = False) -> Manifest:
     problems: list[str] = []
     warnings: list[str] = []
     if not isinstance(obj, dict):
@@ -284,6 +295,11 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
     if name is not None and not NAME_RE.match(name):
         problems.append(
             f'"name": {_q(name)} must be lower case letters, digits and _ (starting with a letter)'
+        )
+    elif name is not None and not builtin and name in editor_sections(_default_file()):
+        problems.append(
+            f"\"name\": {_q(name)} is a section of the editor's settings (a plugin's "
+            "namespace would be the editor's own); choose another name"
         )
     version = _str(obj, "version", problems)
     if version is not None and not semver.is_valid(version):
@@ -335,6 +351,7 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         env = "plugin"
     web_wasm = _web(obj.get("web", {}), problems, warnings)
     backends = _backends(obj.get("backends", {}), problems, warnings)
+    permissions = _permissions(obj.get("permissions", []), problems)
 
     if problems:
         raise ManifestError(source, problems)
@@ -360,8 +377,30 @@ def parse_manifest(obj: Any, *, source: str = MANIFEST_FILE) -> Manifest:
         env=env,
         web_wasm=web_wasm,
         backends=tuple(backends),
+        permissions=tuple(permissions),
         warnings=tuple(warnings),
     )
+
+
+def _permissions(raw: Any, problems: list[str]) -> list[str]:
+    """``permissions`` (API 1.6.0): ``["settings.write_any"]`` — each a known permission
+    (:data:`~untitled3000.core.plugin_permissions.PERMISSIONS`), listed once. An unknown one
+    refuses the manifest: this editor could not grant it."""
+    if not isinstance(raw, list):
+        problems.append(f'"permissions" must be a list of strings, not {_q(raw)}')
+        return []
+    out: list[str] = []
+    for i, p in enumerate(raw):
+        where = f"permissions[{i}]: "
+        if not isinstance(p, str):
+            problems.append(f"{where}must be a string, not {_q(p)}")
+        elif p not in PERMISSIONS:
+            problems.append(f"{where}{_q(p)} is not a permission (valid: {valid_list()})")
+        elif p in out:
+            problems.append(f"{where}{_q(p)} is listed twice")
+        else:
+            out.append(p)
+    return out
 
 
 def _web(raw: Any, problems: list[str], warnings: list[str]) -> bool:
@@ -795,7 +834,7 @@ def merge_menu(spec: list[Any], contribs: Iterable[MenuContribution]) -> list[An
     return spec
 
 
-def load_manifest(plugin_dir: Path) -> Manifest:
+def load_manifest(plugin_dir: Path, *, builtin: bool = False) -> Manifest:
     """Read and parse ``<plugin_dir>/plugin.json`` (blocking file I/O)."""
     path = plugin_dir / MANIFEST_FILE
     try:
@@ -804,7 +843,7 @@ def load_manifest(plugin_dir: Path) -> Manifest:
         raise ManifestError(str(path), [f"no {MANIFEST_FILE} in {plugin_dir}"]) from None
     except (OSError, UnicodeDecodeError, jsonc.JsoncError) as e:
         raise ManifestError(str(path), [str(e)]) from None
-    return parse_manifest(obj, source=str(path))
+    return parse_manifest(obj, source=str(path), builtin=builtin)
 
 
 def entry_file(plugin_dir: Path, manifest: Manifest) -> Path | None:

@@ -299,7 +299,7 @@ class LspBridge:
         host = getattr(self.frame.app, "plugins", None)
         if host is None:
             return []
-        return host.provider_entries(kind, view, self.frame.project_root)
+        return host.provider_hub.entries(kind, view, self.frame.project_root)
 
     def sync_plugin_hover(self, view: EditorView) -> None:
         """A tab without a language server watches the mouse only while a plugin's hover

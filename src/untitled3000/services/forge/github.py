@@ -23,7 +23,7 @@ from typing import Any, cast
 from urllib.parse import quote
 
 from untitled3000.core.paths import is_wsl_path
-from untitled3000.services.forge.errors import ForgeException, ForgeUnsupported
+from untitled3000.services.forge.errors import ForgeException, ForgeNotFound, ForgeUnsupported
 from untitled3000.services.forge.models import (
     ChangedFile,
     ChangeRequest,
@@ -51,7 +51,7 @@ from untitled3000.services.forge.models import (
     Verdict,
     ViewedState,
 )
-from untitled3000.services.forge.provider import ForgeRepo
+from untitled3000.services.forge.provider import ForgeRepo, decode_file_payload
 from untitled3000.services.forge.runner import NETWORK_TIMEOUT
 from untitled3000.services.forge.suggestions import apply_to_text, parse_suggestions
 
@@ -60,7 +60,7 @@ from untitled3000.services.forge.suggestions import apply_to_text, parse_suggest
 PR_CORE = """
 fragment ForgePRCore on PullRequest {
   id number title body state isDraft url createdAt updatedAt
-  author { login }
+  author { login } viewerDidAuthor viewerLatestReview { state }
   headRefName baseRefName headRefOid baseRefOid isCrossRepository maintainerCanModify
   headRepository { nameWithOwner }
   additions deletions changedFiles mergeable mergeStateStatus reviewDecision
@@ -416,6 +416,14 @@ def _check_run(node: Mapping[str, Any]) -> CheckRun | None:
     return CheckRun(name, status, concl, _str(node.get("detailsUrl")), workflow)
 
 
+def _viewer_approved(mine: Any, latest: Any) -> bool | None:
+    """The viewer's latest review is an approval (None: the node did not say anything about
+    the viewer)."""
+    if isinstance(latest, dict):
+        return _str(cast(dict[str, Any], latest).get("state")).upper() == "APPROVED"
+    return False if isinstance(mine, bool) else None
+
+
 def parse_pull_request(node: Mapping[str, Any]) -> ChangeRequest:
     """A ``ForgePRCore`` / ``ForgePRFull`` node → :class:`ChangeRequest`."""
     commits = _nodes(node.get("commits"))
@@ -456,6 +464,8 @@ def parse_pull_request(node: Mapping[str, Any]) -> ChangeRequest:
     decision = _DECISION.get(_str(node.get("reviewDecision")).upper())
     head_repo = node.get("headRepository")
     base_sha = _str(node.get("baseRefOid"))
+    mine = node.get("viewerDidAuthor")
+    latest = node.get("viewerLatestReview")
     return ChangeRequest(
         provider="github",
         number=int(node.get("number") or 0),
@@ -490,6 +500,11 @@ def parse_pull_request(node: Mapping[str, Any]) -> ChangeRequest:
         source_repository=_str(cast(dict[str, Any], head_repo).get("nameWithOwner"))
         if isinstance(head_repo, dict)
         else "",
+        # GitHub tells cheaply only that the viewer wrote it (an author cannot approve);
+        # whether they have the rights to review is not known in advance
+        viewer_is_author=mine if isinstance(mine, bool) else None,
+        viewer_can_approve=(not mine) if isinstance(mine, bool) else None,
+        viewer_has_approved=_viewer_approved(mine, latest),
     )
 
 
@@ -1077,6 +1092,21 @@ class GitHubRepo(ForgeRepo):
 
     def _head_repo(self, cr: ChangeRequest) -> str:
         return cr.source_repository or self.ref.path
+
+    async def file_at_head(self, cr: ChangeRequest, path: str) -> bytes:
+        """The contents API at the head commit (on the head repository: a fork's)."""
+        if not cr.head_sha:
+            raise ForgeException(f"{cr.ref} has no head commit")
+        ref = quote(cr.head_sha, safe="")
+        endpoint = f"repos/{self._head_repo(cr)}/contents/{quote(path, safe='/')}?ref={ref}"
+        try:
+            data = await self._api(endpoint)
+        except ForgeNotFound as e:
+            raise ForgeException(
+                f"{path} was not found at the head commit of {cr.ref} (or the source "
+                "repository is gone or private)"
+            ) from e
+        return decode_file_payload(data, path)
 
     async def commit_suggestion(
         self,

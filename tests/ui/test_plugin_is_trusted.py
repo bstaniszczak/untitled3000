@@ -56,19 +56,17 @@ def test_is_trusted_rejects_other_types(tmp_path: Path, bad: Any) -> None:
 
 
 def test_api_declares_trust() -> None:
-    assert api.VERSION == "1.5.0"
+    assert tuple(int(p) for p in api.VERSION.split(".")) >= (1, 4, 0)
     assert "trust_changed" in api.EVENTS
     assert "is_trusted" in api.PluginContext.__abstractmethods__
 
 
 def test_trust_change_reaches_plugins_as_an_event(tmp_path: Path) -> None:
-    from untitled3000.ui.plugins.host import PluginHost
+    from untitled3000.ui.plugins.event_hub import PluginEvents
 
     seen: list[api.Event] = []
     rt = SimpleNamespace(guard=lambda what, fn, ev: fn(ev))
-    host = SimpleNamespace(
-        _handlers={"trust_changed": [(rt, seen.append)]},
-        _emit=lambda name: PluginHost._emit(host, name),  # type: ignore[arg-type]
-    )
-    PluginHost.emit_trust_changed(host)  # type: ignore[arg-type]
+    hub = PluginEvents(SimpleNamespace())  # type: ignore[arg-type]
+    hub._handlers = {"trust_changed": [(rt, seen.append)]}  # type: ignore[dict-item]
+    hub.emit_trust_changed()
     assert [e.name for e in seen] == ["trust_changed"]

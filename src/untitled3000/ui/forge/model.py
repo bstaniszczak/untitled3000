@@ -42,6 +42,24 @@ FILTERS: tuple[tuple[PaneFilter, str], ...] = (
     ("closed", "Closed"),
     ("merged", "Merged"),
 )
+SESSION_FILTER_KEY = "forge_filter"  # Session.misc: the pane's filter, per project
+
+
+def filter_to_save(saved: PaneFilter, shown: PaneFilter, *, shortcut: bool) -> PaneFilter:
+    """The project's saved filter after the pane switched to ``shown``: what the user chose in
+    the pane's own control is kept; the one a shortcut sets (the review-requests counter) is
+    shown only, so it does not become the filter of the next start."""
+    return saved if shortcut else shown
+
+
+def parse_filter(value: object) -> PaneFilter:
+    """The pane filter saved in a session (``Session.misc``); anything unknown -> ``open``."""
+    for name, _ in FILTERS:
+        if name == value:
+            return name
+    return "open"
+
+
 WRAP = 100  # annotation body lines are wrapped at this many characters
 MAX_BODY_LINES = 12  # per comment in the editor annotation (the pane shows everything)
 
@@ -155,9 +173,13 @@ def classify_error(exc: BaseException) -> Problem:
         return Problem("not_logged_in", exc.summary, exc.hint)
     if isinstance(exc, ForgeError):
         return Problem("error", exc.summary, exc.hint)
+    from untitled3000.services.forge.remotes import redact_url
+
+    # a git failure (checkout / fetch) can carry a remote URL with credentials; the entry
+    # stays in Problems for the session
     if isinstance(exc, ForgeException):
-        return Problem("error", str(exc), exc.hint)
-    return Problem("error", str(exc) or type(exc).__name__)
+        return Problem("error", redact_url(str(exc)), exc.hint)
+    return Problem("error", redact_url(str(exc)) or type(exc).__name__)
 
 
 def _cli_name(tool: str) -> str:

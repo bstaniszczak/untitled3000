@@ -38,9 +38,14 @@ from untitled3000.core.watch import FileWatcher, WatchEvent
 from untitled3000.core.wsl import Distro
 
 if TYPE_CHECKING:
+    from untitled3000.services.local_history.recorder import HistoryRecorder
     from untitled3000.ui.main_frame import MainFrame
 
 log = logging.getLogger(__name__)
+
+#: at exit: the longest wait for local history versions still being recorded (the last
+#: save); a slow or broken store never holds the exit longer
+HISTORY_DRAIN_S = 2.0
 
 USER_SETTINGS_TEMPLATE = """// Untitled 3000 — user settings.
 // See "Preferences: Open Default Settings" for all keys. Example:
@@ -178,6 +183,9 @@ class Application:
         self.keymap_errors: list[str] = []
         self.theme: Theme = parse_theme({"name": "fallback", "ui": {}, "scopes": {}})
         self.windows: list[MainFrame] = []
+        self._history_recorder: HistoryRecorder | None = None
+        #: the open project roots for the history's threads (made on the GUI thread)
+        self._history_roots_snapshot: tuple[Path, ...] = ()
         self.recent_commands: list[str] = []
         self.wsl_distros: list[Distro] = []  # last WSL discovery (Open Folder picker cache)
         self.error_sink: Callable[[str], None] | None = None
@@ -441,6 +449,67 @@ class Application:
         self.recent_commands.insert(0, command_id)
         del self.recent_commands[50:]
 
+    @property
+    def history_recorder(self) -> HistoryRecorder:
+        """The local history's recorder (``docs/dev/local-history.md``), created on first
+        use: nothing is opened and no thread started until something is recorded or shown.
+        On the GUI thread it also refreshes the project roots the history routes by (every
+        save, reload, discard and history command passes here first)."""
+        if wx.IsMainThread():
+            self.refresh_history_roots()
+        rec = self._history_recorder
+        if rec is None:
+            from untitled3000.services.local_history import LocalHistory
+            from untitled3000.services.local_history.recorder import HistoryRecorder
+
+            history = LocalHistory.from_settings(
+                self.settings,
+                roots=self._history_roots,
+                local_state=self.local_state,
+                on_corrupt=self._history_corrupt_found,
+            )
+            rec = self._history_recorder = HistoryRecorder(history, self.runtime.submit)
+        return rec
+
+    def _history_corrupt_found(self, root: str, index: Path) -> None:
+        """A project's own history index is damaged (any thread): ask on the GUI thread."""
+        self.dispatcher.post(lambda: self._ask_history_corrupt(root, index))
+
+    def _ask_history_corrupt(self, root: str, index: Path) -> None:
+        """GUI thread, once per project and session (``docs/dev/local-history.md``)."""
+        rec = self._history_recorder
+        if rec is None:
+            return
+        from untitled3000.ui import dialogs
+
+        history = rec.history
+        history.corrupt_asked(root)
+        replace = dialogs.ask_replace_history(
+            self.active_window(), index, "index.db.corrupt-<time>"
+        )
+        try:
+            self.runtime.submit(history.resolve_corrupt(root, replace=replace))
+        except RuntimeError:  # shutting down
+            log.debug("history question answered after shutdown")
+
+    def _history_roots(self) -> tuple[Path, ...]:
+        """The open project roots, shown and parked, for the history's worker threads: the
+        snapshot :meth:`refresh_history_roots` made on the GUI thread (one atomic read —
+        walking the windows from a worker could meet them half-changed, and a failure there
+        sent the version to the no-project store)."""
+        return self._history_roots_snapshot
+
+    def refresh_history_roots(self) -> None:
+        """GUI thread: snapshot the open project roots (shown and parked) for the history."""
+        roots: list[Path] = []
+        for w in self.windows:
+            if not w:  # destroyed meanwhile
+                continue
+            if w.project_root is not None:
+                roots.append(w.project_root)
+            roots += [ws.root for ws in w.workspace.warm.values() if ws.root is not None]
+        self._history_roots_snapshot = tuple(roots)
+
     def active_window(self) -> MainFrame | None:
         for w in self.windows:
             if w.is_active():  # the window or one of its floating windows
@@ -472,6 +541,7 @@ class Application:
     def prune_indexes(self) -> None:
         """Close the indexes (and their tree watches) of projects no window has open any
         more, shown or parked."""
+        self.refresh_history_roots()  # a project closed / switched: route by the new set
         used: set[str] = set()
         for w in self.windows:
             if not w:
@@ -527,4 +597,8 @@ class Application:
             self.watcher.close()
         except Exception:
             log.exception("watcher close failed")
+        if self._history_recorder is not None:  # before the runtime cancels its tasks
+            self._history_recorder.drain(HISTORY_DRAIN_S)
         self.runtime.shutdown()
+        if self._history_recorder is not None:
+            self._history_recorder.history.shutdown()

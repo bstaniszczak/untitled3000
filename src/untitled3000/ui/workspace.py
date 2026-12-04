@@ -55,6 +55,7 @@ from untitled3000.core.window_session import (
     parse_windows,
     set_windows,
 )
+from untitled3000.ui.forge import model as forge_model
 
 if TYPE_CHECKING:
     from untitled3000.core.screen import Rect
@@ -260,6 +261,9 @@ def capture(
     debug = getattr(frame, "debug", None)
     if debug is not None:
         misc["debug"] = debug.capture()  # breakpoints, watches, last launch configuration
+    review = getattr(frame, "review_pane", None)
+    if review is not None:  # the Code Review pane's filter (Waiting for my review ...)
+        misc[forge_model.SESSION_FILTER_KEY] = review.saved_filter
     plugins = getattr(frame.app, "plugins", None)
     if plugins is not None and plugins.ui.web_states:
         misc["web_panes"] = plugins.ui.web_session()  # plugin web panes' states (API 1.2.0)
@@ -475,6 +479,9 @@ def restore(
     debug = getattr(frame, "debug", None)
     if debug is not None:  # before the tabs: their breakpoint markers come from it
         debug.restore_state(session.project_root, session.misc.get("debug"))
+    review = getattr(frame, "review_pane", None)
+    if review is not None:
+        review.restore_filter(session.misc.get(forge_model.SESSION_FILTER_KEY))
     plugins = getattr(frame.app, "plugins", None)
     if plugins is not None:
         plugins.ui.restore_web_session(session.misc.get("web_panes"))

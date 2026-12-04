@@ -363,3 +363,78 @@ def test_sanitize_foreign_keeps_floating_windows_inside_the_project(tmp_path: Pa
     [w] = floating_windows(s)
     [v] = w.views()
     assert v.path == root / "f.py" and v.plugin_state == {}
+
+
+def test_history_dir_follows_the_session_rules(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "proj")
+    st = ps.LocalState(tmp_path / "data", path_class=local)
+    want = root / ".untitled" / "local" / "history"
+    assert st.history_dir(None, writing=True) is None
+    assert st.history_dir(root, writing=True) == want
+    assert st.history_dir(root, writing=False) == want
+    st.failed(root, PermissionError("read-only"))
+    assert st.history_dir(root, writing=True) is None  # no more writes ...
+    assert st.history_dir(root, writing=False) == want  # ... reading still looks there
+    remote_state = ps.LocalState(tmp_path / "data", path_class=remote)
+    assert remote_state.history_dir(root, writing=False) is None
+    linked = ps.LocalState(tmp_path / "data", path_class=local, is_redirected=lambda p: True)
+    assert linked.history_dir(root, writing=False) is None
+
+
+def _w(s: str) -> str:
+    """A Windows spelling written with "/" (avoids a wall of backslashes)."""
+    return s.replace("/", chr(92))
+
+
+_WSL_ROOT = _w("//wsl.localhost/Ubuntu/home/me/p")
+_OK = _WSL_ROOT + _w("/ok.py")
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="WSL paths are Windows paths")
+def test_a_wsl_projects_session_keeps_its_tabs_through_sanitize_foreign() -> None:
+    root = normalize_path(_WSL_ROOT)
+    names = [_WSL_ROOT + _w("/a.py"), _WSL_ROOT + _w("/src/b.py")]
+    s = _session(root, [ViewState(path=Path(n)) for n in names])
+    set_windows(s, [_window(ViewState(path=Path(_OK)))])
+    ps.sanitize_foreign(s, root)
+    assert [str(v.path) for v in s.groups[0].tabs] == names
+    [w] = floating_windows(s)
+    assert [str(v.path) for v in w.views()] == [_OK]
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="WSL paths are Windows paths")
+@pytest.mark.parametrize(
+    "path",
+    [
+        _w("//wsl$/Ubuntu/home/me/p/a.py"),
+        _w("//?/UNC/wsl.localhost/Ubuntu/home/me/p/a.py"),
+        _w("//?/UNC/wsl$/Ubuntu/home/me/p/a.py"),
+        _w("//wsl.localhost/Ubuntu/home/me/p/../q/a.py"),
+        _w("//wsl.localhost/Ubuntu/home/me/p/../../../etc/passwd"),
+        _w("//wsl.localhost/Debian/home/me/p/a.py"),
+        _w("//wsl.localhost/Ubuntu/home/me/q/a.py"),
+        _w("//wsl.localhost/Ubuntu/home/me/pp/a.py"),
+        _w("//wsl.localhost/Ubuntu/etc/passwd"),
+        _w("//wsl.localhost/Ubuntu/home/me/p/CON"),
+        _w("//wsl.localhost/Ubuntu/home/me/p/NUL.txt"),
+        _w("//wsl.localhost/Ubuntu/home/me/p/a.py:stream"),
+        _w("//server/share/a.py"),
+        _w("//./COM1"),
+        _w("//?/C:/a.py"),
+        _w("C:/a.py"),
+    ],
+)
+def test_a_wsl_projects_session_drops_hostile_tab_spellings(path: str) -> None:
+    root = normalize_path(_WSL_ROOT)
+    s = _session(root, [ViewState(path=Path(_OK)), ViewState(path=Path(path))])
+    ps.sanitize_foreign(s, root)
+    assert [str(v.path) for v in s.groups[0].tabs] == [_OK]
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="UNC paths are Windows paths")
+def test_a_non_wsl_projects_session_still_refuses_every_wsl_and_unc_tab(tmp_path: Path) -> None:
+    root = normalize_path(tmp_path / "repo")
+    bad = [_OK, _w("//server/share/a.py"), _w("//?/C:/a.py")]
+    s = _session(root, [ViewState(path=root / "ok.py"), *(ViewState(path=Path(b)) for b in bad)])
+    ps.sanitize_foreign(s, root)
+    assert [v.path for v in s.groups[0].tabs] == [root / "ok.py"]

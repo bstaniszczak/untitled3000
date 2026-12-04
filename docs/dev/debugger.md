@@ -20,7 +20,8 @@ below. The UI ("UI side" below) builds on the `DebugManager` API.
 | `services/dap/native.py` | `LldbDapAdapter` (`lldb-dap`), `GdbAdapter` (`gdb`): lookup, launch / attach arguments, the Python DLL lldb needs on Windows; registered on first use of the registry |
 | `services/dap/build.py` | the configuration's `"build"` command: run, stream output, stop (`run_build`) |
 | `core/toolchain.py` | `find_program`, `llvm_bin_dirs`, `pe_imports` / `python_dll_needed` / `find_dll_dir` (shared with clangd) |
-| `services/dap/client.py` | `DebugAdapterClient`: one adapter connection (spawn or connect, read loop, stderr drain, request futures, `cancel`, reverse requests) |
+| `services/rpc/` | shared with the LSP client: `StreamTransport` (spawned process — stdout read loop, stderr drain + tail — or a connected TCP stream pair; writes, end of stream, kill / close) and `PendingRequests` (request futures, timeout / cancel hook, `fail_all`) |
+| `services/dap/client.py` | `DebugAdapterClient`: one adapter connection on a `StreamTransport` + `PendingRequests` (composition): spawn or connect with retries, `seq` requests, `cancel`, events, reverse requests, wait-for-EOF then kill on stop |
 | `services/dap/session.py` | `DebugSession`: handshake, state machine, breakpoints, execution control, inspection; `SessionInfo` snapshot |
 | `services/dap/events.py` | event dataclasses for the UI sink |
 | `services/dap/manager.py` | `DebugManager`: the UI-facing, thread-safe API |
@@ -80,6 +81,11 @@ message=…)` and the `start()` future raises.
 - Adapter crash (EOF without us stopping it): pending requests fail with
   `AdapterNotRunning`; `SessionStateEvent("terminated", error=True)` carries the exit code
   and the last 20 stderr lines.
+- The transport (`services/rpc/StreamTransport`, shared with the LSP client) is the same
+  for a spawned adapter and a socket; two choices differ from the LSP client and are its
+  parameters: a failing read loop is logged and reported like an exit but does **not** kill
+  the adapter by itself (the session's `client.stop()` does), and a `ConnectionError` from
+  the socket is a debug-level "connection lost", not a logged failure.
 - Reverse requests: `runInTerminal` and `startDebugging` are answered with an error (we
   announce `supportsRunInTerminalRequest: false`, `supportsStartDebuggingRequest: false`).
 
@@ -361,6 +367,12 @@ handshake done ≈ 0.8 s, **stopped at the first breakpoint ≈ 0.95 s** after `
   (scriptable via a JSON config: moved / unverified breakpoints, paging, slow requests,
   crash, launch errors, missing `initialized`, reverse request; it logs what it received).
   The fake is registered as adapter type `fake` in `conftest.py`.
+- `tests/services/dap/test_dap_client.py` — `DebugAdapterClient` alone: a crash fails the
+  pending requests (stderr tail), timeout / cancel send `cancel` only when supported, stop
+  (wait, then kill; no exit report), an adapter exiting by itself, events and reverse
+  requests, reader failure, stop while spawning; the TCP transport against a tiny in-test
+  adapter (round trip, connection closed, connect retry / give-up, stop while connecting).
+  The transport itself: `tests/services/test_rpc.py`.
 - `tests/services/dap/test_dap_debugpy.py` — real debugpy, marker `dap_integration`
   (skipped without debugpy; deselect with `-m "not dap_integration"`): breakpoint → stack →
   Polish locals → evaluate → step → exit code; logpoint + condition + hit count in a bare

@@ -8,6 +8,100 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Code Review errors stay in the Problems pane.** A failed approve / submit / comment /
+  reply / resolve / merge / checkout / create appears as a *Code Review* entry (message,
+  hint, `!330 title`); Enter shows the change request in the Code Review pane. Cleared when
+  the same operation succeeds or on *Code Review: Refresh*; capped at 50; a failing
+  background reload is one replaced "cannot load" warning per repository. The status-bar
+  message is short and points to Problems.
+- **Load more lines into the gaps of a pull / merge request diff.** When the commits are not
+  in your repository the diff shows only the changed parts, with rows like "1244 lines not
+  loaded". Every such row now has arrows: load 10 lines downwards from the hunk above, 10
+  upwards from the hunk below, or all of the gap (a gap of 10 lines or fewer loads at once and
+  the row disappears; the count updates after each step; after the last hunk a row offers the
+  rest of the file). The file comes from the host at the head commit (GitHub contents API,
+  GitLab files API; once per file, kept while the tab is open; refused with a message for
+  binary files, files over `diff.max_lines` lines or 2 MB, a file that is not the one the
+  diff was made from). Loaded lines are ordinary context lines; GitHub takes comments only
+  inside the diff, so they get no "+" (tooltip says why); GitLab takes them. New commands
+  `diff.expand_gap` (*Diff: Load 10 More Lines into Gap*) and `diff.expand_gap_all`
+  (*Diff: Load All Lines into Gap*). Needs the web view (the text diff has no gaps).
+- **Sticky scroll.** The header lines of the scopes around the first visible line (class,
+  def, if, for, ...) stay pinned at the top of the editor, outermost first, drawn with the
+  editor's font and syntax colours; a click on one jumps to it, the wheel scrolls the
+  editor, and a caret moved to the top of the view is never hidden behind them. It uses the
+  fold levels, so it works for every syntax with folding. New settings `editor.sticky_scroll`
+  (default `true`) and `editor.sticky_scroll_max_lines` (default 5, 1-10), overridable per
+  syntax; new command `view.toggle_sticky_scroll` (*View: Toggle Sticky Scroll*, View menu).
+  Off in large files and in the diff view of Claude's proposals.
+- **Plugin API 1.6.0: the settings schema and the `settings.write_any` permission**
+  (`api.VERSION` `"1.5.0"` -> `"1.6.0"`, additive). `Settings.schema()` lists every setting
+  as a `SettingInfo` (`key`, `default`, `type`, `description`, `section`, `scope`,
+  `source`, `docs`): the editor's in the order of the default settings file, then the
+  plugins' - what a graphical settings form needs; no permission. `lsp.servers` and
+  `terminal.profiles` are one entry each, with descriptions of their parts in `docs`.
+  New manifest field `"permissions"` (`["settings.write_any"]`; an unknown name refuses the
+  manifest): once the user accepted it, `Settings.set`, `unset` and `inspect` work for
+  every setting of the schema, checked against the default's JSON type and, for a project,
+  the folder's trust. `Settings.schema` is a new abstract method of `api.Settings`.
+- **Plugins ask before they get a permission.** Installing a plugin that asks for a
+  permission, or an update that adds one, first shows what it allows and installs only
+  after you agree (also with `plugins.auto_update`); `plugins.json` records the answer
+  (`"permissions"`) and *Plugins: Manage Installed Plugins* shows *may change any setting*.
+- **Local history.** The editor keeps versions of your files: on every
+  save (also the content it replaced, when that is not the newest version yet), before a reload after
+  an outside change (the tab's text, then the new disk content) and before a Git
+  discard. New commands `history.show_file` (*Local History: Show File History*, also in the
+  tab menu and the file tree's menu), `history.restore_version` (context key `history_diff`:
+  true while a history diff tab is active) and `history.restore_deleted` (*Restore Deleted
+  File…*). A version opens in the diff tab as "history version ↔ current text"; restoring
+  replaces the buffer text in one undo step. The versions of a project's files are kept in
+  the project, in `.untitled/local/history/` (never committed, like the rest of that folder;
+  they move with the folder); files outside a project, projects on a network share, a
+  drive root or your home folder, folders that cannot be written and the window without a
+  project use the editor's data folder. Both places are read together, so nothing disappears
+  when a project falls back. History found in a project folder is treated as untrusted data:
+  it is only ever shown in a diff or restored by your command, paths in it that lead
+  outside the project are ignored, and an index that is not exactly the editor's own (or
+  answers too slowly) is not used; a damaged index in a project folder is left as it is and
+  the editor asks once per project and session whether to replace it (the damaged file is
+  kept next to it) or to keep using the data folder. Saving, reloading and Git discards
+  never wait for the history. `history.max_total_mb` counts per place. Settings
+  `history.enabled`, `history.max_days`,
+  `history.max_total_mb`, `history.max_file_kb`, `history.exclude`.
+
+### Changed
+- Code Review: the pane's filter (*Open*, *Waiting for my review* ...) is remembered per
+  project, in the project's session (a filter switched on by the review-requests counter in
+  the status bar is shown but not remembered).
+
+### Fixed
+- **Security: a plugin named like an editor settings section could write that section
+  without a permission.** A plugin named `git`, `lsp`, `terminal` ... counted `git.path`
+  as "its own" setting (no `settings.write_any`, no type or trust check). Now a plugin
+  whose name is a top-level section of the editor's default settings is refused at install
+  / load (`plugin.json` error: choose another name), and one installed earlier is not
+  loaded; built-in plugins are exempt (none is named like a section).
+- The session of a project inside WSL restores its tabs. Project-local state (0.7.1) dropped
+  every tab of the stored session of such a project as a UNC path; now the canonical
+  `\\wsl.localhost\<distro>\...` spelling inside the project's own distribution is
+  accepted (`\\wsl$`, `\\?\UNC`, `..`, other distributions and device names stay refused).
+- Code Review (GitLab): an approval that had to be sent without the head's `sha` (the
+  target branch moved) could land on commits pushed in the meantime. The merge request is now
+  read again afterwards; when it has a newer head the approval is revoked and the editor asks
+  you to reload and review (or says to revoke it by hand if GitLab refuses the revoke). With no
+  known head the merge request's current head is used as the guard. The *request changes*
+  warning says "your comments were published" only when something was.
+- Code Review errors in the Problems pane belong to their repository: a window lists only its
+  own repository's entries, and they go when the last window showing it closes or switches
+  to another repository (they no longer show up, unlabelled, in other projects).
+- Code Review: a slow reply for one repository can no longer be applied after the window moved
+  to another one (Comment / Conversation Comment went to the other repository's same-numbered
+  pull request).
+- Sticky scroll: Fold All / Unfold All, Fold / Unfold and a click on the fold margin update
+  the pinned headers at once (they could show scopes the top line was no longer in).
+
 ## [0.7.3] - 2026-12-03
 
 ### Changed

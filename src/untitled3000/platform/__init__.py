@@ -374,6 +374,22 @@ def make_directory_link(target: str | os.PathLike[str], link: str | os.PathLike[
         os.symlink(target, link, target_is_directory=True)
 
 
+# -- overlapping child windows (ui/editor/sticky.py) -------------------------------------------
+def clip_siblings(hwnd: int) -> bool:
+    """Stop the child window ``hwnd`` from drawing over the sibling windows above it.
+
+    Windows: sets ``WS_CLIPSIBLINGS`` on the native window (``winclip.py``; wx's
+    ``CLIP_SIBLINGS`` flag does not reach a Scintilla control's window); True when the
+    window has the style afterwards. False elsewhere: GTK and macOS composite sibling
+    windows in z-order themselves.
+    """
+    if not IS_WINDOWS or not hwnd:
+        return False
+    from untitled3000.platform import winclip
+
+    return winclip.clip_siblings(hwnd)
+
+
 # -- quiet test windows (tests/ui/conftest.py) --------------------------------------------------
 def hide_from_taskbar(hwnd: int) -> bool:
     """Keep the not yet shown top-level window ``hwnd`` off the taskbar and Alt+Tab.

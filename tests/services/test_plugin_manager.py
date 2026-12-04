@@ -182,6 +182,45 @@ def test_broken_update_keeps_the_working_version(
     assert leftovers(plugins_dir) == ["sample_tools"]
 
 
+WRITE_ANY = "settings.write_any"
+
+
+def test_an_install_asking_for_a_permission_waits_for_acceptance(
+    manager: PluginManager, tmp_path: Path, plugins_dir: Path
+) -> None:
+    r = PluginRepo(tmp_path / "remote", "sample_tools")
+    commit = r.publish("1.0.0", permissions=[WRITE_ANY])
+    with pytest.raises(pm.PermissionsNeeded) as e:
+        run(manager.install(r.url))
+    exc = e.value
+    assert (exc.name, exc.version, exc.permissions) == ("sample_tools", "1.0.0", (WRITE_ANY,))
+    assert exc.expect == ("v1.0.0", commit)  # the code that was looked at
+    assert leftovers(plugins_dir) == []  # nothing installed, no staging left
+    res = run(manager.install(r.url, permissions=exc.permissions, expect=exc.expect))
+    assert res.entry.permissions == (WRITE_ANY,) and res.manifest.permissions == (WRITE_ANY,)
+    assert leftovers(plugins_dir) == ["sample_tools"]
+
+
+def test_an_update_that_adds_a_permission_keeps_the_old_version_until_accepted(
+    manager: PluginManager, repo: PluginRepo, plugins_dir: Path
+) -> None:
+    entry = run(manager.install(repo.url)).entry
+    assert entry.permissions == ()
+    repo.publish("1.2.0", permissions=[WRITE_ANY])
+    with pytest.raises(pm.PermissionsNeeded) as e:
+        run(manager.update(entry))
+    assert version_in(plugins_dir / "sample_tools") == "1.1.0"  # not replaced
+    assert leftovers(plugins_dir) == ["sample_tools"]
+    res = run(manager.update(entry, permissions=e.value.permissions, expect=e.value.expect))
+    assert res.entry.permissions == (WRITE_ANY,) and res.entry.ref == "v1.2.0"
+    # the next update keeps what was accepted; one without the permission drops it
+    repo.publish("1.3.0", permissions=[WRITE_ANY])
+    assert run(manager.update(res.entry)).entry.permissions == (WRITE_ANY,)
+    repo.publish("1.4.0")
+    later = run(manager.update(res.entry))
+    assert later.entry.permissions == ()
+
+
 def test_prerelease_pin_sees_prereleases(manager: PluginManager, repo: PluginRepo) -> None:
     entry = run(manager.install(repo.url, ref="v2.0.0-rc.1")).entry
     assert run(manager.check(entry)) is None

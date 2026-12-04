@@ -1,6 +1,6 @@
 """Completion requests against a fake manager (no server process): an incomplete list is not
 asked for again without typing, and accepting after typing / Backspace replaces the right
-range (ui/lsp/features.py)."""
+range (ui/lsp/completion.py)."""
 
 from __future__ import annotations
 

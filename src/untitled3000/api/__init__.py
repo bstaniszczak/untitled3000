@@ -45,6 +45,11 @@ the events ``text_changed`` / ``caret_moved`` (:attr:`Event.pos`) and tab groups
 that also supports older editors checks ``hasattr(ctx, "on_will_save")`` (or
 :data:`VERSION`) before using them.
 
+1.6.0 added the settings schema (:meth:`Settings.schema`, :class:`SettingInfo`) and the
+manifest's ``"permissions"``: with ``"settings.write_any"`` (granted when the user accepts
+it at install / update) :meth:`Settings.set`, :meth:`Settings.unset` and
+:meth:`Settings.inspect` work for every setting of the schema, not only the plugin's own.
+
 1.5.0 added floating editor windows to the tab groups: :attr:`TabGroup.window`;
 :meth:`Window.groups` now lists the groups of the floating windows too (after the main
 window's), :meth:`Window.active_group` and :meth:`Window.focus_group` cover them. A plugin
@@ -124,9 +129,12 @@ from .host import (
     Clipboard,
     FileFilter,
     Pending,
+    SettingInfo,
+    SettingInfoScope,
     SettingLayer,
     SettingLayers,
     SettingScope,
+    SettingType,
     Storage,
 )
 
@@ -245,9 +253,12 @@ __all__ = [
     "ScrollAt",
     "Secrets",
     "SecretsError",
+    "SettingInfo",
+    "SettingInfoScope",
     "SettingLayer",
     "SettingLayers",
     "SettingScope",
+    "SettingType",
     "Settings",
     "StackFrame",
     "StatusField",
@@ -277,7 +288,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]
@@ -940,6 +951,18 @@ class Settings(abc.ABC):
           ``ValueError``; a value that is not JSON data (or over 256 KB as JSON)
           ``TypeError`` / ``ValueError``; ``scope="project"`` without a project
           ``ValueError`` — all at once, before anything is written.
+        * **Any setting** (API 1.6.0) with ``"permissions": ["settings.write_any"]`` in your
+          ``plugin.json``, once the user accepted it (at install / update): ``key`` may also
+          be any ``key`` of :meth:`schema` — the editor's settings and other plugins' —
+          written whole (``"lsp.servers"``, not ``"lsp.servers.ruff"``). Checked at once
+          too: a key that is not in the schema (also a namespace such as ``"editor"``, a
+          key inside a setting, ``"syntax.…"``) ``ValueError``; a value whose JSON type is
+          not the default's ``TypeError`` (any number for a number; anything when the
+          default is ``null``; ``null`` only then — :meth:`unset` restores a default);
+          ``scope="project"`` in a folder that is **not trusted** with a ``"machine"``
+          setting (or such parts of an object: ``lsp.servers.<name>.command``)
+          ``ValueError`` — the editor would ignore it there. Your own settings keep the
+          rules above. Without the permission another key raises ``ValueError`` naming it.
         * For what the user chooses and edits; keep other data in :attr:`PluginContext.storage`
           and secrets in :attr:`PluginContext.secrets`."""
 
@@ -948,7 +971,8 @@ class Settings(abc.ABC):
         """Remove one of your plugin's settings from the user settings file or the project's
         ``project.json`` (every spelling of the key there, with its trailing comment), like
         :meth:`set`; the default (``contributes.settings``) applies again. Nothing there:
-        the file is left alone. Added in API 1.3.0."""
+        the file is left alone. Added in API 1.3.0. With ``settings.write_any`` (API 1.6.0)
+        any ``key`` of :meth:`schema`, in any folder."""
 
     @abc.abstractmethod
     def inspect(self, key: str) -> SettingLayers:
@@ -956,13 +980,29 @@ class Settings(abc.ABC):
         default, the value in the user settings file and in the active project's
         ``project.json`` — each that file's own value — and whether each layer sets it (a
         key set to ``null`` is not a missing one). ``key`` as for :meth:`set` (full, or
-        short without a dot); outside your namespace ``ValueError``. Added in API 1.3.0.
+        short without a dot); outside your namespace ``ValueError`` — with
+        ``settings.write_any`` (API 1.6.0) any ``key`` of :meth:`schema` (a cheap way to
+        ask whether you have the permission). Added in API 1.3.0.
 
         For a form that edits a list kept in either file: read the list of the file an
         entry comes from, change it, :meth:`set` it back with that ``scope`` — the rest of
         that file's list stays (:meth:`get` would hand you the project's list alone, or a
         merged object). Instant (the editor's loaded settings; a :meth:`set` is visible
         once its :class:`Pending` is done)."""
+
+    # -- API 1.6: the settings schema
+    @abc.abstractmethod
+    def schema(self) -> Sequence[SettingInfo]:
+        """**Every setting** (:class:`SettingInfo`: key, default, JSON type, description,
+        section, scope, source): the editor's own in the order of its default settings
+        file, then the settings the plugins contribute (``contributes.settings`` of every
+        enabled plugin, by plugin name, each in its manifest's order). Needs no permission.
+        Added in API 1.6.0.
+
+        A new list of copies on every call (change them freely); quick (the editor's part
+        is read once). Plugins enabled, disabled or installed later change the plugin part:
+        ask again after ``settings_changed``. Per-syntax sections (``"syntax"``) are not
+        listed."""
 
 
 class Events(abc.ABC):

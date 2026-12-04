@@ -18,6 +18,9 @@
   var ROW_WORDS = 7;
   var FLAG_NO_EOL = 1;
   var FLAG_EOL_CHANGED = 2;
+  var FLAG_GAP_ABOVE = 4; // a gap row: a hunk lies above it (lines can load downwards)
+  var FLAG_GAP_BELOW = 8; // ... below it (lines can load upwards)
+  var GAP_STEP = 10; // lines one click on a gap's arrow loads (core.diffdoc.EXPAND_STEP)
   var MAX_TEXT = 20000; // characters of one line put into the DOM (the rest: "…")
 
   // -- text ----------------------------------------------------------------------------------
@@ -448,6 +451,9 @@
     ROW_WORDS: ROW_WORDS,
     FLAG_NO_EOL: FLAG_NO_EOL,
     FLAG_EOL_CHANGED: FLAG_EOL_CHANGED,
+    FLAG_GAP_ABOVE: FLAG_GAP_ABOVE,
+    FLAG_GAP_BELOW: FLAG_GAP_BELOW,
+    GAP_STEP: GAP_STEP,
     MAX_TEXT: MAX_TEXT,
     esc: esc,
     codeHtml: codeHtml,
