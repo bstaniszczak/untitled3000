@@ -259,3 +259,77 @@ def test_a_burst_beyond_the_cap_says_how_many_were_left_out(rig: Rig) -> None:
     a.insert(5, "z")
     rig.d.run_pending()
     assert rig.got[-1][1].pos == 5
+
+
+# -- the Scintilla handler (bind_editor) with fake notifications ----------------------------------
+class _Evt:
+    def __init__(self, mt: int, pos: int, n: int, text: str = "", lines: int = 0) -> None:
+        self.mt, self.pos, self.n, self.text, self.lines = mt, pos, n, text, lines
+
+    def Skip(self) -> None:
+        pass
+
+    def GetModificationType(self) -> int:
+        return self.mt
+
+    def GetLength(self) -> int:
+        return self.n
+
+    def GetPosition(self) -> int:
+        return self.pos
+
+    def GetString(self) -> str:
+        return self.text
+
+    def GetLinesAdded(self) -> int:
+        return self.lines
+
+
+class _Owner:
+    def __init__(self) -> None:
+        self.recording: object = None
+        self.journal_paused = False
+
+    def records(self, view: object) -> bool:
+        return view is self.recording
+
+
+class _StcEditor:
+    def __init__(self, owner: _Owner) -> None:
+        self.owner = owner
+        self.handler: Callable[[Any], None] | None = None
+
+    def Bind(self, _event: object, handler: Callable[[Any], None]) -> None:
+        self.handler = handler
+
+    def Unbind(self, _event: object, handler: object = None) -> None:
+        self.handler = None
+
+    def __bool__(self) -> bool:
+        return True
+
+    def CountCharacters(self, a: int, b: int) -> int:
+        return b - a
+
+
+def test_only_the_recording_view_of_a_document_reports_an_edit() -> None:
+    import wx.stc as stc
+
+    from untitled3000.ui.plugins.view_events import bind_editor
+
+    owner = _Owner()
+    first, second = _StcEditor(owner), _StcEditor(owner)
+    owner.recording = first
+    got: list[tuple[object, RawEdit | None]] = []
+    for ed in (first, second):
+        bind_editor(ed, "text_edited", lambda e, raw: got.append((e, raw)))  # type: ignore[arg-type]
+    evt = _Evt(stc.STC_MOD_INSERTTEXT | stc.STC_PERFORMED_USER, 3, 1, "a")
+    assert first.handler and second.handler
+    first.handler(evt)
+    second.handler(evt)  # the same notification reaches every view of the document
+    assert [e for e, _r in got] == [first]
+    raw = got[0][1]
+    assert raw is not None and raw.insert and raw.byte == 3 and raw.nchars == 1
+    owner.journal_paused = True  # a load: told to forget the offsets, not an edit
+    first.handler(evt)
+    assert got[1] == (first, None)

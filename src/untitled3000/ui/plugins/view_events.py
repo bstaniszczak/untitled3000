@@ -95,6 +95,8 @@ def bind_editor(ed: Any, kind: ViewEvent, noted: Callable[..., None]) -> Callabl
             if not mt & mask or nbytes <= 0:
                 return
             owner = getattr(ed, "owner", None)
+            if owner is not None and not owner.records(ed):
+                return  # another view of the document reports its edits (once, like the journal)
             if owner is not None and owner.journal_paused:
                 noted(ed, None)  # loading / replaying: not an edit of the user's
                 return
