@@ -22,7 +22,10 @@ if TYPE_CHECKING:
     from untitled3000.ui.editor.view import EditorView
     from untitled3000.ui.main_frame import MainFrame
 
-#: seconds the file may take to open (a failed open never calls ``then``)
+#: seconds the file may take to open. ``open_file`` has no failure callback: a failed open
+#: (not found, binary, too large, unreadable) shows its own error and never calls ``then``,
+#: so the timeout is the only signal; its message says "could not open" (the real reason is
+#: in the editor's own message)
 OPEN_TIMEOUT = 15.0
 CHANGED = "The file changed since the diff was built - the diff is reloaded, try again"
 
@@ -72,6 +75,6 @@ def apply_buffer_edit(
     if not frame:
         return finish(RuntimeError("The window is closed"))
     timer = frame.app.dispatcher.call_later(
-        OPEN_TIMEOUT, lambda: finish(TimeoutError(f"Opening {edit.path.name} took too long"))
+        OPEN_TIMEOUT, lambda: finish(TimeoutError(f"Could not open {edit.path.name}"))
     )
     frame.open_file(edit.path, then=put, create_missing=True, focus=False, select=False)
