@@ -121,6 +121,11 @@ class FakeHost:
             self.style_calls.append(done)
         return None
 
+    def apply_buffer(
+        self, edit: Any, on_done: Callable[[], None], on_error: Callable[[BaseException], None]
+    ) -> None:
+        on_error(RuntimeError("no buffer in this test"))  # see test_row_ops.py
+
     def title_changed(self) -> None:
         self.titles += 1
 
