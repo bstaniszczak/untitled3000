@@ -25,7 +25,11 @@ disabled, reloaded or uninstalled — ``ctx.subscriptions`` holds it.
 handlers run). Do slow work with :meth:`PluginContext.run_async`; its callbacks come back
 on the GUI thread.
 
-**Versions**: 1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
+**Versions**: 1.7.0 added the ``text_edited`` event (:class:`TextEdit`, :attr:`Event.edit`:
+one event per edit, deletes and Enter included) and :meth:`View.point_of` (:class:`ViewPoint`:
+where a text position is on screen). Both are additive; a plugin that also supports older
+editors checks :data:`VERSION` (or ``hasattr(view, "point_of")``) before using them.
+1.1.0 added save participants (:meth:`PluginContext.on_will_save`,
 :class:`WillSave`), :meth:`View.set_text`, context keys of your own
 (:meth:`PluginContext.set_context`), status bar fields
 (:meth:`PluginContext.status_field`), the caret style (:meth:`View.set_caret`), undo
@@ -214,6 +218,8 @@ __all__ = [
     "DiagnosticCollection",
     "DiagnosticSeverity",
     "Disposable",
+    "EditKind",
+    "EditOrigin",
     "Environment",
     "EvalContext",
     "EvalResult",
@@ -268,6 +274,7 @@ __all__ = [
     "TabGroup",
     "TabToolbar",
     "Task",
+    "TextEdit",
     "TextInput",
     "TextInputHandler",
     "ToolbarButton",
@@ -281,6 +288,7 @@ __all__ = [
     "TreeView",
     "Variable",
     "View",
+    "ViewPoint",
     "WebDialog",
     "WebSurface",
     "WillSave",
@@ -288,7 +296,7 @@ __all__ = [
     "command",
 ]
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 """API version (semver): a new major number = a breaking change for plugins."""
 
 type CommandKind = Literal["application", "window", "text"]
@@ -301,6 +309,7 @@ type EventName = Literal[
     "text_changed",
     "caret_moved",
     "trust_changed",
+    "text_edited",
 ]
 type HighlightStyle = Literal["box", "underline", "squiggle", "fill", "text"]
 type SaveReason = Literal["manual", "auto", "close"]
@@ -320,6 +329,8 @@ EVENTS: tuple[str, ...] = (
     "caret_moved",  # a tab's caret / selection moved (throttled): event.view, event.pos
     # -- API 1.4: trusted folders
     "trust_changed",  # the user trusted / untrusted a folder: ask is_trusted() again
+    # -- API 1.7: every edit
+    "text_edited",  # one edit of a tab's text (not debounced): event.view, event.path, event.edit
 )
 
 
@@ -358,6 +369,48 @@ class QuickItem:
     payload: Any = None
 
 
+type EditKind = Literal["insert", "delete"]
+type EditOrigin = Literal["user", "undo", "redo"]
+
+
+@dataclass(frozen=True, slots=True)
+class TextEdit:
+    """One edit of a view's text, the payload of the ``text_edited`` event
+    (:attr:`Event.edit`). Added in API 1.7.0.
+
+    * ``kind``: ``"insert"`` or ``"delete"`` (a replacement arrives as a delete and an insert).
+    * ``pos``: the character offset where the text was inserted / removed, **as it was
+      when the edit happened**. The view may have changed since (events are delivered after
+      the edit, in order): do not read the text at ``pos`` back, use it for where and what
+      kind.
+    * ``length``: the number of characters inserted / removed (at least 1).
+    * ``lines``: the number of line breaks in the inserted / removed text (0 for an ordinary
+      character, 1 for Enter or a delete that joins two lines; at least 1 for every edit
+      that spans lines). Always >= 0; ``kind`` tells the direction.
+    * ``origin``: ``"undo"`` / ``"redo"`` when the edit is Scintilla's undo / redo of an
+      earlier one, else ``"user"`` (typing, deleting, a command, a plugin's own edit)."""
+
+    kind: EditKind
+    pos: int
+    length: int
+    lines: int = 0
+    origin: EditOrigin = "user"
+
+
+@dataclass(frozen=True, slots=True)
+class ViewPoint:
+    """Where a text position is on screen (:meth:`View.point_of`). ``x`` / ``y``: the top
+    left corner of the character cell in the view's **client** coordinates, in device
+    pixels (the origin is the top left of the editor widget: the margins on the left
+    count, so ``x`` is already past them; the minimap and the sticky-scroll header are not
+    part of it); ``line_height``: the
+    height of a line in pixels. Added in API 1.7.0."""
+
+    x: int
+    y: int
+    line_height: int
+
+
 @dataclass(frozen=True, slots=True)
 class Event:
     """What an event handler gets; see :data:`EVENTS` for which fields each event fills."""
@@ -367,6 +420,7 @@ class Event:
     path: Path | None = None
     keys: frozenset[str] = field(default_factory=frozenset)
     pos: int | None = None  # caret_moved: the main caret's character offset (API 1.2.0)
+    edit: TextEdit | None = None  # text_edited: what was edited (API 1.7.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -603,6 +657,16 @@ class View(abc.ABC):
         row of ``line``: wrapped rows count, lines inside closed folds are skipped; clamped
         to the text. Where Ctrl-D moves the caret after ``scroll_lines(n)``. Added in API
         1.1.0."""
+
+    @abc.abstractmethod
+    def point_of(self, pos: int) -> ViewPoint | None:
+        """Where character offset ``pos`` is on screen, in this view's client coordinates
+        (see :class:`ViewPoint`), or ``None`` when it is not visible: its line row not fully
+        in the view (scrolled out, or the position scrolled out sideways behind the
+        margins), inside a closed fold, the tab not shown, or ``pos`` outside the text
+        (a ``pos`` equal to the length is the end of the text and is fine). With word wrap
+        the position's own display row counts. Cheap (no text is scanned except the
+        character-offset conversion every position of this API needs). Added in API 1.7.0."""
 
     # decorations: keyed by your own names; a plugin's decorations vanish when it is disabled
     @abc.abstractmethod

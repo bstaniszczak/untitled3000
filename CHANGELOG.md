@@ -8,6 +8,22 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Plugin API 1.7.0 (additive; nothing existing changes).** New event `text_edited`: one
+  event per edit of a tab's text (insert or delete, with the character offset, the number
+  of characters and line breaks, and whether it came from undo / redo), so deletes and
+  Enter are visible to plugins without scanning the text. It is not debounced, costs O(1)
+  per key, is hooked only while a plugin listens, is skipped for file loads / reloads and
+  hot-exit restores, and fires in large files like `text_changed`. New
+  `View.point_of(pos) -> ViewPoint | None`: where a text position is on screen (x, y in the
+  editor's client pixels, and the line height), `None` when it is not visible. New abstract
+  method on `api.View`; new names `TextEdit`, `ViewPoint`, `EditKind`, `EditOrigin`,
+  `Event.edit`.
+- **Setting `editor.plugin_effects`** (default `true`): one switch for everything plugins
+  draw, shake or play on top of the editor (used by the editor-side effects of the next
+  plugin API; nothing reads it yet). The system's "reduce motion" preference (Windows)
+  keeps drawn effects and shaking off regardless.
+
 ## [0.8.0] - 2026-12-04
 
 ### Added

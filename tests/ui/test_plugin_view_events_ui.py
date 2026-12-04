@@ -65,3 +65,62 @@ def test_caret_moved_carries_the_character_offset(u3k: Any) -> None:
         ed.Update()
     assert pump(lambda: got[-1].pos == 6, timeout=3)
     assert len(got) - n < 7 or time.monotonic() - start > 0.3
+
+
+# -- text_edited (API 1.7.0) ---------------------------------------------------------------------
+def test_text_edited_reports_every_edit(u3k: Any) -> None:
+    frame = u3k
+    ed = frame.new_file()
+    host = frame.app.plugins
+    rt = _runtime(frame)
+    got: list[api.Event] = []
+    sub = rt.events.on("text_edited", got.append)
+    assert host.ui.view_events.hooked("text_edited") >= 1
+    ed.AddText("ąb")
+    ed.AddText("\n")
+    ed.SetSelection(0, 1)
+    ed.ReplaceSelection("")
+    assert pump(lambda: len(got) >= 4, timeout=3)
+    edits = [e.edit for e in got if e.edit is not None]
+    assert edits[0] == api.TextEdit("insert", 0, 2)
+    assert edits[1] == api.TextEdit("insert", 2, 1, 1)  # Enter: one line break
+    assert edits[2] == api.TextEdit("delete", 0, 1)
+    assert all(e.view is not None and e.name == "text_edited" for e in got)
+    ed.Undo()
+    assert pump(lambda: got[-1].edit is not None and got[-1].edit.origin == "undo", timeout=3)
+    sub.dispose()
+    assert host.ui.view_events.hooked("text_edited") == 0
+
+
+def test_text_edited_skips_what_the_editor_does_while_loading(u3k: Any) -> None:
+    frame = u3k
+    ed = frame.new_file()
+    rt = _runtime(frame)
+    got: list[api.Event] = []
+    rt.events.on("text_edited", got.append)
+    with ed._journal_off():  # what EditorView.load does around SetText
+        ed.SetText("loaded text")
+    ed.AddText("!")
+    assert pump(lambda: len(got) >= 1, timeout=3)
+    pump(lambda: False, timeout=0.3)
+    assert [e.edit for e in got if e.edit] == [api.TextEdit("insert", 11, 1)]
+
+
+def test_point_of(u3k: Any) -> None:
+    frame = u3k
+    ed = frame.new_file()
+    ed.SetText("\n".join(f"line {i}" for i in range(500)))
+    ed.GotoPos(0)
+    pump(lambda: False, timeout=0.2)
+    view = _runtime(frame).view(ed)
+    p0 = view.point_of(0)
+    p1 = view.point_of(len("line 0\n"))
+    if p0 is None:  # the test frame's editor is not shown
+        pytest.skip("editor not shown on screen")
+    assert p1 is not None and p1.y == p0.y + p0.line_height and p1.x == p0.x
+    assert p0.line_height > 0
+    assert view.point_of(-1) is None
+    assert view.point_of(10**9) is None
+    assert view.point_of(view.length()) is None  # the last line is far below the screen
+    ed.SetFirstVisibleLine(400)
+    assert view.point_of(0) is None  # scrolled out
