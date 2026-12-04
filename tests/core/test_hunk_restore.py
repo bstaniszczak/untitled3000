@@ -163,5 +163,28 @@ def test_unified_text_and_hunk_header_index() -> None:
     assert unified_text(from_texts("a\n", "a\n"), "x", "y") == ""
 
 
+def test_unified_hunk_bodies_match_their_headers() -> None:
+    import re
+
+    old = "".join(f"l{i}\n" for i in range(29))
+    new = old.replace("l15\n", "X\n").replace("l25\n", "Y\n").replace("l1\n", "Z\n")
+    doc = from_texts(old, new)
+    lines = unified_text(doc, "a", "b").splitlines()[2:]
+    bodies: list[list[str]] = []
+    for x in lines:
+        if x.startswith("@@ "):
+            bodies.append([])
+        else:
+            bodies[-1].append(x)
+    assert len(bodies) == len(doc.hunks) >= 3
+    heads = [re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", h.header) for h in doc.hunks]
+    for body, m in zip(bodies, heads, strict=True):
+        assert m is not None
+        old_n = int(m.group(1) or 1)
+        new_n = int(m.group(2) or 1)
+        assert sum(1 for b in body if b[0] in " -") == old_n
+        assert sum(1 for b in body if b[0] in " +") == new_n
+
+
 def test_document_type_is_the_diffdoc() -> None:
     assert isinstance(from_texts("a", "b"), DiffDocument)

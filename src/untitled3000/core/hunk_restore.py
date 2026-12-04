@@ -28,8 +28,6 @@ from untitled3000.core.diffdoc import DiffDocument, Row
 _EOL = re.compile(r"(\r\n|\r|\n)")
 
 STALE = "The text no longer matches the diff"
-#: the context lines around a hunk of a computed document (``diffdoc.DEFAULT_CONTEXT``)
-CONTEXT = 3
 
 
 def split_keep(text: str) -> list[tuple[str, str]]:
@@ -141,16 +139,8 @@ def unified_text(doc: DiffDocument, from_name: str, to_name: str) -> str:
         return ""
     out = [f"--- {from_name}\n", f"+++ {to_name}\n"]
     for h in doc.hunks:
-        first = h.first
-        while (  # the leading context (rows outside every hunk) the header counts
-            first > 0
-            and h.first - first < CONTEXT
-            and doc.rows[first - 1].kind == " "
-            and doc.rows[first - 1].hunk is None
-        ):
-            first -= 1
         out.append(h.header + "\n")
-        for row in doc.rows[first : h.last + 1]:
+        for row in doc.rows[h.first : h.last + 1]:  # the hunk's rows include its context
             mark = row.kind if row.kind in ("+", "-") else " "
             out.append(f"{mark}{row.text}\n")
             if row.no_eol:
