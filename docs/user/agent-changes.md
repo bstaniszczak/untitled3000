@@ -107,8 +107,11 @@ status bar.
   elsewhere it walks the folder, at most 5 seconds and 100 000 entries — when a search
   stops early, a note says the list may be incomplete. Deleted files are not found this
   way; inside a git repository they show up once the turn ends (the turn-end checkpoint's
-  `git status` lists them — not after the agent committed). A file in no git repository (neither the project folder nor a repository inside it)
-  has no git content to compare with: a changed file is listed, but without the old side
+  `git status` lists them — not after the agent committed). Git cannot tell who changed a
+  file: edits **you** made between the end of a turn and the next prompt, or while the
+  editor was closed, are listed too when you pick that older checkpoint (the default list,
+  since the last prompt, starts after them). A file in no git repository (neither the
+  project folder nor a repository inside it) has no git content to compare with: a changed file is listed, but without the old side
   of the diff and without revert, unless the local history has a version of it from before
   the checkpoint — or it was already changed in an earlier turn.
 

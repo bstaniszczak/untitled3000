@@ -104,7 +104,14 @@ checkpoint's facts of the *same* repository vouched for as clean, at the *same* 
 noted against the previous checkpoint. It changed while that one was the newest, whether or
 not an event said so — what a project without file events cannot see otherwise (a deleted
 file: the scan finds modified files only; a file moved keeping its time), and a late or
-lost watcher event. After a commit (the heads differ) nothing is concluded.
+lost watcher event. A staged rename (`git mv a b`) notes the old path too (status's
+`orig_path`), so `a` is listed as deleted. After a commit (the heads differ) nothing is
+concluded. **Whose changes:** git cannot tell who changed a file, so everything that
+changed since the previous checkpoint lands in its range — also the user's own edits made
+between a turn's end and the next prompt, or while the editor was closed. They show only
+when that older checkpoint (or an earlier one) is selected — the default, the last prompt,
+starts after them — and a revert asks first when the content may be stale and keeps a
+backup of what it replaces.
 
 **Nested repositories.** The same status runs in every repository found inside the project
 folder — a project folder that is no repository but holds several (`parcels/.git`,
@@ -198,16 +205,21 @@ an add (history is per path).
   gives it — with the working-tree conversions (`core.autocrlf`, `.gitattributes` `eol` /
   `text`, smudge filters). When those settings changed since the checkout, the pre-image can
   differ from the bytes that were on disk: the diff shows that, and a revert writes the
-  converted form. **Line endings** are the common case and are handled (`_checked_out`,
-  `core.agent_changes.eol_variants` / `pick_eol`): git calls a file clean with either line
-  ending when the conversion is end-of-line only, and the git reading the blob need not be
-  the one that wrote the file (Git for Windows over `\\wsl.localhost` makes CRLF of a Linux
-  checkout's LF under `autocrlf` / `text=auto`; an editor on Windows saves LF files that
-  `autocrlf` calls clean). When in doubt the raw blob is read too and the variant with the
-  line endings of the file *now* is taken (an agent keeps a file's line endings); a deleted
-  file: LF on a WSL path, else git's conversion. The digest decides which variant
-  `pre_image_bytes` returns later. A file whose line endings the agent changed can still
-  get the other form (rare).
+  converted form. **The rule** (`_show_checked_out`): the pre-image is what the
+  checkout's own git writes. git inside WSL, or any path that is not a WSL path: the
+  `--filters` output as it is. Git for Windows reading a repository on a WSL path (`git.wsl_mode`
+  "windows", or the fallback when git inside WSL cannot run; `GitRunner.wsl_target` is
+  None there) converts like the Linux git that made the checkout: the read runs with
+  `core.eol=lf` and `core.autocrlf` = the repository's own (`--local`) value, else `false`
+  (command scope, `GitRepo.show(config=…)`) — the Windows system / global
+  `autocrlf=true` does not apply, `.gitattributes` (`eol=crlf`, `-text`, filters) still
+  does. A recorded pre-image is verified by digest and size on every read; one that no
+  longer matches reads as "no longer available".
+  **Known limit (local Windows):** git calls a file clean whatever its line endings when
+  the conversion is end-of-line only, so an LF file in an `autocrlf` / `text=auto`
+  repository (saved by an editor that writes LF) gets git's CRLF form as its pre-image: the
+  diff shows every line changed and a revert would write CRLF. Only a capture at the
+  checkpoint (a changed file, or a file of the previous checkpoint) is exact there.
 * **Late notes.** File-watcher notes arrive after the fact: a change the agent made right
   before a new checkpoint can be noted after it and land against the newer checkpoint (its
   range then shows no change there, the older one does). A pre-image is always recorded for
