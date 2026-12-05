@@ -69,10 +69,12 @@ def test_an_unwatched_project_is_scanned_when_the_pane_refreshes(
 
     from tests.ui.conftest import wait_project
 
-    (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
-    u3k.open_folder(tmp_path)
+    proj = tmp_path / "proj"  # not tmp_path: the test profile (U3K_HOME) lives there
+    proj.mkdir()
+    (proj / "a.txt").write_text("one\n", encoding="utf-8")
+    u3k.open_folder(proj)
     wait_project(u3k)
-    idx = u3k.app.index_of(tmp_path)
+    idx = u3k.app.index_of(proj)
     assert pump(lambda: idx.watch_started, 15)
     monkeypatch.setattr(type(idx), "tree_watched", property(lambda _self: False))
     hooks = u3k.ext.get("agent_hooks")
@@ -84,7 +86,7 @@ def test_an_unwatched_project_is_scanned_when_the_pane_refreshes(
     u3k.run_command("agent.new_checkpoint")
     assert pump(lambda: rv.model.checkpoint is not None, 15)
     time.sleep(0.2)  # past the slack of the local clock
-    (tmp_path / "a.txt").write_text("two\n", encoding="utf-8")
+    (proj / "a.txt").write_text("two\n", encoding="utf-8")
     rv.refresh_now()
     assert pump(lambda: [r.rel for r in rv.model.rows] == ["a.txt"], 15)
     assert not rv.model.scan_incomplete
