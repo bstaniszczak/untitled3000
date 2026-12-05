@@ -86,7 +86,10 @@ status bar.
 - **Local history off** (`history.enabled` false): the content before a change is kept in
   memory only, so after a restart those files can no longer be reverted (they stay listed).
 - A file whose content at the checkpoint is not known (e.g. a file that was not tracked by
-  git and not read) is listed without a revert.
+  git and not read), or whose old content is no longer available (pruned from the local
+  history, kept in memory only before a restart, or recorded by an older version of the
+  editor in a way it can no longer read), is listed without a revert, and its diff tab
+  says so instead of showing the whole file as added.
 - **Several repositories in one project.** A checkpoint records the git state of the
   project's repository and of the repositories inside the project folder (e.g. `parcels/`,
   `util/`, a submodule) — at most 3 folders deep and 32 repositories; folders the editor
@@ -101,7 +104,8 @@ status bar.
   works — press **Refresh**). In WSL the search runs inside the distribution (`find`);
   elsewhere it walks the folder, at most 5 seconds and 100 000 entries — when a search
   stops early, a note says the list may be incomplete. Deleted files are not found this
-  way. A file in no git repository (neither the project folder nor a repository inside it)
+  way; inside a git repository they show up once the turn ends (the turn-end checkpoint's
+  `git status` lists them — not after the agent committed). A file in no git repository (neither the project folder nor a repository inside it)
   has no git content to compare with: a changed file is listed, but without the old side
   of the diff and without revert, unless the local history has a version of it from before
   the checkpoint — or it was already changed in an earlier turn.
