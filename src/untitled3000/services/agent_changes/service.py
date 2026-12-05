@@ -106,9 +106,15 @@ GIT_BLOB_LIMIT = 32 * 1024 * 1024
 RESOLVE_CONCURRENCY = 8
 #: the nested repositories found in a project are reused by checkpoints for this long
 NESTED_TTL_S = 60.0
-#: a checkpoint's work on nested repositories (the search, then their ``git status``) ends
-#: this long after it began; what is not done by then is recorded as incomplete
-NESTED_BUDGET_S = 10.0
+#: ... a search that failed, timed out or hit a bound only for this long
+NESTED_RETRY_S = 10.0
+#: the search for nested repositories ends this long after it began (it runs alongside the
+#: project repository's status)
+SEARCH_BUDGET_S = 6.0
+#: the nested repositories' statuses end this long after they began (after the search);
+#: what is not done by then is recorded as incomplete. Search + statuses stay well under
+#: the prompt gate (``ui/agent_changes/hooks.GATE_TIMEOUT_S``, 20 s)
+NESTED_BUDGET_S = 8.0
 #: ... per repository (``rev-parse``, ``status``, ``ls-files`` of untracked folders)
 NESTED_STATUS_TIMEOUT = 8.0
 #: nested repositories whose status runs at the same time
@@ -269,7 +275,8 @@ class _Chain:
     # file_key(nested repository root) -> its repository now (None: not one any more)
     repos: dict[str, GitRepo | None] = field(default_factory=lambda: {})
     nested: tuple[str, ...] | None = None  # nested repository roots found (None: not yet)
-    nested_at: float = 0.0  # when (monotonic)
+    nested_until: float = 0.0  # reused until then (monotonic)
+    nested_exclude: tuple[str, ...] = ()  # history.exclude of that search
 
     def index(self, checkpoint_id: str) -> int | None:
         for i, d in enumerate(self.items):
@@ -830,15 +837,20 @@ class AgentChanges:
         return await self._repo_at(chain, git.repo_root)
 
     async def _nested_roots(self, chain: _Chain, timeout: float) -> tuple[str, ...]:
-        """The repositories nested in the project: found again when the last search is
-        older than :data:`NESTED_TTL_S`. A search cut short by ``timeout`` or failing finds
-        none and is reused as well (a share that hangs must not hold every checkpoint)."""
+        """The repositories nested in the project, found again when the last search is older
+        than :data:`NESTED_TTL_S` — :data:`NESTED_RETRY_S` when it failed, was cut short by
+        ``timeout`` or hit a bound — or ``history.exclude`` changed since."""
         now = self._monotonic()
-        if chain.nested is not None and now - chain.nested_at < NESTED_TTL_S:
+        exclude = self.history_exclude
+        if (
+            chain.nested is not None
+            and now < chain.nested_until
+            and chain.nested_exclude == exclude
+        ):
             return chain.nested
         try:
             async with asyncio.timeout(max(0.0, timeout)):
-                found = await self._find_repos(chain.root, self.history_exclude)
+                found = await self._find_repos(chain.root, exclude)
         except TimeoutError:
             log.info("agent changes: looking for repositories in %s took too long", chain.root)
             found = RepoScan((), False)
@@ -855,53 +867,64 @@ class AgentChanges:
         )[: ac.MAX_NESTED_REPOS]
         if not found.complete:
             log.info("agent changes: the search for repositories in %s is incomplete", chain.root)
-        chain.nested, chain.nested_at = roots, now
+        chain.nested, chain.nested_exclude = roots, exclude
+        chain.nested_until = now + (NESTED_TTL_S if found.complete else NESTED_RETRY_S)
         return roots
 
     async def _git_facts(
         self, chain: _Chain
     ) -> tuple[GitFacts | None, tuple[GitFacts, ...], list[tuple[GitFacts, list[str]]]]:
         """``git status`` now of the project's repository and of the repositories nested in
-        the project (concurrently, bounded): the facts to keep (root, nested) and, per
-        repository, the paths of changed / untracked files (repository-relative) worth
-        capturing. A nested repository whose status cannot be had in time is recorded with
-        incomplete facts: nothing vouches for its files (never the outer repository)."""
+        the project: the facts to keep (root, nested) and, per repository, the paths of
+        changed / untracked files (repository-relative) worth capturing. The project
+        repository's status runs alongside the search and the nested statuses (each with its
+        own bound). A nested repository whose status cannot be had in time is recorded with
+        incomplete facts: nothing vouches for its files (never the outer repository). A linked
+        worktree of the project's own repository is no separate one: skipped."""
         if self._runner is None:
             return None, (), []
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + NESTED_BUDGET_S
+        top_repo = await self._repo(chain, refresh=True)
 
         async def outer() -> tuple[GitFacts, list[str]] | None:
-            repo = await self._repo(chain, refresh=True)
-            return await self._status(repo) if repo is not None else None
+            return await self._status(top_repo) if top_repo is not None else None
 
-        root_got, roots = await asyncio.gather(
-            outer(), self._nested_roots(chain, deadline - loop.time())
-        )
+        async def inner() -> list[tuple[GitFacts, list[str]]]:
+            roots = await self._nested_roots(chain, SEARCH_BUDGET_S)
+            if top_repo is not None:
+                roots = tuple(r for r in roots if not _same(r, top_repo.root))
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + NESTED_BUDGET_S
+            gate = asyncio.Semaphore(NESTED_CONCURRENCY)
+
+            async def nested(root: str) -> tuple[GitFacts, list[str]] | None:
+                got: tuple[GitFacts, list[str]] | None = None
+                async with gate:
+                    left = min(NESTED_STATUS_TIMEOUT, deadline - loop.time())
+                    try:
+                        async with asyncio.timeout(max(0.0, left)):
+                            repo = await self._repo_at(chain, root, refresh=True)
+                            if (
+                                repo is not None
+                                and top_repo is not None
+                                and _same(repo.common_dir, top_repo.common_dir)
+                            ):
+                                return None  # a linked worktree of the project's repository
+                            got = await self._status(repo) if repo is not None else None
+                    except TimeoutError:
+                        log.info("agent changes: git status of %s took too long", root)
+                    except Exception:
+                        log.exception("agent changes: git status of %s failed", root)
+                if got is None or not _same(got[0].repo_root, root):
+                    return GitFacts(root, None, (), complete=False), []
+                return got
+
+            done = await asyncio.gather(*(nested(r) for r in roots))
+            return [d for d in done if d is not None]
+
+        root_got, inner_got = await asyncio.gather(outer(), inner())
         top = root_got[0] if root_got is not None else None
-        if top is not None:
-            roots = tuple(r for r in roots if not _same(r, top.repo_root))
-        gate = asyncio.Semaphore(NESTED_CONCURRENCY)
-
-        async def nested(root: str) -> tuple[GitFacts, list[str]]:
-            got: tuple[GitFacts, list[str]] | None = None
-            async with gate:
-                left = min(NESTED_STATUS_TIMEOUT, deadline - loop.time())
-                try:
-                    async with asyncio.timeout(max(0.0, left)):
-                        repo = await self._repo_at(chain, root, refresh=True)
-                        got = await self._status(repo) if repo is not None else None
-                except TimeoutError:
-                    log.info("agent changes: git status of %s took too long", root)
-                except Exception:
-                    log.exception("agent changes: git status of %s failed", root)
-            if got is None or not _same(got[0].repo_root, root):
-                return GitFacts(root, None, (), complete=False), []
-            return got
-
-        inner = await asyncio.gather(*(nested(r) for r in roots))
-        captures = ([root_got] if root_got is not None else []) + list(inner)
-        return top, tuple(f for f, _ in inner), captures
+        captures = ([root_got] if root_got is not None else []) + inner_got
+        return top, tuple(f for f, _ in inner_got), captures
 
     async def _status(self, repo: GitRepo) -> tuple[GitFacts, list[str]] | None:
         """``git status`` of ``repo`` now: its facts and the paths of changed / untracked

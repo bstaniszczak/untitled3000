@@ -344,3 +344,100 @@ def test_nested_facts_in_a_checkpoint_file_must_lie_in_the_project(proj: Path) -
     assert ac.from_doc(doc, str(proj)) is not None
     doc["nested_git"][0]["repo_root"] = str(proj.parent / "elsewhere")
     assert ac.from_doc(doc, str(proj)) is None
+
+
+def test_a_slow_project_status_does_not_cost_the_nested_facts(
+    tmp_path: Path, proj: Path, monkeypatch: pytest.MonkeyPatch, git_env: None
+) -> None:
+    from untitled3000.services.agent_changes import service as svc_mod
+
+    init_repo(proj)
+    write(proj / ".gitignore", "lib/\n")
+    commit_all(proj, "outer")
+    lib = init_repo(proj / "lib")
+    write(lib / "x.c", "X\n")
+    commit_all(lib, "lib")
+    monkeypatch.setattr(svc_mod, "NESTED_BUDGET_S", 3.0)
+    real = svc_mod.AgentChanges._status  # pyright: ignore[reportPrivateUsage]
+
+    async def slow(self: svc_mod.AgentChanges, repo: Any) -> Any:
+        if Path(repo.root).name == proj.name:
+            await asyncio.sleep(4.0)  # the project's status: slower than the nested budget
+        return await real(self, repo)
+
+    monkeypatch.setattr(svc_mod.AgentChanges, "_status", slow)
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        await e.svc.new_checkpoint(proj)
+        await e.svc.flush()
+
+    run(go())
+    doc = json.loads(next(e.project_dir.glob("cp-*.json")).read_text(encoding="utf-8"))
+    assert doc["git"]["complete"]
+    (lib_facts,) = doc["nested_git"]
+    assert lib_facts["complete"] and lib_facts["head"] is not None
+
+
+def test_a_linked_worktree_of_the_project_s_repository_is_skipped(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    from tests.services.git.git_helpers import sh
+
+    init_repo(proj)
+    write(proj / ".gitignore", ".wt/\n")
+    write(proj / "a.txt", "A\n")
+    commit_all(proj, "outer")
+    sh(proj, "worktree", "add", "-q", str(proj / ".wt" / "x"))
+    other = init_repo(proj / "other")
+    write(other / "o.txt", "O\n")
+    commit_all(other, "other")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(proj / ".wt" / "x" / "a.txt", "A2\n")
+        e.svc.note_changed(proj, proj / ".wt" / "x" / "a.txt")
+        (c,) = await e.svc.changes(cp)
+        assert not c.pre_image.known  # ignored by the project's repository: no facts
+        await e.svc.flush()
+
+    run(go())
+    doc = json.loads(next(e.project_dir.glob("cp-*.json")).read_text(encoding="utf-8"))
+    assert [Path(g["repo_root"]).name for g in doc["nested_git"]] == ["other"]
+
+
+def test_a_failed_search_is_retried_soon_and_a_new_exclude_searches_again(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    from dataclasses import replace
+
+    from untitled3000.services.agent_changes import service as svc_mod
+
+    calls: list[tuple[str, ...]] = []
+    now = [1000.0]
+    complete = [False]
+
+    async def found(_root: str, patterns: Any) -> RepoScan:
+        calls.append(tuple(patterns))
+        return RepoScan((), complete[0], "walk")
+
+    e = Env(tmp_path, proj, git=True, find_repos=found, monotonic=lambda: now[0])
+
+    async def go() -> None:
+        await e.svc.new_checkpoint(proj)
+        now[0] += svc_mod.NESTED_RETRY_S - 1
+        await e.svc.new_checkpoint(proj)
+        assert len(calls) == 1  # incomplete: reused only briefly
+        now[0] += 1
+        complete[0] = True
+        await e.svc.new_checkpoint(proj)
+        assert len(calls) == 2
+        now[0] += svc_mod.NESTED_RETRY_S
+        await e.svc.new_checkpoint(proj)
+        assert len(calls) == 2  # complete: reused for NESTED_TTL_S
+        e.limits = replace(e.limits, exclude=("build/",))
+        await e.svc.new_checkpoint(proj)
+        assert len(calls) == 3 and calls[-1] == ("build/",)
+
+    run(go())

@@ -105,28 +105,41 @@ untracked files are captured too (after the project repository's, within the sam
 
 * **The search** (`services/agent_changes/repos.py`, `nested_repos`): folders at most
   `REPO_DEPTH` (3) levels below the root holding a `.git` folder or file, at most
-  `MAX_NESTED_REPOS` (32); `.git` folders are not entered, links / junctions not followed,
-  the built-in ignored names, `.untitled/local` and the bare names of `history.exclude` are
-  pruned (as the scan does). A WSL project runs `find` inside the distribution
+  `MAX_NESTED_REPOS` (32); `.git` folders are not entered, links / junctions not followed.
+  Pruned (never looked into): the built-in ignored names, installed dependencies whatever
+  `history.exclude` says (`core.agent_scan.REPO_PRUNE`: `node_modules`,
+  `bower_components`, `.venv`, `venv`, `.tox`, `.nox`, `site-packages` — a package with a
+  `.git` is no repository of the project), `.untitled/local` and the bare names of
+  `history.exclude`. A WSL project runs `find` inside the distribution
   (`wsl_command`, argv only: the path is the `cd` argument; `core.agent_scan.
   repo_find_args`: `-xdev -maxdepth 4 -name .git -prune -printf '%h\0' -o ( … ) -prune`;
   6 s, 1 MiB); when it cannot run, and for any other project: a breadth-first `os.scandir`
   walk on the scans' threads (20 000 entries, 2 s). The editor's git hub only discovers the
   repository *above* a file, so there is nothing to reuse.
-* **Cached per project** for `NESTED_TTL_S` (60 s, monotonic clock): the prompt and the
-  turn-end checkpoint of one exchange share one search. A repository created within that
-  minute is found by a later checkpoint (until then its files fall back as described above).
-* **Bounded**: the search runs concurrently with the project repository's status; then the
-  nested statuses, at most `NESTED_CONCURRENCY` (4) at a time, each within
-  `NESTED_STATUS_TIMEOUT` (8 s) and all within `NESTED_BUDGET_S` (10 s) of the start
-  (cancelling kills git's process tree). A repository not done in time, or whose
-  `rev-parse --show-toplevel` is not that folder, is recorded with incomplete facts; the
-  other repositories and the checkpoint are not affected. The project repository's status
-  keeps its own 30 s limit, as before.
+* **Skipped after the search**: a folder whose repository shares the git common dir of the
+  project's repository (a linked worktree of it, e.g. `.claude/worktrees/<name>`): it is
+  the same repository, not a nested one — no status, no facts, nothing captured; its files
+  get the project repository's facts, which list the worktree folder as untracked or
+  ignored (not clean).
+* **Cached per project** (monotonic clock) for `NESTED_TTL_S` (60 s): the prompt and the
+  turn-end checkpoint of one exchange share one search. A search that failed, timed out or
+  hit a bound is reused only for `NESTED_RETRY_S` (10 s); a change of `history.exclude`
+  searches again. A repository created within the minute is found by a later checkpoint
+  (until then its files fall back as described above).
+* **Bounded**: the project repository's status runs alongside the nested stage: the search
+  (`SEARCH_BUDGET_S`, 6 s), then the nested statuses, at most `NESTED_CONCURRENCY` (4) at a
+  time, each within `NESTED_STATUS_TIMEOUT` (8 s) and all within `NESTED_BUDGET_S` (8 s)
+  counted from when they start — a slow project status costs them nothing (cancelling
+  kills git's process tree). So the nested stage ends within about 14 s, under the prompt
+  gate's 20 s. A repository not done in time, or whose `rev-parse --show-toplevel` is not
+  that folder, is recorded with incomplete facts; the other repositories and the
+  checkpoint are not affected. The project repository's status keeps its own 30 s limit,
+  as before.
 * **Cost** for a project that is one ordinary repository: one depth-3 walk of its folders
   (pruned as above; about 100 `scandir` calls and 1 300 entries for this editor's own
-  repository with its `.venv` — milliseconds, while `git status` itself reads the whole
-  tree) run concurrently with that status, at most once a minute. Finding nothing, the checkpoint and its file are exactly as before.
+  repository — milliseconds, while `git status` itself reads the whole tree) run
+  alongside that status, at most once a minute. Finding nothing, the checkpoint and its
+  file are exactly as before.
 
 ### Listing changes
 

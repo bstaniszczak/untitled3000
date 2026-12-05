@@ -90,7 +90,8 @@ status bar.
 - **Several repositories in one project.** A checkpoint records the git state of the
   project's repository and of the repositories inside the project folder (e.g. `parcels/`,
   `util/`, a submodule) — at most 3 folders deep and 32 repositories; folders the editor
-  never looks into (`node_modules`, caches, `history.exclude` names) are skipped. Each file
+  never looks into (`node_modules`, `.venv`, caches, `history.exclude` names) and
+  worktrees of the project's own repository are skipped. Each file
   is compared with the commit of the innermost repository holding it. A repository deeper
   than that, or one created in the last minute, is not looked into: its files behave as in
   a folder without git (inside a submodule found that way: no revert).
