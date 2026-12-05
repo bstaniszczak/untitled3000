@@ -1205,43 +1205,114 @@ def test_no_note_from_git_status_after_a_commit(tmp_path: Path, proj: Path, git_
     run(go())
 
 
-def test_git_pre_image_keeps_the_working_files_line_endings(
-    tmp_path: Path, proj: Path, git_env: None
-) -> None:
-    """git calls an LF file clean although its checkout would write CRLF (``text=auto`` with
-    ``core.eol=crlf`` — what Git for Windows does reading a repository inside WSL, or an
-    editor saving LF under ``autocrlf``): the pre-image is the LF bytes the file had, also
-    when read again after a restart; a CRLF file keeps CRLF."""
+def test_a_staged_rename_lists_the_old_path(tmp_path: Path, proj: Path, git_env: None) -> None:
+    """``git mv a b`` by the agent (no events): status lists ``b`` with ``a`` as its origin;
+    both are noted, so the old path shows as deleted."""
     init_repo(proj)
-    sh(proj, "config", "core.eol", "crlf")
-    write(proj / ".gitattributes", "* text=auto\n")
-    write(proj / "lf.txt", "one\ntwo\n")
-    write(proj / "crlf.txt", "one\ntwo\n")
+    write(proj / "a.txt", "A\n")
     commit_all(proj, "first")
-    write(proj / "crlf.txt", "one\r\ntwo\r\n")  # what a checkout writes
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp1 = await e.svc.new_checkpoint(proj, origin="prompt")
+        sh(proj, "mv", "a.txt", "b.txt")
+        await e.svc.new_checkpoint(proj, origin="turn_end")
+        ch = by_path(await e.svc.changes(cp1))
+        assert {n: c.kind for n, c in ch.items()} == {"a.txt": "deleted", "b.txt": "added"}
+        assert await e.svc.pre_image_bytes(ch["a.txt"]) == b"A\n"
+
+    run(go())
+
+
+@pytest.mark.parametrize(
+    ("wsl", "local_autocrlf", "lf_pre"),
+    [
+        (True, None, b"one\ntwo\n"),  # Git for Windows reads a WSL repository like Linux git
+        (True, "true", b"one\r\ntwo\r\n"),  # the repository's own autocrlf applies
+        (False, None, b"one\r\ntwo\r\n"),  # elsewhere: this git's own conversion (a limit)
+    ],
+)
+def test_git_pre_image_converts_like_the_checkouts_git(
+    tmp_path: Path,
+    proj: Path,
+    git_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    wsl: bool,
+    local_autocrlf: str | None,
+    lf_pre: bytes,
+) -> None:
+    """The global ``core.autocrlf=true`` of a Git for Windows install must not turn the LF of
+    a Linux checkout into CRLF; ``eol=crlf`` files keep CRLF (modified and deleted)."""
+    import os
+
+    Path(os.environ["GIT_CONFIG_GLOBAL"]).write_text("[core]\n\tautocrlf = true\n")
+    init_repo(proj)  # (sets the repository's core.autocrlf=false: unset it again)
+    sh(proj, "config", "--unset", "core.autocrlf")
+    if local_autocrlf is not None:
+        sh(proj, "config", "core.autocrlf", local_autocrlf)
+    write(proj / ".gitattributes", "* text=auto\n*.bat eol=crlf\n")
+    for name in ("lf.txt", "run.bat", "gone.bat"):
+        write(proj / name, "one\ntwo\n")
+    commit_all(proj, "first")
+    for name in ("run.bat", "gone.bat"):
+        write(proj / name, "one\r\ntwo\r\n")  # what a checkout writes
+    if local_autocrlf == "true" or not wsl:
+        write(proj / "lf.txt", "one\r\ntwo\r\n")
     sh(proj, "add", "-A")  # the same blobs; the index takes the sizes: clean
     assert not sh(proj, "status", "--porcelain")
+    # a WSL path read by Git for Windows (the runner is not inside a distribution here)
+    monkeypatch.setattr(svc_mod, "is_wsl_path", lambda _p: wsl)
     e = Env(tmp_path, proj, git=True)
 
     async def go() -> None:
         cp = await e.svc.new_checkpoint(proj, origin="prompt")
         write(proj / "lf.txt", "one\nTWO\n")
-        write(proj / "crlf.txt", "one\r\nTWO\r\n")
-        e.svc.note_changed(proj, proj / "lf.txt", proj / "crlf.txt")
+        write(proj / "run.bat", "one\r\nTWO\r\n")
+        (proj / "gone.bat").unlink()
+        e.svc.note_changed(proj, *(proj / n for n in ("lf.txt", "run.bat", "gone.bat")))
         ch = by_path(await e.svc.changes(cp))
         assert ch["lf.txt"].pre_image.kind == "git_blob"
-        assert await e.svc.pre_image_bytes(ch["lf.txt"]) == b"one\ntwo\n"
-        assert await e.svc.pre_image_bytes(ch["crlf.txt"]) == b"one\r\ntwo\r\n"
-        plan = await e.svc.revert_plan(ch["lf.txt"], b"one\nTWO\n")
-        assert plan.action == "write" and plan.data == b"one\ntwo\n"
+        assert await e.svc.pre_image_bytes(ch["lf.txt"]) == lf_pre
+        assert await e.svc.pre_image_bytes(ch["run.bat"]) == b"one\r\ntwo\r\n"
+        assert await e.svc.pre_image_bytes(ch["gone.bat"]) == b"one\r\ntwo\r\n"
+        plan = await e.svc.revert_plan(ch["gone.bat"], None)
+        assert plan.action == "write" and plan.data == b"one\r\ntwo\r\n"
         await e.svc.flush()
 
     run(go())
     e.restart()
 
-    async def after() -> None:
+    async def after() -> None:  # read again from git after a restart: the same bytes
         cps = await e.svc.checkpoints(proj)
         ch = by_path(await e.svc.changes(cps[0]))
-        assert await e.svc.pre_image_bytes(ch["lf.txt"]) == b"one\ntwo\n"
+        assert await e.svc.pre_image_bytes(ch["lf.txt"]) == lf_pre
 
     run(after())
+
+
+def test_a_failed_read_is_not_called_gone(
+    tmp_path: Path, proj: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from untitled3000.services.git.errors import GitTimeout
+
+    init_repo(proj)
+    write(proj / "a.txt", "A\n")
+    commit_all(proj, "first")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj, origin="prompt")
+        write(proj / "a.txt", "A2\n")
+        e.svc.note_changed(proj, proj / "a.txt")
+        (c,) = (await e.svc.changes(cp)).changes
+        real = e.svc._show_checked_out  # pyright: ignore[reportPrivateUsage]
+
+        async def slow(*_a: Any) -> bytes | None:
+            raise GitTimeout(["git", "cat-file"], 30)
+
+        monkeypatch.setattr(e.svc, "_show_checked_out", slow)
+        assert await e.svc.pre_image_bytes(c) is None and e.svc.read_failed(c)
+        monkeypatch.setattr(e.svc, "_show_checked_out", real)
+        assert await e.svc.pre_image_bytes(c) == b"A\n" and not e.svc.read_failed(c)
+
+    run(go())

@@ -412,19 +412,3 @@ def test_two_wsl_files_differing_in_case_stay_two_records() -> None:
     assert len(data.files) == 2
     back = ac.from_doc(ac.to_doc(data), wsl)
     assert back is not None and back.files == data.files
-
-
-def test_eol_variants_and_pick() -> None:
-    lf, crlf = b"a\nb\n", b"a\r\nb\r\n"
-    assert ac.eol_variants(lf, crlf) == (crlf, lf)
-    assert ac.eol_variants(lf, lf) == (lf, crlf)
-    assert ac.eol_variants(b"a", b"a") == (b"a",)  # no line end: nothing to choose
-    assert ac.eol_variants(b"a\r\nb\n", b"a\r\nb\r\n") == (b"a\r\nb\r\n",)  # CR in the blob
-    assert ac.eol_variants(b"pointer\n", b"smudged\n") == (b"smudged\n",)  # a filter
-    v = ac.eol_variants(lf, crlf)
-    assert ac.pick_eol(v, b"x\ny\n", prefer_lf=False) == lf  # the file's line ends now
-    assert ac.pick_eol(v, b"x\r\ny\r\nz\n", prefer_lf=True) == crlf
-    assert ac.pick_eol(v, None, prefer_lf=True) == lf  # deleted, inside WSL
-    assert ac.pick_eol(v, None, prefer_lf=False) == crlf  # deleted: git's conversion
-    assert ac.pick_eol(v, b"x", prefer_lf=False) == crlf
-    assert ac.pick_eol((crlf,), b"x\n", prefer_lf=True) == crlf

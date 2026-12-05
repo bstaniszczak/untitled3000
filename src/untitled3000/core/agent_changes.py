@@ -119,6 +119,10 @@ REASON_TOO_BIG = "the content before the change is too big to read"
 REASON_RANGE = "a change between two checkpoints is not reverted: review it since a checkpoint"
 REASON_STALE = "the file changed since the list was made: refresh the review"
 REASON_GONE = "the content before the change is no longer available"
+REASON_READ_FAILED = (
+    "the content before the change could not be read just now (git failed or took too long):"
+    " refresh to try again"
+)
 REASON_NOTHING = "nothing to revert"
 REASON_OUTSIDE = "the file is a link to a place outside the project: not reverted"
 REASON_NOT_KEPT = "the content before the change was not kept (too big, or local history is off)"
@@ -326,35 +330,6 @@ def file_key(path: str | os.PathLike[str], *, windows: bool = IS_WINDOWS) -> str
     case-insensitive volume on macOS gives one record per spelling the agent used, which
     all read the same file — never two files merged into one record."""
     return path_key(path, case_insensitive=windows and not is_wsl_path(path))
-
-
-def eol_variants(raw: bytes, filtered: bytes) -> tuple[bytes, ...]:
-    """The contents a working file git calls clean can have, given the raw blob and the blob
-    with git's checkout conversions (``cat-file --filters``): when the conversion is only an
-    end-of-line one (a blob without CR, ``filtered`` is it with LF or CRLF line ends) both
-    line-ending forms — git normalizes either back to the blob — ``filtered`` first; any
-    other conversion (a smudge filter, a blob with CR): ``filtered`` only."""
-    if b"\r" in raw:
-        return (filtered,)
-    crlf = raw.replace(b"\n", b"\r\n")
-    if crlf == raw or filtered not in (raw, crlf):
-        return (filtered,)
-    return (filtered, crlf if filtered == raw else raw)
-
-
-def pick_eol(variants: Sequence[bytes], current: bytes | None, *, prefer_lf: bool) -> bytes:
-    """Which of :func:`eol_variants` a file had: the line endings the file has now (most of
-    its lines; an agent keeps a file's line endings), else — deleted, or as many of each —
-    LF when ``prefer_lf`` (a Linux file system: WSL), else the first (git's conversion)."""
-    if len(variants) < 2:
-        return variants[0]
-    lf, crlf = sorted(variants[:2], key=lambda v: b"\r\n" in v)
-    if current is not None:
-        n_crlf = current.count(b"\r\n")
-        n_lf = current.count(b"\n") - n_crlf
-        if n_crlf != n_lf:
-            return crlf if n_crlf > n_lf else lf
-    return lf if prefer_lf else variants[0]
 
 
 def better(new: PreImageKind, old: PreImageKind) -> bool:

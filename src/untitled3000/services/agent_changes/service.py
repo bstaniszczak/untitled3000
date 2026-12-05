@@ -341,6 +341,8 @@ class AgentChanges:
         self._last_saved = 0
         self._spec: tuple[tuple[str, ...], GitIgnoreSpec] | None = None
         self._warned: set[str] = set()
+        # (file_key, digest) of pre-images whose last read failed (git error / time-out)
+        self._read_failed: set[tuple[str, str]] = set()
         self._writer = DaemonThreadPool(1, name="u3k-agent-changes")
 
     @classmethod
@@ -736,6 +738,7 @@ class AgentChanges:
         if pre.exists is not True or pre.digest is None:
             return None
         data: bytes | None = None
+        failed_key = (ac.file_key(path), pre.digest)
         try:
             if pre.where == "memory":
                 with self._lock:
@@ -769,26 +772,16 @@ class AgentChanges:
                         and entry[1] is not None
                         and entry[1] <= GIT_BLOB_LIMIT
                     ):
-                        data = await repo.show(pre.git_oid, pre.git_path, filters=True)
-                        if data is not None and _sha(data) != pre.digest:
-                            # resolved with the other line endings (``_checked_out``)
-                            raw = await repo.show(pre.git_oid, pre.git_path)
-                            if raw is not None:
-                                filtered = data
-                                data = next(
-                                    (
-                                        v
-                                        for v in ac.eol_variants(raw, filtered)
-                                        if _sha(v) == pre.digest
-                                    ),
-                                    filtered,
-                                )
+                        data = await self._show_checked_out(repo, pre.git_oid, pre.git_path)
         except GitException as e:
             log.info("agent changes: reading a git blob failed: %s", e)
+            self._read_failed.add(failed_key)
             return None
         except Exception:
             log.exception("agent changes: reading a pre-image failed")
+            self._read_failed.add(failed_key)
             return None
+        self._read_failed.discard(failed_key)
         if data is None or len(data) != pre.size:
             return None  # gone (pruned) or not what was recorded
         got = data
@@ -965,6 +958,12 @@ class AgentChanges:
             for e in st.entries
             if e.kind != "ignored" and not e.path.endswith("/") and e.submodule is None
         ]
+        # a staged rename / copy (``git mv a b``): the old path too — a rename deletes it
+        capture += [
+            e.orig_path
+            for e in st.entries
+            if e.orig_path and e.submodule is None and e.orig_path not in capture
+        ]
         # a wholly untracked folder is listed as "dir/": its files are captured too
         folders = [e.path for e in st.entries if e.kind == "untracked" and e.path.endswith("/")]
         for folder in folders:
@@ -1066,7 +1065,7 @@ class AgentChanges:
                 return _Blob("unknown", reason=ac.REASON_GIT_SUBMODULE)
             if entry[1] is None or entry[1] > GIT_BLOB_LIMIT:
                 return _Blob("unknown", reason=ac.REASON_TOO_BIG)
-            data = await repo.show(head, name, filters=True)
+            data = await self._show_checked_out(repo, head, name)
         except GitException as e:
             log.info("agent changes: git blob of %s: %s", rel, e)
             return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
@@ -1074,32 +1073,25 @@ class AgentChanges:
             return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
         return _Blob("found", name, data)
 
-    async def _checked_out(
-        self, repo: GitRepo, head: str, name: str, filtered: bytes, path: str
-    ) -> bytes:
-        """The bytes a clean working file had, given the blob with git's checkout
-        conversions (``filtered``). git calls a file clean whatever its line endings when
-        the conversion is only an end-of-line one (``core.autocrlf``, ``text=auto``) — and
-        the conversions of *this* git need not be those of the git that wrote the file (Git
-        for Windows reading a repository inside WSL makes CRLF of a Linux checkout's LF; an
-        editor on Windows saves LF files that ``autocrlf`` calls clean). So when the file's
-        line endings are in doubt the raw blob is read too and the variant with the line
-        endings of the file now is taken (``core.agent_changes.pick_eol``)."""
-        got = await self._io(lambda: _read_capped(path, GIT_BLOB_LIMIT))
-        current = got if isinstance(got, bytes) else None
-        wsl = is_wsl_path(path)
-        if b"\r\n" not in filtered and not (current is not None and b"\r\n" in current):
-            return filtered  # LF and nothing suggests CRLF
-        if b"\r\n" in filtered and current is None and not wsl:
-            return filtered  # gone: this git's conversion is the best guess
-        try:
-            raw = await repo.show(head, name)
-        except GitException as e:
-            log.info("agent changes: git blob of %s: %s", name, e)
-            return filtered
-        if raw is None:
-            return filtered
-        return ac.pick_eol(ac.eol_variants(raw, filtered), current, prefer_lf=wsl)
+    async def _show_checked_out(self, repo: GitRepo, head: str, name: str) -> bytes | None:
+        """The blob of ``name`` at ``head`` as the checkout's own git writes it
+        (``cat-file --filters``). A repository on a WSL path was checked out by the Linux git
+        of the distribution; when Git for Windows reads it (``git.wsl_mode`` "windows", or
+        the fallback) it converts like a Linux git: ``core.eol=lf`` and ``core.autocrlf`` =
+        the repository's own value, else false — the Windows system / global ``autocrlf``
+        does not apply; ``.gitattributes`` (``eol=crlf``, ``-text``, filters) still does.
+        Raises :class:`GitException`."""
+        config: dict[str, str] | None = None
+        runner = self._runner
+        if (
+            runner is not None
+            and is_wsl_path(repo.root)
+            and await runner.wsl_target(repo.root) is None
+        ):
+            local = await repo.git("config", "--local", "--get", "core.autocrlf", ok=(0, 1))
+            value = local.stdout.decode("utf-8", "replace").strip() if local.returncode == 0 else ""
+            config = {"core.eol": "lf", "core.autocrlf": value or "false"}
+        return await repo.show(head, name, filters=True, config=config)
 
     # ------------------------------------------------------------------ resolving
 
@@ -1123,7 +1115,7 @@ class AgentChanges:
                     if blob.state == "absent":
                         return PreImage.absent("git_blob")
                     if blob.state == "found" and blob.data is not None:
-                        got = await self._checked_out(repo, git.head, blob.name, blob.data, path)
+                        got = blob.data
                         digest = await self._io(lambda: _sha(got))
                         return PreImage(
                             "git_blob",
@@ -1558,6 +1550,14 @@ class AgentChanges:
         gone. Never use it to revert: :meth:`revert_plan` tells these cases apart and checks
         that the file is still what was listed."""
         return await self._image_bytes(change.checkpoint_id, change.pre_image, change.path)
+
+    def read_failed(self, change: Change) -> bool:
+        """The last read of ``change``'s pre-image failed (a git error or time-out, an
+        exception) rather than finding its bytes gone: worth another try (any thread)."""
+        digest = change.pre_image.digest
+        if digest is None:
+            return False
+        return (ac.file_key(change.path), digest) in self._read_failed
 
     async def target_bytes(self, change: Change) -> bytes | None:
         """The bytes of ``change.target`` (a range's end); None as for
