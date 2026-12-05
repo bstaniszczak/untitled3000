@@ -441,3 +441,57 @@ def test_a_failed_search_is_retried_soon_and_a_new_exclude_searches_again(
         assert len(calls) == 3 and calls[-1] == ("build/",)
 
     run(go())
+
+
+def test_a_git_pre_image_of_another_commit_is_not_read(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    from dataclasses import replace
+
+    par = init_repo(proj / "parcels")
+    write(par / "a.txt", "A\n")
+    first = commit_all(par, "first")
+    write(par / "b.txt", "B\n")  # a.txt is the same in both commits
+    commit_all(par, "second")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(par / "a.txt", "A2\n")
+        e.svc.note_changed(proj, par / "a.txt")
+        (c,) = await e.svc.changes(cp)
+        assert c.pre_image.where == "git" and c.pre_image.git_oid != first
+        assert await e.svc.pre_image_bytes(c) == b"A\n"
+        # the same bytes at another commit: not the facts' commit, never read
+        other = replace(c, pre_image=replace(c.pre_image, git_oid=first))
+        assert await e.svc.pre_image_bytes(other) is None
+        assert (await e.svc.revert_plan(other, b"A2\n")).action == "none"
+
+    run(go())
+
+
+def test_sibling_repositories_with_a_common_prefix(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    par = init_repo(proj / "par")
+    write(par / "a.txt", "PAR\n")
+    commit_all(par, "par")
+    parcels = init_repo(proj / "parcels")
+    write(parcels / "a.txt", "PARCELS\n")
+    commit_all(parcels, "parcels")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(par / "a.txt", "x\n")
+        write(parcels / "a.txt", "y\n")
+        write(parcels / "new.txt", "n\n")
+        e.svc.note_changed(proj, par / "a.txt", parcels / "a.txt", parcels / "new.txt")
+        ch = {
+            Path(c.path).parent.name + "/" + Path(c.path).name: c for c in await e.svc.changes(cp)
+        }
+        assert await e.svc.pre_image_bytes(ch["par/a.txt"]) == b"PAR\n"
+        assert await e.svc.pre_image_bytes(ch["parcels/a.txt"]) == b"PARCELS\n"
+        assert ch["parcels/new.txt"].kind == "added"
+
+    run(go())
