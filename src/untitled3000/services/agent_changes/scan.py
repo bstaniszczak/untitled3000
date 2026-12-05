@@ -144,7 +144,7 @@ async def run_capped(
 _HARMLESS = (b"Permission denied", b"No such file or directory")
 
 
-def _harmless(stderr: bytes) -> bool:
+def harmless(stderr: bytes) -> bool:
     """``find`` exited 1 only for :data:`_HARMLESS` reasons."""
     lines = [ln for ln in stderr.splitlines() if ln.strip()]
     return all(any(m in ln for m in _HARMLESS) for ln in lines)
@@ -270,7 +270,7 @@ async def find_in_wsl(
         or got.returncode not in (0, 1)
         # 1: usable when it ran (its clock line came) and only met unreadable folders or
         # files removed meanwhile; else e.g. a find without -printf
-        or (got.returncode == 1 and (out.remote_ns is None or not _harmless(got.stderr)))
+        or (got.returncode == 1 and (out.remote_ns is None or not harmless(got.stderr)))
     ):
         msg = got.stderr.decode("utf-8", "replace").strip().splitlines()
         log.info(

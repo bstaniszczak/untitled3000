@@ -105,6 +105,24 @@ def prune_names(patterns: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ..
     return tuple(names), tuple(d for d in dirs if d not in names)
 
 
+def _prune_expr(names: Sequence[str], dirs: Sequence[str], paths: Sequence[str]) -> list[str]:
+    """``( -name n -o … -o ( -type d ( -name d … ) ) -o -path */p … ) -prune``: the names
+    (+ :data:`~untitled3000.core.ignore.BUILTIN_IGNORES`), folder names and paths ``find``
+    does not look into."""
+    every = list(dict.fromkeys([*BUILTIN_IGNORES, *names]))
+    prune: list[str] = []
+    for n in every:
+        prune += [*(["-o"] if prune else []), "-name", n]
+    if dirs:
+        inner: list[str] = []
+        for d in dirs:
+            inner += [*(["-o"] if inner else []), "-name", d]
+        prune += ["-o", "(", "-type", "d", "(", *inner, ")", ")"]
+    for p in paths:
+        prune += ["-o", "-path", "*/" + p.strip("/")]
+    return ["(", *prune, ")", "-prune"]
+
+
 def find_args(
     minutes: int,
     names: Sequence[str] = (),
@@ -116,18 +134,7 @@ def find_args(
     (``names`` + :data:`~untitled3000.core.ignore.BUILTIN_IGNORES`), folder (``dirs``) or
     relative path at any depth (``paths``, e.g. ``.untitled/local``); printed as
     :data:`FIND_FORMAT`."""
-    every = list(dict.fromkeys([*BUILTIN_IGNORES, *names]))
-    prune: list[str] = []
-    for n in every:
-        prune += [*(["-o"] if prune else []), "-name", n]
-    if dirs:
-        inner: list[str] = []
-        for d in dirs:
-            inner += [*(["-o"] if inner else []), "-name", d]
-        prune += [*(["-o"] if prune else []), "(", "-type", "d", "(", *inner, ")", ")"]
-    for p in paths:
-        prune += [*(["-o"] if prune else []), "-path", "*/" + p.strip("/")]
-    head = ["(", *prune, ")", "-prune", "-o"] if prune else []
+    head = [*_prune_expr(names, dirs, paths), "-o"]
     return [
         ".",
         # global options first: stay on the project's file system (a mount point inside
