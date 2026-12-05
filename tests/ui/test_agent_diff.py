@@ -12,6 +12,7 @@ import pytest
 
 from untitled3000.core.agent_changes import (
     REASON_GONE,
+    REASON_READ_FAILED,
     Change,
     ChangeSet,
     Checkpoint,
@@ -143,6 +144,22 @@ def test_a_pre_image_whose_bytes_are_gone_is_not_shown_as_a_new_file(
     assert REASON_GONE in loaded.detail
     built = build(loaded, ignore_whitespace=ignore_whitespace, max_lines=10_000, word_diff=False)
     assert built.doc.rows == ()
+
+
+def test_diff_as_text_of_a_missing_pre_image_says_so(tmp_path: Path) -> None:
+    src, store = _source(tmp_path, OLD.encode(), NEW.encode())
+    store.pre = None
+    store._change = lambda: Change(  # type: ignore[method-assign]
+        str(store.path),
+        "modified",
+        PreImage("disk", True, "0" * 64, 10, "history", snapshot_id="_noproject:15"),
+        "cp-1-0123456789ab",
+    )
+    assert _run(src.patch_text()) == f"Not compared: {REASON_GONE}.\n"
+    # a read that failed (git time-out) is not "gone": try again
+    store.read_failed = lambda _c: True  # type: ignore[attr-defined]
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    assert loaded.file["unavailable"] == f"Not compared: {REASON_READ_FAILED}."
 
 
 def test_an_added_file_still_shows_its_lines(tmp_path: Path) -> None:

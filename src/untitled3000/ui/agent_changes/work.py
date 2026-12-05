@@ -67,12 +67,22 @@ async def read(path: Path) -> bytes | None:
 
 
 # -- listing ---------------------------------------------------------------------------------
+def read_failed(store: Any, change: Change) -> bool:
+    """``store.read_failed(change)`` (``AgentChanges``): the last read of the pre-image
+    failed rather than finding it gone; False for a store without it."""
+    fn = getattr(store, "read_failed", None)
+    try:
+        return bool(fn(change)) if callable(fn) else False
+    except Exception:
+        return False
+
+
 async def _counts(
     store: AgentChanges, change: Change, fallback: str
 ) -> tuple[tuple[int, int] | None, str]:
     """``(+/- line counts or None, ar.before_missing)`` of one listed change."""
     before = await store.pre_image_bytes(change)
-    missing = ar.before_missing(change, before)
+    missing = ar.before_missing(change, before, read_failed=read_failed(store, change))
     if missing:
         return None, missing  # nothing to count against
     now = await read(Path(change.path))

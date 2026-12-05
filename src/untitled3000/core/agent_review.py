@@ -21,6 +21,7 @@ from untitled3000.core import history_ui
 from untitled3000.core.agent_changes import (
     MAX_FILES,
     REASON_GONE,
+    REASON_READ_FAILED,
     REASON_UNKNOWN,
     Change,
     Checkpoint,
@@ -209,17 +210,21 @@ class FileRow:
         }
 
 
-def before_missing(change: Change, before: bytes | None) -> str:
+def before_missing(change: Change, before: bytes | None, *, read_failed: bool = False) -> str:
     """Why the content of ``change``'s file before the change cannot be shown — "" when it
     can: its bytes were read (``before``, from ``AgentChanges.pre_image_bytes``) or the file
     did not exist (an added file: the empty left side is the truth). Otherwise the left side
     is *missing*: unknown (no source), or recorded but unreadable now — a pruned local
     history version, memory lost at a restart, a snapshot id that no longer resolves (old
     checkpoints of 0.8.0 carry ``_noproject:…`` ids), a git object that is gone. The diff then
-    shows this reason instead of the whole file as added, and nothing is revertible."""
+    shows this reason instead of the whole file as added, and nothing is revertible.
+    ``read_failed`` (``AgentChanges.read_failed``): the read failed (git error / time-out),
+    the bytes may well be there — said so, not "no longer available"."""
     pre = change.pre_image
     if before is not None or pre.exists is False:
         return ""
+    if read_failed:
+        return REASON_READ_FAILED
     if pre.reason:
         return pre.reason
     return REASON_UNKNOWN if pre.kind == "unknown" else REASON_GONE
@@ -389,7 +394,7 @@ class PaneModel:
     root: str | None = None
     enabled: bool = True
     checkpoints: list[Checkpoint] = field(default_factory=lambda: [])
-    selected_cp: str | None = None  # None: the newest
+    selected_cp: str | None = None  # None: default_checkpoint (the last prompt / manual)
     rows: list[FileRow] = field(default_factory=lambda: [])
     truncated: bool = False
     scan_incomplete: bool = False  # an unwatched project's scan stopped early

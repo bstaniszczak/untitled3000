@@ -33,6 +33,7 @@ from untitled3000.core.gitdiff import FileDiff
 from untitled3000.core.hunk_restore import STALE, restore_rows, unified_text
 from untitled3000.core.paths import path_key
 from untitled3000.core.textfile import TextFormat
+from untitled3000.ui.agent_changes import work
 from untitled3000.ui.diffview.sources import BufferEdit, Loaded, _read, caps
 
 if TYPE_CHECKING:
@@ -134,7 +135,9 @@ class AgentDiff:
         else:
             old = None
             # unknown / gone: not "did not exist" (load shows no rows, only the reason)
-            self.note = ar.before_missing(change, before)
+            self.note = ar.before_missing(
+                change, before, read_failed=work.read_failed(self.store, change)
+            )
         # both sides decode and encode back to the same bytes: a per-hunk accept can build
         # an exact baseline (a lossy or unrepresentable text cannot)
         self.exact = _round_trips(before, old, fmt) and (
@@ -175,6 +178,8 @@ class AgentDiff:
 
     async def patch_text(self) -> str:
         old, new, _fmt, _change = await self._texts()
+        if self.note:  # the left side is missing: never the whole file as added
+            return f"Not compared: {self.note}.\n"
         when = history_ui.short_time(self.checkpoint.time_ms)
         return await asyncio.to_thread(
             lambda: unified_text(
