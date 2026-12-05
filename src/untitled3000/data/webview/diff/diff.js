@@ -1426,7 +1426,9 @@
   function renderHead() {
     var h = "";
     var f = S.file;
-    if (f.binary) {
+    if (typeof f.unavailable === "string" && f.unavailable) {
+      h += '<div class="notice">' + esc(f.unavailable) + "</div>";
+    } else if (f.binary) {
       var sizes = "";
       if (f.oldSize != null || f.newSize != null) {
         sizes = " (" + (f.oldSize != null ? fmtSize(f.oldSize) : "\u2014") + " \u2192 " + (f.newSize != null ? fmtSize(f.newSize) : "\u2014") + ")";

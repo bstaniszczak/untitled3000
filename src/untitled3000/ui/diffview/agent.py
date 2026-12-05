@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from untitled3000.core import agent_review as ar
 from untitled3000.core import history_ui
@@ -133,8 +133,8 @@ class AgentDiff:
             old = ar.decode(before, fmt)
         else:
             old = None
-            if change.pre_image.exists is not False:  # unknown / gone: not "did not exist"
-                self.note = change.pre_image.reason or "the content before the change is unknown"
+            # unknown / gone: not "did not exist" (load shows no rows, only the reason)
+            self.note = ar.before_missing(change, before)
         # both sides decode and encode back to the same bytes: a per-hunk accept can build
         # an exact baseline (a lossy or unrepresentable text cannot)
         self.exact = _round_trips(before, old, fmt) and (
@@ -148,7 +148,16 @@ class AgentDiff:
         old, new, _fmt, change = await self._texts()
         exact = change is not None and (change.pre_image.exists is False or old is not None)
         status = STATUS.get(change.kind, "M") if change is not None else "M"
-        facts = {"path": self.path, "oldPath": None, "status": status, "binary": False}
+        facts: dict[str, Any] = {
+            "path": self.path,
+            "oldPath": None,
+            "status": status,
+            "binary": False,
+        }
+        if self.note:
+            # the left side is missing: no rows (never the whole file as added), the reason
+            # in the page's head (``build``, diff.js ``renderHead``)
+            facts["unavailable"] = f"Not compared: {self.note}."
         return Loaded(
             old,
             new,

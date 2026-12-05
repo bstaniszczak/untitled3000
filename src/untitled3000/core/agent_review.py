@@ -18,7 +18,13 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core import history_ui
-from untitled3000.core.agent_changes import MAX_FILES, Change, Checkpoint
+from untitled3000.core.agent_changes import (
+    MAX_FILES,
+    REASON_GONE,
+    REASON_UNKNOWN,
+    Change,
+    Checkpoint,
+)
 from untitled3000.core.diffdoc import DiffDocument
 from untitled3000.core.hunk_restore import change_rows_in, restore_rows
 from untitled3000.core.paths import path_key
@@ -203,7 +209,27 @@ class FileRow:
         }
 
 
-def row_for(change: Change, root: str | None, counts: tuple[int, int] | None) -> FileRow:
+def before_missing(change: Change, before: bytes | None) -> str:
+    """Why the content of ``change``'s file before the change cannot be shown — "" when it
+    can: its bytes were read (``before``, from ``AgentChanges.pre_image_bytes``) or the file
+    did not exist (an added file: the empty left side is the truth). Otherwise the left side
+    is *missing*: unknown (no source), or recorded but unreadable now — a pruned local
+    history version, memory lost at a restart, a snapshot id that no longer resolves (old
+    checkpoints of 0.8.0 carry ``_noproject:…`` ids), a git object that is gone. The diff then
+    shows this reason instead of the whole file as added, and nothing is revertible."""
+    pre = change.pre_image
+    if before is not None or pre.exists is False:
+        return ""
+    if pre.reason:
+        return pre.reason
+    return REASON_UNKNOWN if pre.kind == "unknown" else REASON_GONE
+
+
+def row_for(
+    change: Change, root: str | None, counts: tuple[int, int] | None, missing: str = ""
+) -> FileRow:
+    """The pane's row of ``change``; ``missing``: :func:`before_missing` when known (the
+    row then offers no revert and says why)."""
     pre = change.pre_image
     return FileRow(
         change.path,
@@ -211,8 +237,8 @@ def row_for(change: Change, root: str | None, counts: tuple[int, int] | None) ->
         change.kind,
         counts[0] if counts else None,
         counts[1] if counts else None,
-        change.revertible,
-        pre.reason,
+        change.revertible and not missing,
+        missing or pre.reason,
     )
 
 

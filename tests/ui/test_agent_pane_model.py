@@ -11,7 +11,9 @@ from typing import Any
 
 from untitled3000.core import agent_review as ar
 from untitled3000.core.agent_changes import (
+    REASON_GONE,
     REASON_STALE,
+    REASON_UNKNOWN,
     Change,
     ChangeSet,
     Checkpoint,
@@ -127,6 +129,7 @@ class Store:
         self.accepted: list[tuple[str, bytes | None]] = []
         self.planned_with: list[bytes | None] = []
         self.change: Change | None = None
+        self.pre: bytes | None = b"a\nb\n"
 
     async def accept(self, cp: Any, path: str, data: bytes | None, **_kw: Any) -> bool:
         self.accepted.append((path, data))
@@ -144,7 +147,7 @@ class Store:
         return ChangeSet(cp, changes=(self.change,))
 
     async def pre_image_bytes(self, change: Change) -> bytes | None:
-        return b"a\nb\n"
+        return self.pre
 
 
 def test_accept_files_takes_only_what_was_listed(tmp_path: Path) -> None:
@@ -266,6 +269,31 @@ def test_apply_on_disk_restores_a_deleted_file_and_trashes_an_added_one(
     )
     assert asyncio.run(work.apply_on_disk(d, History())) is None
     assert trashed == [new] and not new.exists()
+
+
+def test_before_missing_says_why_and_takes_the_revert() -> None:
+    gone = _change("/p/a.py", pre=_pre(True))  # a history pre-image, its bytes unreadable
+    assert ar.before_missing(gone, None) == REASON_GONE
+    assert ar.before_missing(gone, b"x") == ""
+    assert ar.before_missing(_change("/p/n.py", "added", _pre(False)), None) == ""
+    assert ar.before_missing(_change("/p/u.py", pre=_pre(None)), None) == REASON_UNKNOWN
+    assert ar.before_missing(_change("/p/u.py", pre=_pre(None, reason="why")), None) == "why"
+    row = ar.row_for(gone, "/p", None, ar.before_missing(gone, None))
+    assert not row.revertible and row.why == REASON_GONE
+    assert row.wire()["state"] == f"no revert: {REASON_GONE}"
+
+
+def test_list_rows_marks_a_pre_image_that_cannot_be_read(tmp_path: Path) -> None:
+    """A checkpoint of 0.8.0 whose snapshot id (``_noproject:15``) never resolves: listed,
+    no counts, no revert, the reason shown — never counted as a whole new file."""
+    f = tmp_path / "a.txt"
+    f.write_bytes(b"a\nB\nc\n")
+    store = Store()
+    store.change = _change(f)  # type: ignore[attr-defined]
+    store.pre = None
+    _cps, _cs, rows = asyncio.run(work.list_rows(store, tmp_path, None, "utf-8"))  # type: ignore[arg-type]
+    assert (rows[0].added, rows[0].removed, rows[0].revertible) == (None, None, False)
+    assert rows[0].why == REASON_GONE
 
 
 def test_list_rows_counts_lines(tmp_path: Path) -> None:

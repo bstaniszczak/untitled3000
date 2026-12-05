@@ -168,7 +168,12 @@ def build(
     """The document of ``loaded`` and its wire form (pure; runs off the GUI thread)."""
     caps = dict(loaded.caps)
     fd = loaded.fd
-    if loaded.file.get("binary") or (fd is not None and fd.binary):
+    if (
+        loaded.file.get("binary")
+        or loaded.file.get("unavailable")
+        or (fd is not None and fd.binary)
+    ):
+        # binary, or one side cannot be read (the page says why: ``file.unavailable``)
         doc = DiffDocument((), (), (), True)
     elif ignore_whitespace and not loaded.patch_only and (fd is not None or loaded.computed):
         doc = rules.without_staging(
