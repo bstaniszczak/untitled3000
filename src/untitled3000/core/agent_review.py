@@ -371,6 +371,17 @@ def revert_summary(
     return "Agent changes: " + (", ".join(parts) if parts else "nothing to revert")
 
 
+def default_checkpoint(checkpoints: Sequence[Checkpoint]) -> Checkpoint | None:
+    """The checkpoint the pane lists since when none is chosen (``checkpoints`` newest
+    first): the newest one that starts an exchange — a prompt's or a manual one — so after a
+    turn the list shows that turn's changes (the newest, a ``turn_end`` checkpoint, has an
+    empty range then); else the newest."""
+    return next(
+        (cp for cp in checkpoints if cp.origin != "turn_end"),
+        checkpoints[0] if checkpoints else None,
+    )
+
+
 @dataclass
 class PaneModel:
     """The state the "Agent changes" pane shows (one project)."""
@@ -390,11 +401,12 @@ class PaneModel:
 
     @property
     def checkpoint(self) -> Checkpoint | None:
-        """The checkpoint the list is "since" (the chosen one, else the newest)."""
+        """The checkpoint the list is "since" (the chosen one, else
+        :func:`default_checkpoint`)."""
         for cp in self.checkpoints:
             if cp.id == self.selected_cp:
                 return cp
-        return self.checkpoints[0] if self.checkpoints else None
+        return default_checkpoint(self.checkpoints)
 
     def set_checkpoints(self, cps: Sequence[Checkpoint], *, follow_newest: bool = False) -> None:
         """Newest first. The choice stays while it exists; ``follow_newest``: back to the

@@ -271,6 +271,31 @@ def test_apply_on_disk_restores_a_deleted_file_and_trashes_an_added_one(
     assert trashed == [new] and not new.exists()
 
 
+def test_default_checkpoint_is_the_start_of_the_last_exchange(tmp_path: Path) -> None:
+    """After a turn the newest checkpoint is its turn_end one (nothing changed since): by
+    default the pane lists since the prompt before it — the turn's changes."""
+    end = Checkpoint("cp-1764800002000-0123456789ab", 1_764_800_002_000, "/p", "", "turn_end")
+    assert ar.default_checkpoint([end, CP]) == CP
+    assert ar.default_checkpoint([end, CP2, CP]) == CP2  # a manual one starts one too
+    assert ar.default_checkpoint([end]) == end
+    assert ar.default_checkpoint([]) is None
+    m = ar.PaneModel(root="/p")
+    m.set_checkpoints([end, CP])
+    assert m.checkpoint == CP and m.wire()["checkpoint"] == CP.id
+    m.selected_cp = end.id
+    m.set_checkpoints([end, CP])
+    assert m.checkpoint == end  # a choice stays
+    store = Store()
+    store.change = _change(tmp_path / "a.txt")
+    store.checkpoints = lambda _root: _async([end, CP])  # type: ignore[method-assign]
+    _cps, cs, _rows = asyncio.run(work.list_rows(store, tmp_path, None, "utf-8"))  # type: ignore[arg-type]
+    assert cs is not None and cs.checkpoint == CP  # the list and the model agree
+
+
+async def _async(v: Any) -> Any:
+    return v
+
+
 def test_before_missing_says_why_and_takes_the_revert() -> None:
     gone = _change("/p/a.py", pre=_pre(True))  # a history pre-image, its bytes unreadable
     assert ar.before_missing(gone, None) == REASON_GONE

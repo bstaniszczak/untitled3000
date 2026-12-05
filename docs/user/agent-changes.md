@@ -31,7 +31,9 @@ file watching off; the pane and your own checkpoints keep working.
 
 *Agent: Show Changes* (Claude menu → *Agent Changes*, View menu → *Agent Changes*) shows the
 pane at the bottom. On top: **Since** — the checkpoint the list starts from, newest first
-(time, why it was taken, the start of the prompt). Each row: the file, *added* / *modified*
+(time, why it was taken, the start of the prompt); until you pick one it is the last
+"before a prompt" (or manual) checkpoint, so after Claude Code's turn the list shows what
+that turn changed. Each row: the file, *added* / *modified*
 / *deleted*, lines added / removed, and — when a revert is not possible — why.
 
 - **Enter** or a **double click** opens the file's diff tab (`DIFF: name (agent 14:02)`).

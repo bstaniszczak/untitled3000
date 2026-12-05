@@ -527,7 +527,10 @@ step in the tab, not saved (a file that is not open is opened first). The ids ar
 `PaneSpec("agent_changes", "Agent changes", "bottom", (700, 260), visible=False)`; a web page
 (`data/webview/diff/agent_changes.html` / `.js` / `.css`, reusing `diff.css` and the Edit
 Preview pane's `edit_preview.css`). `AgentReview` keeps an `agent_review.PaneModel`
-(checkpoints, chosen checkpoint — newest by default, rows, notes, failures, busy) and sends
+(checkpoints, chosen checkpoint — by default `default_checkpoint`: the newest `prompt` /
+`manual` one, so after a turn the list shows that turn's changes rather than the empty
+range of its `turn_end` checkpoint; `work.list_rows` uses the same — rows, notes, failures,
+busy) and sends
 `model.wire()`; page messages are validated by `parse_command` (paths must be listed rows,
 actions from `ACTIONS`). Refresh: debounced (0.4 s), on the runtime (`work.list_rows`:
 `checkpoints`, `changes`, +/- counts for the first 200 files ≤ 2 MiB), nothing while the

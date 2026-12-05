@@ -66,7 +66,9 @@ minor versions may still change settings, commands and the plugin API.
   And a file whose old content cannot be read any more (pruned history, a restart without
   local history, checkpoints of 0.8.0 with `_noproject:…` versions) no longer shows the
   whole file as added in its diff: the diff says the old content is not available, and
-  the pane offers no revert for it.
+  the pane offers no revert for it. Until another checkpoint is picked, the pane now lists
+  the changes since the last prompt — after a turn, that turn's changes — instead of the
+  always-empty range since the turn's end.
 - **Agent changes in WSL and network projects.** The Agent changes pane said "No files
   changed since this checkpoint" for every project on a WSL or network path (and with
   `files.watch.force_polling`): it learns of changed files from file events, and those folders

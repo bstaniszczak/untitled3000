@@ -91,11 +91,12 @@ async def _counts(
 async def list_rows(
     store: AgentChanges, root: Path, chosen: str | None, fallback: str
 ) -> tuple[list[Checkpoint], ChangeSet | None, list[ar.FileRow]]:
-    """The project's checkpoints (newest first), the changes since ``chosen`` (else the
-    newest) and the pane's rows. The first :data:`COUNT_FILES` rows get +/- counts and say
-    when the content before the change cannot be read (``ar.before_missing``: no revert)."""
+    """The project's checkpoints (newest first), the changes since ``chosen`` (else
+    ``ar.default_checkpoint``: the newest prompt / manual one) and the pane's rows. The
+    first :data:`COUNT_FILES` rows get +/- counts and say when the content before the
+    change cannot be read (``ar.before_missing``: no revert)."""
     cps = await store.checkpoints(root)
-    cp = next((c for c in cps if c.id == chosen), cps[0] if cps else None)
+    cp = next((c for c in cps if c.id == chosen), ar.default_checkpoint(cps))
     if cp is None:
         return cps, None, []
     cs = await store.changes(cp)
