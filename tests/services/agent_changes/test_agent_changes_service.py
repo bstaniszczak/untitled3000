@@ -19,6 +19,7 @@ from untitled3000.core.paths import normalize_path
 from untitled3000.platform import IS_WINDOWS
 from untitled3000.services.agent_changes import AgentChanges, agent_changes_dir
 from untitled3000.services.agent_changes import service as svc_mod
+from untitled3000.services.agent_changes.repos import RepoScan
 from untitled3000.services.git import GitRunner
 from untitled3000.services.local_history import LocalHistory
 
@@ -50,8 +51,10 @@ class Env:
         path_class: Callable[[object], Any] = local,
         max_files: int = ac.MAX_FILES,
         is_redirected: Callable[[str | Any], bool] | None = None,
+        **extra: Any,
     ) -> None:
         self.tmp, self.proj = tmp, proj
+        self._extra = extra
         self.limits = HistoryLimits(enabled=enabled)
         self.keep = keep
         self._git = git
@@ -79,6 +82,7 @@ class Env:
             keep=lambda: self.keep,
             max_files=self._max_files,
             **kw,
+            **self._extra,
         )
 
     @property
@@ -406,6 +410,7 @@ def test_git_pre_images(tmp_path: Path, proj: Path, git_env: None) -> None:
     doc = json.loads(next(e.project_dir.glob("cp-*.json")).read_text(encoding="utf-8"))
     assert doc["git"]["complete"] and len(doc["git"]["head"]) == 40
     assert {"dirty.txt", "untracked.txt", "app.log"} <= set(doc["git"]["dirty"])
+    assert "nested_git" not in doc  # one repository: the format is unchanged
 
 
 @pytest.mark.skipif(not IS_WINDOWS, reason="a case-insensitive file system")
@@ -790,9 +795,7 @@ def test_notes_from_another_thread(env: Env, proj: Path) -> None:
 # ------------------------------------------------------------------ git: never a false "absent"
 
 
-def test_a_file_in_a_clean_submodule_is_unknown_not_new(
-    tmp_path: Path, proj: Path, git_env: None
-) -> None:
+def _with_submodule(proj: Path) -> Path:
     init_repo(proj)
     write(proj / "top.txt", "T\n")
     sub = init_repo(proj / "vendor")
@@ -800,7 +803,37 @@ def test_a_file_in_a_clean_submodule_is_unknown_not_new(
     commit_all(sub, "sub")
     sh(proj, "add", "top.txt", "vendor")  # vendor becomes a gitlink
     sh(proj, "commit", "-q", "-m", "with a submodule")
+    return sub
+
+
+def test_a_file_in_a_clean_submodule_uses_the_submodule_s_facts(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    sub = _with_submodule(proj)
     e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(sub / "x.c", "int y;\n")
+        e.svc.note_changed(proj, sub / "x.c")
+        (c,) = await e.svc.changes(cp)
+        # the innermost repository vouches: its own commit, not the outer gitlink
+        assert c.kind == "modified" and c.pre_image.kind == "git_blob"
+        assert c.pre_image.git_path == "x.c"
+        assert await e.svc.pre_image_bytes(c) == b"int x;\n"
+
+    run(go())
+
+
+async def _no_repos(_root: str, _patterns: Any) -> RepoScan:
+    return RepoScan((), True, "walk")
+
+
+def test_a_file_in_an_undiscovered_submodule_is_unknown_not_new(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    sub = _with_submodule(proj)
+    e = Env(tmp_path, proj, git=True, find_repos=_no_repos)  # e.g. deeper than the search
 
     async def go() -> None:
         cp = await e.svc.new_checkpoint(proj)

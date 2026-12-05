@@ -67,6 +67,18 @@ minor versions may still change settings, commands and the plugin API.
   WSL clock does not hide changes), elsewhere it walks the folder within a time and size
   bound; when a search stops early the pane says the list may be incomplete. Watched
   projects behave as before.
+- **Agent changes in a folder of several repositories.** In a project folder that is no git
+  repository but holds some (e.g. `parcels/.git`, `util/.git`), only files with a local
+  history version had a diff; the others said "the content before the change is unknown", a
+  new file showed as *modified* and a deleted one was not listed. A checkpoint now also
+  records `git status` of every repository found inside the project (at most 3 folders deep
+  and 32 repositories; in WSL the search runs inside the distribution; the list is reused for
+  a minute), and each file is compared with the innermost repository holding it: changed,
+  new and deleted files get their old side and can be reverted. A submodule found this way
+  now uses its own commit instead of being "unknown". A repository whose status cannot be
+  had in time vouches for nothing (never the outer one). **Checkpoint file format**: still
+  `version` 1, with a new optional `nested_git` list (written only when there are nested
+  repositories); a build that does not know it ignores it and reads `git` as before.
 - **Local history of projects on WSL / network paths.** Listing a file's local history
   took several seconds (every time) for a project opened through a WSL or network path
   (`\\wsl.localhost\...`, `\\server\share\...`), and such projects got an empty `index.db`

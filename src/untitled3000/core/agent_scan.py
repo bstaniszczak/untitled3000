@@ -105,6 +105,83 @@ def prune_names(patterns: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ..
     return tuple(names), tuple(d for d in dirs if d not in names)
 
 
+def _prune_expr(names: Sequence[str], dirs: Sequence[str], paths: Sequence[str]) -> list[str]:
+    """``( -name n -o … -o ( -type d ( -name d … ) ) -o -path */p … ) -prune``: the names
+    (+ :data:`~untitled3000.core.ignore.BUILTIN_IGNORES`), folder names and paths ``find``
+    does not look into."""
+    every = list(dict.fromkeys([*BUILTIN_IGNORES, *names]))
+    prune: list[str] = []
+    for n in every:
+        prune += [*(["-o"] if prune else []), "-name", n]
+    if dirs:
+        inner: list[str] = []
+        for d in dirs:
+            inner += [*(["-o"] if inner else []), "-name", d]
+        prune += ["-o", "(", "-type", "d", "(", *inner, ")", ")"]
+    for p in paths:
+        prune += ["-o", "-path", "*/" + p.strip("/")]
+    return ["(", *prune, ")", "-prune"]
+
+
+#: folders below a project root looked into for nested repositories (``a/b/c/.git``)
+REPO_DEPTH = 3
+
+
+def repo_find_args(
+    depth: int = REPO_DEPTH,
+    names: Sequence[str] = (),
+    dirs: Sequence[str] = (),
+    paths: Sequence[str] = BUILTIN_PATHS,
+) -> list[str]:
+    """The arguments of ``find`` (after the program name), run in the project folder, that
+    print — NUL-terminated — every folder at most ``depth`` levels below it holding a
+    ``.git`` (a folder, or the file of a submodule / linked worktree); ``.`` is the project's
+    own. A ``.git`` folder is never entered; the pruned names, folders and paths are those
+    of :func:`find_args`; mount points are not crossed."""
+    return [
+        ".",
+        "-xdev",
+        "-ignore_readdir_race",
+        "-maxdepth",
+        str(max(0, depth) + 1),
+        "-name",
+        ".git",
+        "-prune",
+        "-printf",
+        "%h\\0",
+        "-o",
+        *_prune_expr(names, dirs, paths),
+    ]
+
+
+def parse_repo_find(data: bytes, *, cut: bool = False) -> tuple[list[str], int]:
+    """The output of :func:`repo_find_args`: the repositories' folders relative to the
+    project (sorted, ``/`` separators; the project's own ``.`` left out) and how many names
+    were skipped (no UTF-8, or not reachable from Windows: :func:`usable_rel`). ``cut``: the
+    output was cut short — the last record may be partial and is dropped."""
+    records = data.split(b"\0")
+    tail = records.pop()
+    if tail and not cut:
+        records.append(tail)
+    found: set[str] = set()
+    skipped = 0
+    for raw in records:
+        try:
+            rel = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            skipped += 1
+            continue
+        rel = rel.rpartition("\n")[2] if not rel.startswith(".") else rel  # a warning line
+        if rel in (".", ""):
+            continue
+        rel = rel.removeprefix("./")
+        if not usable_rel(rel):
+            skipped += 1
+            continue
+        found.add(rel)
+    return sorted(found), skipped
+
+
 def find_args(
     minutes: int,
     names: Sequence[str] = (),
@@ -116,18 +193,7 @@ def find_args(
     (``names`` + :data:`~untitled3000.core.ignore.BUILTIN_IGNORES`), folder (``dirs``) or
     relative path at any depth (``paths``, e.g. ``.untitled/local``); printed as
     :data:`FIND_FORMAT`."""
-    every = list(dict.fromkeys([*BUILTIN_IGNORES, *names]))
-    prune: list[str] = []
-    for n in every:
-        prune += [*(["-o"] if prune else []), "-name", n]
-    if dirs:
-        inner: list[str] = []
-        for d in dirs:
-            inner += [*(["-o"] if inner else []), "-name", d]
-        prune += [*(["-o"] if prune else []), "(", "-type", "d", "(", *inner, ")", ")"]
-    for p in paths:
-        prune += [*(["-o"] if prune else []), "-path", "*/" + p.strip("/")]
-    head = ["(", *prune, ")", "-prune", "-o"] if prune else []
+    head = [*_prune_expr(names, dirs, paths), "-o"]
     return [
         ".",
         # global options first: stay on the project's file system (a mount point inside

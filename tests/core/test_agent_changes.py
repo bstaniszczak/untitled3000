@@ -270,6 +270,76 @@ def test_from_doc_rejects_bad_values(root: str, change: str) -> None:
     assert ac.from_doc(_broken(doc, change), root, max_files=2 if "* 3" in change else 5) is None
 
 
+def nested_sample(root: str, outer: bool = False) -> ac.CheckpointData:
+    data = sample(root)
+    if not outer:
+        data.git = None  # the project folder is no repository
+    data.nested = (
+        ac.GitFacts(f(root, "parcels"), "d" * 40, ("new.txt",), True),
+        ac.GitFacts(f(root, "util"), None, (), False),  # its status failed
+    )
+    return data
+
+
+def test_nested_facts_round_trip_and_old_documents(root: str) -> None:
+    for outer in (False, True):
+        data = nested_sample(root, outer)
+        doc = ac.to_doc(data)
+        assert doc["version"] == ac.VERSION == 1 and len(doc["nested_git"]) == 2
+        back = ac.from_doc(doc, root)
+        assert back is not None and back.git == data.git and back.nested == data.nested
+        # a build that does not know the list reads the document as before
+        old = {k: v for k, v in doc.items() if k != "nested_git"}
+        prev = ac.from_doc(old, root)
+        assert prev is not None and prev.nested == () and prev.files == data.files
+    # no nested repositories: the document is exactly the old one
+    assert "nested_git" not in ac.to_doc(sample(root))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "d['nested_git'] = 'x'",
+        "d['nested_git'] = [None]",
+        "d['nested_git'][0]['repo_root'] = d['root']",
+        "d['nested_git'][0]['repo_root'] = d['root'] + '/../elsewhere'",
+        "d['nested_git'][0]['repo_root'] = '/somewhere/else'",
+        "d['nested_git'][0]['repo_root'] = '//server/share/x'",
+        "d['nested_git'][1]['repo_root'] = d['nested_git'][0]['repo_root']",
+        "d['nested_git'][0]['head'] = '--upload-pack=x'",
+        "d['nested_git'][0]['dirty'] = [5]",
+        "d['nested_git'][0]['complete'] = 'yes'",
+        "d['nested_git'] = d['nested_git'] * 17",
+        "d['nested_git'][0]['repo_root'] = d['git']['repo_root']",
+    ],
+)
+def test_from_doc_rejects_bad_nested_facts(root: str, change: str) -> None:
+    doc = ac.to_doc(nested_sample(root, outer=True))
+    assert ac.from_doc(doc, root) is not None
+    assert ac.from_doc(_broken(doc, change), root) is None
+
+
+def test_git_for_picks_the_innermost_repository(root: str) -> None:
+    data = nested_sample(root, outer=True)
+    data.nested = (
+        *data.nested,
+        ac.GitFacts(f(root, "parcels/vendor/lib"), "e" * 40, (), True),
+    )
+    git = data.git
+    assert git is not None
+    par, user, lib = data.nested
+    assert data.git_for(f(root, "top.txt")) == (git, "top.txt")
+    assert data.git_for(f(root, "parcels/src/a.py")) == (par, "src/a.py")
+    assert data.git_for(f(root, "parcels/vendor/lib/x.c")) == (lib, "x.c")
+    # an incomplete nested repository still wins: the outer one never vouches for its files
+    got = data.git_for(f(root, "util/b.txt"))
+    assert got == (user, "b.txt") and not user.clean("b.txt")
+    assert data.git_for(f(root, "parcels")) == (git, "parcels")
+    data.git = None
+    assert data.git_for(f(root, "top.txt")) is None
+    assert data.git_for(str(Path(root).parent / "x.txt")) is None
+
+
 @pytest.mark.parametrize("doc", [None, [], "x", 5, {"format": ac.FORMAT}])
 def test_from_doc_never_raises(root: str, doc: object) -> None:
     assert ac.from_doc(doc, root) is None

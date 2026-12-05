@@ -156,3 +156,26 @@ def test_the_pane_says_a_cut_scan_may_miss_files() -> None:
     )
     m = PaneModel(root="/p", checkpoints=[_cp(1)], loaded=True, scan_incomplete=True)
     assert SCAN_INCOMPLETE in m.wire()["notes"]
+
+
+def test_repo_find_args_print_folders_holding_a_dot_git() -> None:
+    args = sc.repo_find_args(3, ["node_modules"], [".venv"])
+    assert args[:6] == [".", "-xdev", "-ignore_readdir_race", "-maxdepth", "4", "-name"]
+    # a .git (folder or file) prints its folder and is never entered
+    i = args.index(".git")
+    assert args[i : i + 5] == [".git", "-prune", "-printf", r"%h\0", "-o"]
+    rest = args[i + 5 :]
+    assert rest[0] == "(" and rest[-2:] == [")", "-prune"]
+    assert "node_modules" in rest and ".venv" in rest and "*/.untitled/local" in rest
+    assert "-print" not in args and "-exec" not in args
+
+
+def test_parse_repo_find() -> None:
+    out = b"./parcels\0.\0./util\0./a/b/c\0./parcels\0"
+    assert sc.parse_repo_find(out) == (["a/b/c", "parcels", "util"], 0)
+    # a warning before the first record costs nothing; unreachable names are skipped
+    assert sc.parse_repo_find(b"wsl: warning\n./x\0./bad:name\0./\xff\0") == (["x"], 2)
+    # cut short: the partial last record is dropped
+    assert sc.parse_repo_find(b"./x\0./par", cut=True) == (["x"], 0)
+    assert sc.parse_repo_find(b"./x\0./y") == (["x", "y"], 0)
+    assert sc.parse_repo_find(b"") == ([], 0)

@@ -91,6 +91,8 @@ MAX_LABEL_CHARS = 200
 MAX_REASON_CHARS = 256
 #: most repository paths git's status at a checkpoint keeps; more = the facts are incomplete
 MAX_GIT_ENTRIES = 5000
+#: most repositories nested inside a project whose facts one checkpoint keeps
+MAX_NESTED_REPOS = 32
 
 FORMAT = "u3k-agent-checkpoint"
 VERSION = 1
@@ -220,15 +222,32 @@ class GitFacts:
 @dataclass
 class CheckpointData:
     """One checkpoint with its file records (``files``: store key → record) and the git
-    facts taken with it. ``overflow``: more than :data:`MAX_FILES` files were seen.
-    ``saved_ms``: when its file was last written (the newer copy wins when one checkpoint
-    is found in two places). Not thread-safe: the service guards it."""
+    facts taken with it: ``git`` of the repository holding the project root, ``nested`` of
+    the repositories found inside the project (a file's facts: :meth:`git_for`).
+    ``overflow``: more than :data:`MAX_FILES` files were seen. ``saved_ms``: when its file
+    was last written (the newer copy wins when one checkpoint is found in two places). Not
+    thread-safe: the service guards it."""
 
     checkpoint: Checkpoint
     git: GitFacts | None = None
     files: dict[str, FileRecord] = field(default_factory=lambda: {})
     overflow: bool = False
     saved_ms: int = 0
+    nested: tuple[GitFacts, ...] = ()
+
+    def git_for(self, path: str) -> tuple[GitFacts, str] | None:
+        """The facts of the innermost repository holding ``path`` and ``path`` relative to
+        it; None: no repository with facts holds it. A nested repository's facts always win
+        over the outer one's — also when they are incomplete (its status failed): then
+        nothing vouches for its files, never the outer repository."""
+        best: tuple[GitFacts, str] | None = None
+        for g in (self.git, *self.nested):
+            if g is None:
+                continue
+            rel = rel_under(path, g.repo_root)
+            if rel and (best is None or rel.count("/") < best[1].count("/")):
+                best = (g, rel)
+        return best
 
     def _room(self, key: str, max_files: int) -> bool:
         if key in self.files:
@@ -516,18 +535,22 @@ def _pre_doc(pre: PreImage) -> dict[str, Any]:
     return d
 
 
+def _git_doc(g: GitFacts) -> dict[str, Any]:
+    return {
+        "repo_root": g.repo_root,
+        "head": g.head,
+        "dirty": list(g.dirty),
+        "complete": g.complete,
+    }
+
+
 def to_doc(data: CheckpointData) -> dict[str, Any]:
-    """The JSON document of a checkpoint (format :data:`FORMAT`, :data:`VERSION`)."""
+    """The JSON document of a checkpoint (format :data:`FORMAT`, :data:`VERSION`). The facts
+    of nested repositories go to the optional ``nested_git`` list (written only when there
+    are some): a build that does not know it ignores it and reads ``git`` as before."""
     cp = data.checkpoint
-    git: dict[str, Any] | None = None
-    if data.git is not None:
-        g = data.git
-        git = {
-            "repo_root": g.repo_root,
-            "head": g.head,
-            "dirty": list(g.dirty),
-            "complete": g.complete,
-        }
+    git = _git_doc(data.git) if data.git is not None else None
+    nested = {"nested_git": [_git_doc(g) for g in data.nested]} if data.nested else {}
     return {
         "format": FORMAT,
         "version": VERSION,
@@ -537,6 +560,7 @@ def to_doc(data: CheckpointData) -> dict[str, Any]:
         "label": cp.label,
         "origin": cp.origin,
         "git": git,
+        **nested,
         "files": [
             {"path": r.path, "noted": r.noted, "pre": _pre_doc(r.pre) if r.pre else None}
             for r in data.files.values()
@@ -603,8 +627,11 @@ def _pre_from(d: object) -> PreImage:
     return pre
 
 
-def _git_from(d: object, root: str) -> GitFacts | None:
-    if d is None:
+def _git_from(d: object, root: str, *, nested: bool = False) -> GitFacts | None:
+    """``git`` (the repository holding the project root: its root contains the project or
+    lies in it) or, ``nested``, one entry of ``nested_git`` (its root lies strictly inside the
+    project, a safe path there)."""
+    if d is None and not nested:
         return None
     if not isinstance(d, dict):
         raise ValueError("git")
@@ -623,10 +650,35 @@ def _git_from(d: object, root: str) -> GitFacts | None:
     items = cast(list[Any], dirty)
     if not all(isinstance(x, str) and 0 < len(x) <= hp.MAX_PATH_CHARS for x in items):
         raise ValueError("git: dirty")
+    if nested:
+        # a repository found inside the project: nowhere else (a blob is read from it)
+        if not rel_under(repo_root, root) or not hp.safe_entry_path(repo_root, root):
+            raise ValueError("nested_git: repo_root")
     # the repository holds the project (or is inside it): anything else is not this project's
-    if rel_under(root, repo_root) is None and rel_under(repo_root, root) is None:
+    elif rel_under(root, repo_root) is None and rel_under(repo_root, root) is None:
         raise ValueError("git: repo_root")
     return GitFacts(repo_root, _opt_str(m, "head", _OID), tuple(cast(list[str], items)), complete)
+
+
+def _nested_from(v: object, root: str, outer: GitFacts | None) -> tuple[GitFacts, ...]:
+    """``nested_git``: absent = none; at most :data:`MAX_NESTED_REPOS` entries, each root
+    inside the project and listed once (not the outer repository's root either)."""
+    if v is None:
+        return ()
+    if not isinstance(v, list) or len(cast(list[Any], v)) > MAX_NESTED_REPOS:
+        raise ValueError("nested_git")
+    out: list[GitFacts] = []
+    seen = {file_key(outer.repo_root)} if outer is not None else set[str]()
+    for item in cast(list[Any], v):
+        g = _git_from(item, root, nested=True)
+        if g is None:  # cannot happen: a nested entry is never None
+            raise ValueError("nested_git")
+        k = file_key(g.repo_root)
+        if k in seen:
+            raise ValueError("nested_git: twice")
+        seen.add(k)
+        out.append(g)
+    return tuple(out)
 
 
 def from_doc(doc: object, root: str, *, max_files: int = MAX_FILES) -> CheckpointData | None:
@@ -684,4 +736,6 @@ def _from_doc(doc: object, root: str, max_files: int) -> CheckpointData | None:
         label=label[:MAX_LABEL_CHARS],
         origin=cast(Origin, origin),
     )
-    return CheckpointData(cp, _git_from(m.get("git"), root), files, overflow, cast(int, saved_ms))
+    git = _git_from(m.get("git"), root)
+    nested = _nested_from(m.get("nested_git"), root, git)
+    return CheckpointData(cp, git, files, overflow, cast(int, saved_ms), nested)
