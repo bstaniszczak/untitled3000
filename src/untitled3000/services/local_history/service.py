@@ -238,7 +238,7 @@ class LocalHistory:
             return None
         store = self._stores.get(pid)
         if store is None:
-            store = self._stores.setdefault(pid, ProjectStore(self.base_dir / pid))
+            store = self._stores.setdefault(pid, ProjectStore(self.base_dir / pid, store_id=pid))
         return store
 
     def _all_stores(self) -> list[ProjectStore]:
@@ -247,7 +247,10 @@ class LocalHistory:
             names = [d.name for d in self.base_dir.iterdir() if (d / "index.db").exists()]
         except OSError:
             names = []
-        out = [self._stores.setdefault(n, ProjectStore(self.base_dir / n)) for n in sorted(names)]
+        out = [
+            self._stores.setdefault(n, ProjectStore(self.base_dir / n, store_id=n))
+            for n in sorted(names)
+        ]
         try:
             roots = {str(policy.display_path(r)) for r in self._roots()}
         except Exception:

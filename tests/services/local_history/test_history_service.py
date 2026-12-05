@@ -208,3 +208,31 @@ def test_broken_roots_provider_and_unwritable_base_do_not_raise(tmp_path: Path) 
 
     run(go())
     h.shutdown()
+
+
+def test_a_store_first_opened_by_id_keeps_its_id(tmp_path: Path, proj: Path) -> None:
+    """After a restart a store may be opened first for reading one version by id (or for a
+    prune of every store): the versions kept afterwards must carry the store's id, or they
+    cannot be read back."""
+    f = proj / "a.py"
+    h = make(tmp_path, proj)
+    s1 = run(h.snapshot(f, b"one\n", "save"))
+    assert s1
+    h.shutdown()
+
+    for first in ("read", "prune"):
+        h = make(tmp_path, proj)
+
+        async def go(h: LocalHistory = h, first: str = first) -> None:
+            if first == "read":
+                assert await h.read(s1) == b"one\n"
+            else:
+                await h.prune()
+            body = f"{first}\n".encode()
+            s2 = await h.snapshot(f, body, "agent", checkpoint_id="cp-1")
+            assert s2 and s2.split(":")[0] == s1.split(":")[0]
+            assert await h.read(s2) == body
+            assert (await h.timeline(f))[0].id == s2
+
+        run(go())
+        h.shutdown()
