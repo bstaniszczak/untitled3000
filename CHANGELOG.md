@@ -73,7 +73,8 @@ minor versions may still change settings, commands and the plugin API.
   new file showed as *modified* and a deleted one was not listed. A checkpoint now also
   records `git status` of every repository found inside the project (at most 3 folders deep
   and 32 repositories; in WSL the search runs inside the distribution; the list is reused for
-  a minute), and each file is compared with the innermost repository holding it: changed,
+  a minute; installed dependencies such as `node_modules` and worktrees of the project's own
+  repository do not count), and each file is compared with the innermost repository holding it: changed,
   new and deleted files get their old side and can be reverted. A submodule found this way
   now uses its own commit instead of being "unknown". A repository whose status cannot be
   had in time vouches for nothing (never the outer one). **Checkpoint file format**: still

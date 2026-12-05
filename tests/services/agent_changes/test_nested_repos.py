@@ -43,10 +43,13 @@ def test_walk_finds_folders_and_files_named_dot_git(tmp_path: Path) -> None:
     write(root / "sub" / "mod" / ".git", "gitdir: ../../.git/modules/mod\n")  # a submodule
     (root / "a" / "b" / "c" / ".git").mkdir(parents=True)  # depth 3: found
     (root / "a" / "b" / "c" / "d" / ".git").mkdir(parents=True)  # depth 4: too deep
-    (root / "node_modules" / "x" / ".git").mkdir(parents=True)  # pruned
+    # installed dependencies: pruned whatever history.exclude says
+    (root / "node_modules" / "x" / ".git").mkdir(parents=True)
+    (root / "web" / "node_modules" / "pkg" / ".git").mkdir(parents=True)
+    (root / ".venv" / "src" / "lib" / ".git").mkdir(parents=True)
     (root / "skip" / "y" / ".git").mkdir(parents=True)  # history.exclude name
     (root / ".untitled" / "local" / "z" / ".git").mkdir(parents=True)
-    got = repos.walk_repos(str(root), names=["node_modules"], dirs=["skip"])
+    got = repos.walk_repos(str(root), dirs=["skip"])
     want = [root / "a" / "b" / "c", root / "parcels", root / "sub" / "mod"]
     assert got == RepoScan(tuple(sorted(str(p) for p in want)), True, "walk")
 
@@ -341,3 +344,154 @@ def test_nested_facts_in_a_checkpoint_file_must_lie_in_the_project(proj: Path) -
     assert ac.from_doc(doc, str(proj)) is not None
     doc["nested_git"][0]["repo_root"] = str(proj.parent / "elsewhere")
     assert ac.from_doc(doc, str(proj)) is None
+
+
+def test_a_slow_project_status_does_not_cost_the_nested_facts(
+    tmp_path: Path, proj: Path, monkeypatch: pytest.MonkeyPatch, git_env: None
+) -> None:
+    from untitled3000.services.agent_changes import service as svc_mod
+
+    init_repo(proj)
+    write(proj / ".gitignore", "lib/\n")
+    commit_all(proj, "outer")
+    lib = init_repo(proj / "lib")
+    write(lib / "x.c", "X\n")
+    commit_all(lib, "lib")
+    monkeypatch.setattr(svc_mod, "NESTED_BUDGET_S", 3.0)
+    real = svc_mod.AgentChanges._status  # pyright: ignore[reportPrivateUsage]
+
+    async def slow(self: svc_mod.AgentChanges, repo: Any) -> Any:
+        if Path(repo.root).name == proj.name:
+            await asyncio.sleep(4.0)  # the project's status: slower than the nested budget
+        return await real(self, repo)
+
+    monkeypatch.setattr(svc_mod.AgentChanges, "_status", slow)
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        await e.svc.new_checkpoint(proj)
+        await e.svc.flush()
+
+    run(go())
+    doc = json.loads(next(e.project_dir.glob("cp-*.json")).read_text(encoding="utf-8"))
+    assert doc["git"]["complete"]
+    (lib_facts,) = doc["nested_git"]
+    assert lib_facts["complete"] and lib_facts["head"] is not None
+
+
+def test_a_linked_worktree_of_the_project_s_repository_is_skipped(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    from tests.services.git.git_helpers import sh
+
+    init_repo(proj)
+    write(proj / ".gitignore", ".wt/\n")
+    write(proj / "a.txt", "A\n")
+    commit_all(proj, "outer")
+    sh(proj, "worktree", "add", "-q", str(proj / ".wt" / "x"))
+    other = init_repo(proj / "other")
+    write(other / "o.txt", "O\n")
+    commit_all(other, "other")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(proj / ".wt" / "x" / "a.txt", "A2\n")
+        e.svc.note_changed(proj, proj / ".wt" / "x" / "a.txt")
+        (c,) = await e.svc.changes(cp)
+        assert not c.pre_image.known  # ignored by the project's repository: no facts
+        await e.svc.flush()
+
+    run(go())
+    doc = json.loads(next(e.project_dir.glob("cp-*.json")).read_text(encoding="utf-8"))
+    assert [Path(g["repo_root"]).name for g in doc["nested_git"]] == ["other"]
+
+
+def test_a_failed_search_is_retried_soon_and_a_new_exclude_searches_again(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    from dataclasses import replace
+
+    from untitled3000.services.agent_changes import service as svc_mod
+
+    calls: list[tuple[str, ...]] = []
+    now = [1000.0]
+    complete = [False]
+
+    async def found(_root: str, patterns: Any) -> RepoScan:
+        calls.append(tuple(patterns))
+        return RepoScan((), complete[0], "walk")
+
+    e = Env(tmp_path, proj, git=True, find_repos=found, monotonic=lambda: now[0])
+
+    async def go() -> None:
+        await e.svc.new_checkpoint(proj)
+        now[0] += svc_mod.NESTED_RETRY_S - 1
+        await e.svc.new_checkpoint(proj)
+        assert len(calls) == 1  # incomplete: reused only briefly
+        now[0] += 1
+        complete[0] = True
+        await e.svc.new_checkpoint(proj)
+        assert len(calls) == 2
+        now[0] += svc_mod.NESTED_RETRY_S
+        await e.svc.new_checkpoint(proj)
+        assert len(calls) == 2  # complete: reused for NESTED_TTL_S
+        e.limits = replace(e.limits, exclude=("build/",))
+        await e.svc.new_checkpoint(proj)
+        assert len(calls) == 3 and calls[-1] == ("build/",)
+
+    run(go())
+
+
+def test_a_git_pre_image_of_another_commit_is_not_read(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    from dataclasses import replace
+
+    par = init_repo(proj / "parcels")
+    write(par / "a.txt", "A\n")
+    first = commit_all(par, "first")
+    write(par / "b.txt", "B\n")  # a.txt is the same in both commits
+    commit_all(par, "second")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(par / "a.txt", "A2\n")
+        e.svc.note_changed(proj, par / "a.txt")
+        (c,) = await e.svc.changes(cp)
+        assert c.pre_image.where == "git" and c.pre_image.git_oid != first
+        assert await e.svc.pre_image_bytes(c) == b"A\n"
+        # the same bytes at another commit: not the facts' commit, never read
+        other = replace(c, pre_image=replace(c.pre_image, git_oid=first))
+        assert await e.svc.pre_image_bytes(other) is None
+        assert (await e.svc.revert_plan(other, b"A2\n")).action == "none"
+
+    run(go())
+
+
+def test_sibling_repositories_with_a_common_prefix(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    par = init_repo(proj / "par")
+    write(par / "a.txt", "PAR\n")
+    commit_all(par, "par")
+    parcels = init_repo(proj / "parcels")
+    write(parcels / "a.txt", "PARCELS\n")
+    commit_all(parcels, "parcels")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj)
+        write(par / "a.txt", "x\n")
+        write(parcels / "a.txt", "y\n")
+        write(parcels / "new.txt", "n\n")
+        e.svc.note_changed(proj, par / "a.txt", parcels / "a.txt", parcels / "new.txt")
+        ch = {
+            Path(c.path).parent.name + "/" + Path(c.path).name: c for c in await e.svc.changes(cp)
+        }
+        assert await e.svc.pre_image_bytes(ch["par/a.txt"]) == b"PAR\n"
+        assert await e.svc.pre_image_bytes(ch["parcels/a.txt"]) == b"PARCELS\n"
+        assert ch["parcels/new.txt"].kind == "added"
+
+    run(go())
