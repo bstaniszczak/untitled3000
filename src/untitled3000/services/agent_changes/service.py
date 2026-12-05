@@ -770,6 +770,19 @@ class AgentChanges:
                         and entry[1] <= GIT_BLOB_LIMIT
                     ):
                         data = await repo.show(pre.git_oid, pre.git_path, filters=True)
+                        if data is not None and _sha(data) != pre.digest:
+                            # resolved with the other line endings (``_checked_out``)
+                            raw = await repo.show(pre.git_oid, pre.git_path)
+                            if raw is not None:
+                                filtered = data
+                                data = next(
+                                    (
+                                        v
+                                        for v in ac.eol_variants(raw, filtered)
+                                        if _sha(v) == pre.digest
+                                    ),
+                                    filtered,
+                                )
         except GitException as e:
             log.info("agent changes: reading a git blob failed: %s", e)
             return None
@@ -1061,6 +1074,33 @@ class AgentChanges:
             return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
         return _Blob("found", name, data)
 
+    async def _checked_out(
+        self, repo: GitRepo, head: str, name: str, filtered: bytes, path: str
+    ) -> bytes:
+        """The bytes a clean working file had, given the blob with git's checkout
+        conversions (``filtered``). git calls a file clean whatever its line endings when
+        the conversion is only an end-of-line one (``core.autocrlf``, ``text=auto``) — and
+        the conversions of *this* git need not be those of the git that wrote the file (Git
+        for Windows reading a repository inside WSL makes CRLF of a Linux checkout's LF; an
+        editor on Windows saves LF files that ``autocrlf`` calls clean). So when the file's
+        line endings are in doubt the raw blob is read too and the variant with the line
+        endings of the file now is taken (``core.agent_changes.pick_eol``)."""
+        got = await self._io(lambda: _read_capped(path, GIT_BLOB_LIMIT))
+        current = got if isinstance(got, bytes) else None
+        wsl = is_wsl_path(path)
+        if b"\r\n" not in filtered and not (current is not None and b"\r\n" in current):
+            return filtered  # LF and nothing suggests CRLF
+        if b"\r\n" in filtered and current is None and not wsl:
+            return filtered  # gone: this git's conversion is the best guess
+        try:
+            raw = await repo.show(head, name)
+        except GitException as e:
+            log.info("agent changes: git blob of %s: %s", name, e)
+            return filtered
+        if raw is None:
+            return filtered
+        return ac.pick_eol(ac.eol_variants(raw, filtered), current, prefer_lf=wsl)
+
     # ------------------------------------------------------------------ resolving
 
     async def _resolve(self, chain: _Chain, owner: CheckpointData, path: str) -> PreImage:
@@ -1083,12 +1123,13 @@ class AgentChanges:
                     if blob.state == "absent":
                         return PreImage.absent("git_blob")
                     if blob.state == "found" and blob.data is not None:
-                        digest = await self._io(lambda: _sha(blob.data or b""))
+                        got = await self._checked_out(repo, git.head, blob.name, blob.data, path)
+                        digest = await self._io(lambda: _sha(got))
                         return PreImage(
                             "git_blob",
                             True,
                             digest,
-                            len(blob.data),
+                            len(got),
                             "git",
                             git_oid=git.head,
                             git_path=blob.name,
@@ -1142,7 +1183,8 @@ class AgentChanges:
         t = max(self._clock(), last + 1)
         cp = Checkpoint(ac.new_checkpoint_id(t), t, root, label[: ac.MAX_LABEL_CHARS], origin)
         git, nested, dirty = await self._git_facts(chain)
-        plan = await self._w(lambda: self._capture_plan(chain, dirty))
+        fold = await self._folds(chain) if dirty else False
+        plan = await self._w(lambda: self._capture_plan(chain, dirty, fold=fold))
         max_file = self._max_file_bytes()
 
         def read_all() -> list[bytes | _Skip | None]:
@@ -1177,17 +1219,64 @@ class AgentChanges:
         await self._w(publish)
         return cp
 
+    def _note_from_status(
+        self,
+        prev: CheckpointData,
+        dirty: list[tuple[GitFacts, list[str]]],
+        spec: GitIgnoreSpec | None,
+        *,
+        fold: bool,
+    ) -> None:
+        """Note against the previous checkpoint the files git lists as changed / untracked
+        now that it vouched for as clean then (lock held): they changed while it was the
+        newest. That is what a project without file events (WSL, a share) cannot see
+        otherwise — a deleted file (the scan finds modified files only), a file moved with
+        its old time — and a late watcher event is caught too. Only for a repository with
+        the same commit at both checkpoints (after a commit git compares with another one).
+        The new checkpoint's ``_mark`` writes ``prev`` too (``_dirty``; ``_mark`` itself
+        takes the lock)."""
+        root = prev.checkpoint.project_root
+        noted = False
+        for facts, rels in dirty:
+            for rel in rels:
+                parts = rel.split("/")
+                if not all(parts):
+                    continue
+                path = hp.display_path(Path(facts.repo_root).joinpath(*parts))
+                then = prev.git_for(path)
+                if then is None:
+                    continue
+                old, old_rel = then
+                if (
+                    not _same(old.repo_root, facts.repo_root)
+                    or old.head is None
+                    or old.head != facts.head
+                    or not old.clean(old_rel, fold=fold)
+                    or ac.tracked_rel(path, root, spec) is None
+                ):
+                    continue
+                key = ac.file_key(path)
+                if key not in prev.files or not prev.files[key].noted:
+                    prev.note(key, path, self._max_files)
+                    noted = True
+        if noted:
+            log.debug("agent changes: changes found by git status noted in %s", root)
+            self._dirty.add(prev.checkpoint.id)
+
     def _capture_plan(
-        self, chain: _Chain, dirty: list[tuple[GitFacts, list[str]]]
+        self, chain: _Chain, dirty: list[tuple[GitFacts, list[str]]], *, fold: bool = False
     ) -> list[tuple[str, str, PreImage | None]]:
         """What a new checkpoint reads: every file of the previous one (changed ones first,
         with its pre-image there for reuse), then the changed / untracked files git lists in
-        each repository (the project's first, then the nested ones)."""
+        each repository (the project's first, then the nested ones). First the changes git
+        shows since the previous checkpoint are noted there (:meth:`_note_from_status`)."""
         spec = self._spec_now()
         out: list[tuple[str, str, PreImage | None]] = []
         seen: set[str] = set()
         with self._lock:
             prev = chain.items[-1] if chain.items else None
+            if prev is not None:
+                self._note_from_status(prev, dirty, spec, fold=fold)
             records = sorted(prev.files.items(), key=lambda kv: not kv[1].noted) if prev else []
             for key, rec in records:
                 out.append((key, rec.path, rec.pre))

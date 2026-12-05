@@ -1141,3 +1141,107 @@ def test_a_junction_leading_outside_the_project_escapes(tmp_path: Path, proj: Pa
     assert svc_mod.escapes(str(proj / "j" / "x.txt"), str(proj))
     assert svc_mod._read_capped(str(proj / "j" / "x.txt"), 100, str(proj)) is svc_mod.SKIP  # pyright: ignore[reportPrivateUsage]
     assert svc_mod._read_capped(str(out / "x.txt"), 100, str(tmp_path)) == b"x\n"  # pyright: ignore[reportPrivateUsage]
+
+
+# ------------------------------------------------------------------ found by the e2e tests
+
+
+def test_changes_no_event_reported_are_noted_from_git_status(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    """A project without file events (WSL): the scan finds modified files only. A file the
+    agent deleted — or changed unseen — is listed anyway: the turn-end checkpoint's git
+    status shows it changed where the previous checkpoint's said clean."""
+    init_repo(proj)
+    write(proj / "keep.txt", "K\n")
+    write(proj / "gone.txt", "G\n")
+    write(proj / "touched.txt", "T\n")
+    write(proj / "dirty.txt", "D1\n")
+    commit_all(proj, "first")
+    write(proj / "dirty.txt", "D2\n")  # dirty before the prompt
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp1 = await e.svc.new_checkpoint(proj, origin="prompt")
+        (proj / "gone.txt").unlink()  # no note: nothing saw it
+        write(proj / "touched.txt", "T2\n")  # not noted either (a missed event)
+        await e.svc.new_checkpoint(proj, origin="turn_end")
+        ch = by_path(await e.svc.changes(cp1))
+        assert {n: c.kind for n, c in ch.items()} == {
+            "gone.txt": "deleted",
+            "touched.txt": "modified",
+        }
+        assert await e.svc.pre_image_bytes(ch["gone.txt"]) == b"G\n"
+        assert await e.svc.pre_image_bytes(ch["touched.txt"]) == b"T\n"
+        await e.svc.flush()
+
+    run(go())
+    e.restart()  # the notes were written with the older checkpoint
+
+    async def after() -> None:
+        cps = await e.svc.checkpoints(proj)
+        ch = by_path(await e.svc.changes(cps[-1]))
+        assert sorted(ch) == ["gone.txt", "touched.txt"]
+        assert not (await e.svc.changes(cps[0])).changes  # nothing since the turn's end
+
+    run(after())
+
+
+def test_no_note_from_git_status_after_a_commit(tmp_path: Path, proj: Path, git_env: None) -> None:
+    """After a commit git status compares with another commit: nothing is concluded."""
+    init_repo(proj)
+    write(proj / "a.txt", "A\n")
+    commit_all(proj, "first")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp1 = await e.svc.new_checkpoint(proj, origin="prompt")
+        write(proj / "b.txt", "B\n")
+        commit_all(proj, "agent")
+        write(proj / "a.txt", "A2\n")
+        await e.svc.new_checkpoint(proj, origin="turn_end")
+        assert not (await e.svc.changes(cp1)).changes
+
+    run(go())
+
+
+def test_git_pre_image_keeps_the_working_files_line_endings(
+    tmp_path: Path, proj: Path, git_env: None
+) -> None:
+    """git calls an LF file clean although its checkout would write CRLF (``text=auto`` with
+    ``core.eol=crlf`` — what Git for Windows does reading a repository inside WSL, or an
+    editor saving LF under ``autocrlf``): the pre-image is the LF bytes the file had, also
+    when read again after a restart; a CRLF file keeps CRLF."""
+    init_repo(proj)
+    sh(proj, "config", "core.eol", "crlf")
+    write(proj / ".gitattributes", "* text=auto\n")
+    write(proj / "lf.txt", "one\ntwo\n")
+    write(proj / "crlf.txt", "one\ntwo\n")
+    commit_all(proj, "first")
+    write(proj / "crlf.txt", "one\r\ntwo\r\n")  # what a checkout writes
+    sh(proj, "add", "-A")  # the same blobs; the index takes the sizes: clean
+    assert not sh(proj, "status", "--porcelain")
+    e = Env(tmp_path, proj, git=True)
+
+    async def go() -> None:
+        cp = await e.svc.new_checkpoint(proj, origin="prompt")
+        write(proj / "lf.txt", "one\nTWO\n")
+        write(proj / "crlf.txt", "one\r\nTWO\r\n")
+        e.svc.note_changed(proj, proj / "lf.txt", proj / "crlf.txt")
+        ch = by_path(await e.svc.changes(cp))
+        assert ch["lf.txt"].pre_image.kind == "git_blob"
+        assert await e.svc.pre_image_bytes(ch["lf.txt"]) == b"one\ntwo\n"
+        assert await e.svc.pre_image_bytes(ch["crlf.txt"]) == b"one\r\ntwo\r\n"
+        plan = await e.svc.revert_plan(ch["lf.txt"], b"one\nTWO\n")
+        assert plan.action == "write" and plan.data == b"one\ntwo\n"
+        await e.svc.flush()
+
+    run(go())
+    e.restart()
+
+    async def after() -> None:
+        cps = await e.svc.checkpoints(proj)
+        ch = by_path(await e.svc.changes(cps[0]))
+        assert await e.svc.pre_image_bytes(ch["lf.txt"]) == b"one\ntwo\n"
+
+    run(after())

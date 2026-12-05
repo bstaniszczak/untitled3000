@@ -328,6 +328,35 @@ def file_key(path: str | os.PathLike[str], *, windows: bool = IS_WINDOWS) -> str
     return path_key(path, case_insensitive=windows and not is_wsl_path(path))
 
 
+def eol_variants(raw: bytes, filtered: bytes) -> tuple[bytes, ...]:
+    """The contents a working file git calls clean can have, given the raw blob and the blob
+    with git's checkout conversions (``cat-file --filters``): when the conversion is only an
+    end-of-line one (a blob without CR, ``filtered`` is it with LF or CRLF line ends) both
+    line-ending forms — git normalizes either back to the blob — ``filtered`` first; any
+    other conversion (a smudge filter, a blob with CR): ``filtered`` only."""
+    if b"\r" in raw:
+        return (filtered,)
+    crlf = raw.replace(b"\n", b"\r\n")
+    if crlf == raw or filtered not in (raw, crlf):
+        return (filtered,)
+    return (filtered, crlf if filtered == raw else raw)
+
+
+def pick_eol(variants: Sequence[bytes], current: bytes | None, *, prefer_lf: bool) -> bytes:
+    """Which of :func:`eol_variants` a file had: the line endings the file has now (most of
+    its lines; an agent keeps a file's line endings), else — deleted, or as many of each —
+    LF when ``prefer_lf`` (a Linux file system: WSL), else the first (git's conversion)."""
+    if len(variants) < 2:
+        return variants[0]
+    lf, crlf = sorted(variants[:2], key=lambda v: b"\r\n" in v)
+    if current is not None:
+        n_crlf = current.count(b"\r\n")
+        n_lf = current.count(b"\n") - n_crlf
+        if n_crlf != n_lf:
+            return crlf if n_crlf > n_lf else lf
+    return lf if prefer_lf else variants[0]
+
+
 def better(new: PreImageKind, old: PreImageKind) -> bool:
     """``new`` describes a checkpoint's content better than ``old`` (:data:`RANK`;
     ``accepted`` is never replaced this way)."""
