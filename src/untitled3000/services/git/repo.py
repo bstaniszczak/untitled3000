@@ -21,6 +21,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from untitled3000.core.git_safety import config_env
 from untitled3000.core.gitdiff import FileDiff, apply_to_bytes, build_patch, parse_diff
 from untitled3000.core.jsonstore import atomic_write_bytes
 from untitled3000.core.wsl import host_path
@@ -248,15 +249,31 @@ class GitRepo:
         out = await self.git(*args)
         return parse_status_v2(out.stdout)
 
-    async def show(self, rev: str, path: PathArg, *, filters: bool = False) -> bytes | None:
+    async def show(
+        self,
+        rev: str,
+        path: PathArg,
+        *,
+        filters: bool = False,
+        config: Mapping[str, str] | None = None,
+    ) -> bytes | None:
         """Content of ``path`` at ``rev`` (``"HEAD"``, an oid …; ``""`` = the index, ``":2"`` /
         ``":3"`` = ours / theirs of a conflict, ``":1"`` = base). None if it does not exist
         there. ``filters=True`` applies the checkout conversions (``core.autocrlf``, eol /
-        smudge attributes) so the bytes look like the worktree file."""
+        smudge attributes) so the bytes look like the worktree file. ``config``: settings
+        for this one command (command scope, like ``git -c``: over every config file)."""
         spec = f"{rev}:{self.relpath(path)}" if rev else f":{self.relpath(path)}"
         args = ["cat-file", "--filters"] if filters else ["cat-file", "blob"]
         args += [EOO, spec]
-        out = await self.git(*args, ok=(0, 128))
+        if config:
+            out = await self.runner.run(
+                args,
+                cwd=self.root,
+                ok=(0, 128),
+                env=config_env(sorted(config.items()), os.environ),
+            )
+        else:
+            out = await self.git(*args, ok=(0, 128))
         if out.returncode != 0:
             return None
         return out.stdout

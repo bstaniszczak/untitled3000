@@ -98,6 +98,21 @@ from `git ls-files --others --exclude-standard -- <dir>` within the same caps; i
 are not read). **Hand the prompt to the agent only after
 `new_checkpoint` returned**: a file it changes meanwhile would be captured changed.
 
+**Changes git saw, noted late** (`_note_from_status`, on the writer before the capture):
+every file the new status lists as changed / untracked (not ignored) that the previous
+checkpoint's facts of the *same* repository vouched for as clean, at the *same* commit, is
+noted against the previous checkpoint. It changed while that one was the newest, whether or
+not an event said so — what a project without file events cannot see otherwise (a deleted
+file: the scan finds modified files only; a file moved keeping its time), and a late or
+lost watcher event. A staged rename (`git mv a b`) notes the old path too (status's
+`orig_path`), so `a` is listed as deleted. After a commit (the heads differ) nothing is
+concluded. **Whose changes:** git cannot tell who changed a file, so everything that
+changed since the previous checkpoint lands in its range — also the user's own edits made
+between a turn's end and the next prompt, or while the editor was closed. They show only
+when that older checkpoint (or an earlier one) is selected — the default, the last prompt,
+starts after them — and a revert asks first when the content may be stale and keeps a
+backup of what it replaces.
+
 **Nested repositories.** The same status runs in every repository found inside the project
 folder — a project folder that is no repository but holds several (`parcels/.git`,
 `util/.git`), a clone in an ignored folder, a submodule (`.git` file) — and their changed /
@@ -189,8 +204,22 @@ an add (history is per path).
 * **Checkout conversions.** A `git_blob` pre-image is the blob as `git cat-file --filters`
   gives it — with the working-tree conversions (`core.autocrlf`, `.gitattributes` `eol` /
   `text`, smudge filters). When those settings changed since the checkout, the pre-image can
-  differ from the bytes that were on disk (e.g. line endings): the diff shows that, and a
-  revert writes the converted form.
+  differ from the bytes that were on disk: the diff shows that, and a revert writes the
+  converted form. **The rule** (`_show_checked_out`): the pre-image is what the
+  checkout's own git writes. git inside WSL, or any path that is not a WSL path: the
+  `--filters` output as it is. Git for Windows reading a repository on a WSL path (`git.wsl_mode`
+  "windows", or the fallback when git inside WSL cannot run; `GitRunner.wsl_target` is
+  None there) converts like the Linux git that made the checkout: the read runs with
+  `core.eol=lf` and `core.autocrlf` = the repository's own (`--local`) value, else `false`
+  (command scope, `GitRepo.show(config=…)`) — the Windows system / global
+  `autocrlf=true` does not apply, `.gitattributes` (`eol=crlf`, `-text`, filters) still
+  does. A recorded pre-image is verified by digest and size on every read; one that no
+  longer matches reads as "no longer available".
+  **Known limit (local Windows):** git calls a file clean whatever its line endings when
+  the conversion is end-of-line only, so an LF file in an `autocrlf` / `text=auto`
+  repository (saved by an editor that writes LF) gets git's CRLF form as its pre-image: the
+  diff shows every line changed and a revert would write CRLF. Only a capture at the
+  checkpoint (a changed file, or a file of the previous checkpoint) is exact there.
 * **Late notes.** File-watcher notes arrive after the fact: a change the agent made right
   before a new checkpoint can be noted after it and land against the newer checkpoint (its
   range then shows no change there, the older one does). A pre-image is always recorded for
@@ -484,9 +513,15 @@ tab's text (`buffer_provider` → `(text, TextFormat)`, synced on the GUI thread
 disk; both decoded with one format (`agent_review.text_format`: the tab's, else detected from
 the bytes like the editor opens files; `decode` = `history_ui.decode_version`). Each load
 lists the file's change again with the bytes shown as `current` (`changes(cp, current=…)`),
-so `current_digest` is what the diff shows. An unknown pre-image shows no left side, no
-caps and the reason in the detail line (never "a new file"). Title `DIFF: name (agent
-14:02)`.
+so `current_digest` is what the diff shows. **A missing left side** —
+`agent_review.before_missing(change, before)`: the pre-image is unknown, or its bytes cannot
+be read now (pruned history, memory lost at a restart, a snapshot id that never resolves,
+e.g. the `_noproject:…` ids of 0.8.0 checkpoints, a git object that is gone) — gives **no
+rows** (`Loaded.file["unavailable"]`: `controller.build` makes an empty document, `diff.js`
+shows the text instead of "No changes"), no caps and the reason in the detail line: never
+the whole file as added. The pane's rows use the same function (`work.list_rows`, the first
+`COUNT_FILES` rows): no counts, no revert, the reason as the row's state. Title `DIFF: name
+(agent 14:02)`.
 
 Row operations (`core.diffview.ROW_OPS`, `sources.CAP_NAMES`, page buttons in `diff.js`):
 **`keep`** (*Accept hunk / lines*) — baseline = `accepted_baseline(old, new, doc, rows)` =
@@ -504,7 +539,10 @@ step in the tab, not saved (a file that is not open is opened first). The ids ar
 `PaneSpec("agent_changes", "Agent changes", "bottom", (700, 260), visible=False)`; a web page
 (`data/webview/diff/agent_changes.html` / `.js` / `.css`, reusing `diff.css` and the Edit
 Preview pane's `edit_preview.css`). `AgentReview` keeps an `agent_review.PaneModel`
-(checkpoints, chosen checkpoint — newest by default, rows, notes, failures, busy) and sends
+(checkpoints, chosen checkpoint — by default `default_checkpoint`: the newest `prompt` /
+`manual` one, so after a turn the list shows that turn's changes rather than the empty
+range of its `turn_end` checkpoint; `work.list_rows` uses the same — rows, notes, failures,
+busy) and sends
 `model.wire()`; page messages are validated by `parse_command` (paths must be listed rows,
 actions from `ACTIONS`). Refresh: debounced (0.4 s), on the runtime (`work.list_rows`:
 `checkpoints`, `changes`, +/- counts for the first 200 files ≤ 2 MiB), nothing while the
@@ -563,3 +601,16 @@ Tests: `tests/ui/test_agent_hooks.py`, `test_agent_diff.py`, `test_agent_pane_mo
 fake `wsl.exe` runner: no distribution needed); nested repositories:
 `tests/services/agent_changes/test_nested_repos.py` (real temp repositories, a fake runner
 for WSL).
+
+**End to end** (`tests/services/agent_changes/test_e2e_wsl.py`, marker `wsl_e2e`): the
+services built as `ui/app.py` builds them (`LocalState`, `LocalHistory.from_settings`,
+`AgentChanges.from_settings`, a real `GitRunner`), fresh objects between the steps (a
+restart), the scan, `work.list_rows` / `plan_reverts` / `apply_all`, against a project
+folder that is no repository holding four (`.gitignore`, `* text=auto`, `.pyc` piles, a
+file dirty before the prompt) — two turns, byte-exact pre-images, revert of everything.
+Opt-in on Windows: `U3K_TEST_WSL_DISTRO=Ubuntu-22.04 uv run pytest
+tests/services/agent_changes/test_e2e_wsl.py` (the project is created under the
+distribution's `/tmp/u3k-e2e-<random>` and removed afterwards; git inside the distribution,
+Git for Windows over `\\wsl.localhost` with and without `autocrlf`, an untrusted folder).
+Without the variable only the local control (the same shape on a temp folder, fed by
+`note_changed`) runs.

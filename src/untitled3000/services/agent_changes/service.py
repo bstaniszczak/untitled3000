@@ -341,6 +341,8 @@ class AgentChanges:
         self._last_saved = 0
         self._spec: tuple[tuple[str, ...], GitIgnoreSpec] | None = None
         self._warned: set[str] = set()
+        # (file_key, digest) of pre-images whose last read failed (git error / time-out)
+        self._read_failed: set[tuple[str, str]] = set()
         self._writer = DaemonThreadPool(1, name="u3k-agent-changes")
 
     @classmethod
@@ -736,6 +738,7 @@ class AgentChanges:
         if pre.exists is not True or pre.digest is None:
             return None
         data: bytes | None = None
+        failed_key = (ac.file_key(path), pre.digest)
         try:
             if pre.where == "memory":
                 with self._lock:
@@ -769,13 +772,16 @@ class AgentChanges:
                         and entry[1] is not None
                         and entry[1] <= GIT_BLOB_LIMIT
                     ):
-                        data = await repo.show(pre.git_oid, pre.git_path, filters=True)
+                        data = await self._show_checked_out(repo, pre.git_oid, pre.git_path)
         except GitException as e:
             log.info("agent changes: reading a git blob failed: %s", e)
+            self._read_failed.add(failed_key)
             return None
         except Exception:
             log.exception("agent changes: reading a pre-image failed")
+            self._read_failed.add(failed_key)
             return None
+        self._read_failed.discard(failed_key)
         if data is None or len(data) != pre.size:
             return None  # gone (pruned) or not what was recorded
         got = data
@@ -952,6 +958,12 @@ class AgentChanges:
             for e in st.entries
             if e.kind != "ignored" and not e.path.endswith("/") and e.submodule is None
         ]
+        # a staged rename / copy (``git mv a b``): the old path too — a rename deletes it
+        capture += [
+            e.orig_path
+            for e in st.entries
+            if e.orig_path and e.submodule is None and e.orig_path not in capture
+        ]
         # a wholly untracked folder is listed as "dir/": its files are captured too
         folders = [e.path for e in st.entries if e.kind == "untracked" and e.path.endswith("/")]
         for folder in folders:
@@ -1053,13 +1065,33 @@ class AgentChanges:
                 return _Blob("unknown", reason=ac.REASON_GIT_SUBMODULE)
             if entry[1] is None or entry[1] > GIT_BLOB_LIMIT:
                 return _Blob("unknown", reason=ac.REASON_TOO_BIG)
-            data = await repo.show(head, name, filters=True)
+            data = await self._show_checked_out(repo, head, name)
         except GitException as e:
             log.info("agent changes: git blob of %s: %s", rel, e)
             return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
         if data is None:  # e.g. a required smudge filter failed
             return _Blob("unknown", reason=ac.REASON_GIT_UNREADABLE)
         return _Blob("found", name, data)
+
+    async def _show_checked_out(self, repo: GitRepo, head: str, name: str) -> bytes | None:
+        """The blob of ``name`` at ``head`` as the checkout's own git writes it
+        (``cat-file --filters``). A repository on a WSL path was checked out by the Linux git
+        of the distribution; when Git for Windows reads it (``git.wsl_mode`` "windows", or
+        the fallback) it converts like a Linux git: ``core.eol=lf`` and ``core.autocrlf`` =
+        the repository's own value, else false — the Windows system / global ``autocrlf``
+        does not apply; ``.gitattributes`` (``eol=crlf``, ``-text``, filters) still does.
+        Raises :class:`GitException`."""
+        config: dict[str, str] | None = None
+        runner = self._runner
+        if (
+            runner is not None
+            and is_wsl_path(repo.root)
+            and await runner.wsl_target(repo.root) is None
+        ):
+            local = await repo.git("config", "--local", "--get", "core.autocrlf", ok=(0, 1))
+            value = local.stdout.decode("utf-8", "replace").strip() if local.returncode == 0 else ""
+            config = {"core.eol": "lf", "core.autocrlf": value or "false"}
+        return await repo.show(head, name, filters=True, config=config)
 
     # ------------------------------------------------------------------ resolving
 
@@ -1083,12 +1115,13 @@ class AgentChanges:
                     if blob.state == "absent":
                         return PreImage.absent("git_blob")
                     if blob.state == "found" and blob.data is not None:
-                        digest = await self._io(lambda: _sha(blob.data or b""))
+                        got = blob.data
+                        digest = await self._io(lambda: _sha(got))
                         return PreImage(
                             "git_blob",
                             True,
                             digest,
-                            len(blob.data),
+                            len(got),
                             "git",
                             git_oid=git.head,
                             git_path=blob.name,
@@ -1142,7 +1175,8 @@ class AgentChanges:
         t = max(self._clock(), last + 1)
         cp = Checkpoint(ac.new_checkpoint_id(t), t, root, label[: ac.MAX_LABEL_CHARS], origin)
         git, nested, dirty = await self._git_facts(chain)
-        plan = await self._w(lambda: self._capture_plan(chain, dirty))
+        fold = await self._folds(chain) if dirty else False
+        plan = await self._w(lambda: self._capture_plan(chain, dirty, fold=fold))
         max_file = self._max_file_bytes()
 
         def read_all() -> list[bytes | _Skip | None]:
@@ -1177,17 +1211,64 @@ class AgentChanges:
         await self._w(publish)
         return cp
 
+    def _note_from_status(
+        self,
+        prev: CheckpointData,
+        dirty: list[tuple[GitFacts, list[str]]],
+        spec: GitIgnoreSpec | None,
+        *,
+        fold: bool,
+    ) -> None:
+        """Note against the previous checkpoint the files git lists as changed / untracked
+        now that it vouched for as clean then (lock held): they changed while it was the
+        newest. That is what a project without file events (WSL, a share) cannot see
+        otherwise — a deleted file (the scan finds modified files only), a file moved with
+        its old time — and a late watcher event is caught too. Only for a repository with
+        the same commit at both checkpoints (after a commit git compares with another one).
+        The new checkpoint's ``_mark`` writes ``prev`` too (``_dirty``; ``_mark`` itself
+        takes the lock)."""
+        root = prev.checkpoint.project_root
+        noted = False
+        for facts, rels in dirty:
+            for rel in rels:
+                parts = rel.split("/")
+                if not all(parts):
+                    continue
+                path = hp.display_path(Path(facts.repo_root).joinpath(*parts))
+                then = prev.git_for(path)
+                if then is None:
+                    continue
+                old, old_rel = then
+                if (
+                    not _same(old.repo_root, facts.repo_root)
+                    or old.head is None
+                    or old.head != facts.head
+                    or not old.clean(old_rel, fold=fold)
+                    or ac.tracked_rel(path, root, spec) is None
+                ):
+                    continue
+                key = ac.file_key(path)
+                if key not in prev.files or not prev.files[key].noted:
+                    prev.note(key, path, self._max_files)
+                    noted = True
+        if noted:
+            log.debug("agent changes: changes found by git status noted in %s", root)
+            self._dirty.add(prev.checkpoint.id)
+
     def _capture_plan(
-        self, chain: _Chain, dirty: list[tuple[GitFacts, list[str]]]
+        self, chain: _Chain, dirty: list[tuple[GitFacts, list[str]]], *, fold: bool = False
     ) -> list[tuple[str, str, PreImage | None]]:
         """What a new checkpoint reads: every file of the previous one (changed ones first,
         with its pre-image there for reuse), then the changed / untracked files git lists in
-        each repository (the project's first, then the nested ones)."""
+        each repository (the project's first, then the nested ones). First the changes git
+        shows since the previous checkpoint are noted there (:meth:`_note_from_status`)."""
         spec = self._spec_now()
         out: list[tuple[str, str, PreImage | None]] = []
         seen: set[str] = set()
         with self._lock:
             prev = chain.items[-1] if chain.items else None
+            if prev is not None:
+                self._note_from_status(prev, dirty, spec, fold=fold)
             records = sorted(prev.files.items(), key=lambda kv: not kv[1].noted) if prev else []
             for key, rec in records:
                 out.append((key, rec.path, rec.pre))
@@ -1469,6 +1550,14 @@ class AgentChanges:
         gone. Never use it to revert: :meth:`revert_plan` tells these cases apart and checks
         that the file is still what was listed."""
         return await self._image_bytes(change.checkpoint_id, change.pre_image, change.path)
+
+    def read_failed(self, change: Change) -> bool:
+        """The last read of ``change``'s pre-image failed (a git error or time-out, an
+        exception) rather than finding its bytes gone: worth another try (any thread)."""
+        digest = change.pre_image.digest
+        if digest is None:
+            return False
+        return (ac.file_key(change.path), digest) in self._read_failed
 
     async def target_bytes(self, change: Change) -> bytes | None:
         """The bytes of ``change.target`` (a range's end); None as for

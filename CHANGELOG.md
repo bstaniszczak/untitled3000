@@ -57,6 +57,22 @@ minor versions may still change settings, commands and the plugin API.
   keeps drawn effects and shaking off regardless.
 
 ### Fixed
+- **Agent changes: deleted files, line endings, missing old content.** In a WSL or network
+  project a file the agent deleted was never listed (the search finds modified files
+  only): files `git status` shows changed since the previous checkpoint (also the old
+  path of a `git mv`) are now listed with the turn — git cannot tell who changed them, so
+  your own edits between turns show too when an older checkpoint is picked. The old
+  content of an LF file read through Git for Windows (a WSL project with `git.wsl_mode`
+  "windows" or falling back to it, `core.autocrlf` / `text=auto`) came back with CRLF —
+  every line shown changed, a revert would have written CRLF; that git now converts like
+  the Linux git that checked the files out (`.gitattributes` still applies). A file whose
+  old content cannot be read any more (pruned history, a restart without local history,
+  checkpoints of 0.8.0 with `_noproject:…` versions) no longer shows the whole file as
+  added in its diff or in *Diff as Text*: it says the old content is not available (or
+  could not be read just now: refresh), and the pane offers no revert for it. Until
+  another checkpoint is picked, the pane now lists
+  the changes since the last prompt — after a turn, that turn's changes — instead of the
+  always-empty range since the turn's end.
 - **Agent changes in WSL and network projects.** The Agent changes pane said "No files
   changed since this checkpoint" for every project on a WSL or network path (and with
   `files.watch.force_polling`): it learns of changed files from file events, and those folders

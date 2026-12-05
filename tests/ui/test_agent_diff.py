@@ -10,12 +10,21 @@ from typing import Any
 
 import pytest
 
-from untitled3000.core.agent_changes import Change, ChangeSet, Checkpoint, PreImage, RevertPlan
+from untitled3000.core.agent_changes import (
+    REASON_GONE,
+    REASON_READ_FAILED,
+    Change,
+    ChangeSet,
+    Checkpoint,
+    PreImage,
+    RevertPlan,
+)
 from untitled3000.core.agent_review import accepted_baseline
 from untitled3000.core.diffdoc import from_texts
 from untitled3000.core.hunk_restore import change_rows_in, hunk_rows
 from untitled3000.core.textfile import TextFormat
 from untitled3000.ui.diffview.agent import AgentDiff
+from untitled3000.ui.diffview.controller import build
 
 OLD = "a\nb\n" + "".join(f"x{n}\n" for n in range(12)) + "i\nj\n"
 NEW = OLD.replace("b\n", "B\n").replace("i\n", "I\n")
@@ -110,6 +119,55 @@ def test_an_unknown_pre_image_is_not_shown_as_a_new_file(tmp_path: Path) -> None
     loaded = _run(src.load(encoding=None, fallback="utf-8"))
     assert loaded.old_text is None and not loaded.caps["keep"] and not loaded.caps["undo"]
     assert "not known" in loaded.detail
+    # no rows: never the whole file as added, the reason in the page's head
+    assert "not known" in loaded.file["unavailable"]
+    assert build(loaded, ignore_whitespace=False, max_lines=10_000, word_diff=False).doc.rows == ()
+
+
+@pytest.mark.parametrize("ignore_whitespace", [False, True])
+def test_a_pre_image_whose_bytes_are_gone_is_not_shown_as_a_new_file(
+    tmp_path: Path, ignore_whitespace: bool
+) -> None:
+    """A checkpoint of 0.8.0 whose snapshot id never resolves (``_noproject:15``): the diff
+    says the content before the change is gone — no rows, no accept / revert of rows."""
+    src, store = _source(tmp_path, OLD.encode(), NEW.encode())
+    store.pre = None  # pre_image_bytes: unreadable
+    store._change = lambda: Change(  # type: ignore[method-assign]
+        str(store.path),
+        "modified",
+        PreImage("disk", True, "0" * 64, 10, "history", snapshot_id="_noproject:15"),
+        "cp-1-0123456789ab",
+    )
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    assert loaded.old_text is None and not loaded.caps["keep"] and not loaded.caps["undo"]
+    assert loaded.file["unavailable"] == f"Not compared: {REASON_GONE}."
+    assert REASON_GONE in loaded.detail
+    built = build(loaded, ignore_whitespace=ignore_whitespace, max_lines=10_000, word_diff=False)
+    assert built.doc.rows == ()
+
+
+def test_diff_as_text_of_a_missing_pre_image_says_so(tmp_path: Path) -> None:
+    src, store = _source(tmp_path, OLD.encode(), NEW.encode())
+    store.pre = None
+    store._change = lambda: Change(  # type: ignore[method-assign]
+        str(store.path),
+        "modified",
+        PreImage("disk", True, "0" * 64, 10, "history", snapshot_id="_noproject:15"),
+        "cp-1-0123456789ab",
+    )
+    assert _run(src.patch_text()) == f"Not compared: {REASON_GONE}.\n"
+    # a read that failed (git time-out) is not "gone": try again
+    store.read_failed = lambda _c: True  # type: ignore[attr-defined]
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    assert loaded.file["unavailable"] == f"Not compared: {REASON_READ_FAILED}."
+
+
+def test_an_added_file_still_shows_its_lines(tmp_path: Path) -> None:
+    src, _store = _source(tmp_path, None, NEW.encode())
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    assert "unavailable" not in loaded.file
+    built = build(loaded, ignore_whitespace=False, max_lines=10_000, word_diff=False)
+    assert built.doc.rows and all(r.kind == "+" for r in built.doc.rows)
 
 
 def test_accepted_baseline_takes_only_the_chosen_rows() -> None:

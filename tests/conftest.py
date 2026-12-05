@@ -42,6 +42,12 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "wsl_e2e: the agent changes review end to end against a temp project inside a WSL "
+        "distribution (opt-in: set U3K_TEST_WSL_DISTRO=<distro>; the project lives under the "
+        "distribution's /tmp/u3k-e2e-<random> and is removed afterwards)",
+    )
+    config.addinivalue_line(
+        "markers",
         "docker_integration: talks to a real Docker engine (opt-in: set U3K_TEST_DOCKER=1); "
         "tests that build or start something use only a temp copy of "
         "tests/fixtures/docker_sample under a unique compose project name and remove it "

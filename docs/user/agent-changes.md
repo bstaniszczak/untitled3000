@@ -31,7 +31,9 @@ file watching off; the pane and your own checkpoints keep working.
 
 *Agent: Show Changes* (Claude menu → *Agent Changes*, View menu → *Agent Changes*) shows the
 pane at the bottom. On top: **Since** — the checkpoint the list starts from, newest first
-(time, why it was taken, the start of the prompt). Each row: the file, *added* / *modified*
+(time, why it was taken, the start of the prompt); until you pick one it is the last
+"before a prompt" (or manual) checkpoint, so after Claude Code's turn the list shows what
+that turn changed. Each row: the file, *added* / *modified*
 / *deleted*, lines added / removed, and — when a revert is not possible — why.
 
 - **Enter** or a **double click** opens the file's diff tab (`DIFF: name (agent 14:02)`).
@@ -86,7 +88,10 @@ status bar.
 - **Local history off** (`history.enabled` false): the content before a change is kept in
   memory only, so after a restart those files can no longer be reverted (they stay listed).
 - A file whose content at the checkpoint is not known (e.g. a file that was not tracked by
-  git and not read) is listed without a revert.
+  git and not read), or whose old content is no longer available (pruned from the local
+  history, kept in memory only before a restart, or recorded by an older version of the
+  editor in a way it can no longer read), is listed without a revert, and its diff tab
+  says so instead of showing the whole file as added.
 - **Several repositories in one project.** A checkpoint records the git state of the
   project's repository and of the repositories inside the project folder (e.g. `parcels/`,
   `util/`, a submodule) — at most 3 folders deep and 32 repositories; folders the editor
@@ -101,8 +106,12 @@ status bar.
   works — press **Refresh**). In WSL the search runs inside the distribution (`find`);
   elsewhere it walks the folder, at most 5 seconds and 100 000 entries — when a search
   stops early, a note says the list may be incomplete. Deleted files are not found this
-  way. A file in no git repository (neither the project folder nor a repository inside it)
-  has no git content to compare with: a changed file is listed, but without the old side
+  way; inside a git repository they show up once the turn ends (the turn-end checkpoint's
+  `git status` lists them — not after the agent committed). Git cannot tell who changed a
+  file: edits **you** made between the end of a turn and the next prompt, or while the
+  editor was closed, are listed too when you pick that older checkpoint (the default list,
+  since the last prompt, starts after them). A file in no git repository (neither the
+  project folder nor a repository inside it) has no git content to compare with: a changed file is listed, but without the old side
   of the diff and without revert, unless the local history has a version of it from before
   the checkpoint — or it was already changed in an earlier turn.
 

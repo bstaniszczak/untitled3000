@@ -67,13 +67,27 @@ async def read(path: Path) -> bytes | None:
 
 
 # -- listing ---------------------------------------------------------------------------------
-async def _counts(store: AgentChanges, change: Change, fallback: str) -> tuple[int, int] | None:
+def read_failed(store: Any, change: Change) -> bool:
+    """``store.read_failed(change)`` (``AgentChanges``): the last read of the pre-image
+    failed rather than finding it gone; False for a store without it."""
+    fn = getattr(store, "read_failed", None)
+    try:
+        return bool(fn(change)) if callable(fn) else False
+    except Exception:
+        return False
+
+
+async def _counts(
+    store: AgentChanges, change: Change, fallback: str
+) -> tuple[tuple[int, int] | None, str]:
+    """``(+/- line counts or None, ar.before_missing)`` of one listed change."""
     before = await store.pre_image_bytes(change)
-    if before is None and change.pre_image.exists is not False:
-        return None  # unknown: nothing to count against
+    missing = ar.before_missing(change, before, read_failed=read_failed(store, change))
+    if missing:
+        return None, missing  # nothing to count against
     now = await read(Path(change.path))
     if max(len(before or b""), len(now or b"")) > ar.COUNT_MAX_BYTES:
-        return None
+        return None, ""
 
     def count() -> tuple[int, int]:
         fmt = ar.text_format(now, before, fallback)
@@ -81,28 +95,30 @@ async def _counts(store: AgentChanges, change: Change, fallback: str) -> tuple[i
         new = None if now is None else ar.decode(now, fmt)
         return ar.line_counts(from_texts(old, new))
 
-    return await asyncio.to_thread(count)
+    return await asyncio.to_thread(count), ""
 
 
 async def list_rows(
     store: AgentChanges, root: Path, chosen: str | None, fallback: str
 ) -> tuple[list[Checkpoint], ChangeSet | None, list[ar.FileRow]]:
-    """The project's checkpoints (newest first), the changes since ``chosen`` (else the
-    newest) and the pane's rows."""
+    """The project's checkpoints (newest first), the changes since ``chosen`` (else
+    ``ar.default_checkpoint``: the newest prompt / manual one) and the pane's rows. The
+    first :data:`COUNT_FILES` rows get +/- counts and say when the content before the
+    change cannot be read (``ar.before_missing``: no revert)."""
     cps = await store.checkpoints(root)
-    cp = next((c for c in cps if c.id == chosen), cps[0] if cps else None)
+    cp = next((c for c in cps if c.id == chosen), ar.default_checkpoint(cps))
     if cp is None:
         return cps, None, []
     cs = await store.changes(cp)
     rows: list[ar.FileRow] = []
     for i, change in enumerate(cs.changes):
-        counts = None
+        counts, missing = None, ""
         if i < COUNT_FILES:
             try:
-                counts = await _counts(store, change, fallback)
+                counts, missing = await _counts(store, change, fallback)
             except Exception:
                 log.debug("agent changes: no line counts for %s", change.path, exc_info=True)
-        rows.append(ar.row_for(change, str(root), counts))
+        rows.append(ar.row_for(change, str(root), counts, missing))
     return cps, cs, rows
 
 

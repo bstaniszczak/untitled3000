@@ -18,7 +18,14 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core import history_ui
-from untitled3000.core.agent_changes import MAX_FILES, Change, Checkpoint
+from untitled3000.core.agent_changes import (
+    MAX_FILES,
+    REASON_GONE,
+    REASON_READ_FAILED,
+    REASON_UNKNOWN,
+    Change,
+    Checkpoint,
+)
 from untitled3000.core.diffdoc import DiffDocument
 from untitled3000.core.hunk_restore import change_rows_in, restore_rows
 from untitled3000.core.paths import path_key
@@ -203,7 +210,31 @@ class FileRow:
         }
 
 
-def row_for(change: Change, root: str | None, counts: tuple[int, int] | None) -> FileRow:
+def before_missing(change: Change, before: bytes | None, *, read_failed: bool = False) -> str:
+    """Why the content of ``change``'s file before the change cannot be shown — "" when it
+    can: its bytes were read (``before``, from ``AgentChanges.pre_image_bytes``) or the file
+    did not exist (an added file: the empty left side is the truth). Otherwise the left side
+    is *missing*: unknown (no source), or recorded but unreadable now — a pruned local
+    history version, memory lost at a restart, a snapshot id that no longer resolves (old
+    checkpoints of 0.8.0 carry ``_noproject:…`` ids), a git object that is gone. The diff then
+    shows this reason instead of the whole file as added, and nothing is revertible.
+    ``read_failed`` (``AgentChanges.read_failed``): the read failed (git error / time-out),
+    the bytes may well be there — said so, not "no longer available"."""
+    pre = change.pre_image
+    if before is not None or pre.exists is False:
+        return ""
+    if read_failed:
+        return REASON_READ_FAILED
+    if pre.reason:
+        return pre.reason
+    return REASON_UNKNOWN if pre.kind == "unknown" else REASON_GONE
+
+
+def row_for(
+    change: Change, root: str | None, counts: tuple[int, int] | None, missing: str = ""
+) -> FileRow:
+    """The pane's row of ``change``; ``missing``: :func:`before_missing` when known (the
+    row then offers no revert and says why)."""
     pre = change.pre_image
     return FileRow(
         change.path,
@@ -211,8 +242,8 @@ def row_for(change: Change, root: str | None, counts: tuple[int, int] | None) ->
         change.kind,
         counts[0] if counts else None,
         counts[1] if counts else None,
-        change.revertible,
-        pre.reason,
+        change.revertible and not missing,
+        missing or pre.reason,
     )
 
 
@@ -345,6 +376,17 @@ def revert_summary(
     return "Agent changes: " + (", ".join(parts) if parts else "nothing to revert")
 
 
+def default_checkpoint(checkpoints: Sequence[Checkpoint]) -> Checkpoint | None:
+    """The checkpoint the pane lists since when none is chosen (``checkpoints`` newest
+    first): the newest one that starts an exchange — a prompt's or a manual one — so after a
+    turn the list shows that turn's changes (the newest, a ``turn_end`` checkpoint, has an
+    empty range then); else the newest."""
+    return next(
+        (cp for cp in checkpoints if cp.origin != "turn_end"),
+        checkpoints[0] if checkpoints else None,
+    )
+
+
 @dataclass
 class PaneModel:
     """The state the "Agent changes" pane shows (one project)."""
@@ -352,7 +394,7 @@ class PaneModel:
     root: str | None = None
     enabled: bool = True
     checkpoints: list[Checkpoint] = field(default_factory=lambda: [])
-    selected_cp: str | None = None  # None: the newest
+    selected_cp: str | None = None  # None: default_checkpoint (the last prompt / manual)
     rows: list[FileRow] = field(default_factory=lambda: [])
     truncated: bool = False
     scan_incomplete: bool = False  # an unwatched project's scan stopped early
@@ -364,11 +406,12 @@ class PaneModel:
 
     @property
     def checkpoint(self) -> Checkpoint | None:
-        """The checkpoint the list is "since" (the chosen one, else the newest)."""
+        """The checkpoint the list is "since" (the chosen one, else
+        :func:`default_checkpoint`)."""
         for cp in self.checkpoints:
             if cp.id == self.selected_cp:
                 return cp
-        return self.checkpoints[0] if self.checkpoints else None
+        return default_checkpoint(self.checkpoints)
 
     def set_checkpoints(self, cps: Sequence[Checkpoint], *, follow_newest: bool = False) -> None:
         """Newest first. The choice stays while it exists; ``follow_newest``: back to the

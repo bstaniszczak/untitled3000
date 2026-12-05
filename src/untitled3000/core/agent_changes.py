@@ -119,6 +119,10 @@ REASON_TOO_BIG = "the content before the change is too big to read"
 REASON_RANGE = "a change between two checkpoints is not reverted: review it since a checkpoint"
 REASON_STALE = "the file changed since the list was made: refresh the review"
 REASON_GONE = "the content before the change is no longer available"
+REASON_READ_FAILED = (
+    "the content before the change could not be read just now (git failed or took too long):"
+    " refresh to try again"
+)
 REASON_NOTHING = "nothing to revert"
 REASON_OUTSIDE = "the file is a link to a place outside the project: not reverted"
 REASON_NOT_KEPT = "the content before the change was not kept (too big, or local history is off)"
