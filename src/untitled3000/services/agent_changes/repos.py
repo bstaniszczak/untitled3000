@@ -16,8 +16,9 @@ slow:
   :data:`WALK_MAX_ENTRIES` entries and :data:`WALK_BUDGET_S`.
 
 Both look at most :data:`~untitled3000.core.agent_scan.REPO_DEPTH` folders deep, do not
-follow links, do not enter ``.git`` folders, prune the built-in ignored names,
-``.untitled/local`` and the bare names of ``history.exclude``, and stop at
+follow links, do not enter ``.git`` folders, prune the built-in ignored names, installed
+dependencies (``node_modules``, ``.venv`` …: ``REPO_PRUNE``), ``.untitled/local`` and the
+bare names of ``history.exclude``, and stop at
 :data:`~untitled3000.core.agent_changes.MAX_NESTED_REPOS` repositories. Never raises for an I/O
 problem (logged; an incomplete result).
 """
@@ -77,9 +78,9 @@ def walk_repos(
 ) -> RepoScan:
     """Folders at most ``depth`` levels below ``root`` holding a ``.git`` (folder or file),
     breadth first (blocking: run it on a worker thread). Links and junctions are not
-    followed, ``.git`` folders not entered; pruned: ``names`` + built-in names, ``dirs``,
-    ``.untitled/local``."""
-    prune = frozenset((*BUILTIN_IGNORES, *names))
+    followed, ``.git`` folders not entered; pruned: ``names`` + built-in names +
+    :data:`~untitled3000.core.agent_scan.REPO_PRUNE`, ``dirs``, ``.untitled/local``."""
+    prune = frozenset((*BUILTIN_IGNORES, *sc.REPO_PRUNE, *names))
     prune_dirs = frozenset(dirs)
     local = tuple(tuple(p.strip("/").split("/")) for p in BUILTIN_PATHS)
     start = clock()

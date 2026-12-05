@@ -125,6 +125,17 @@ def _prune_expr(names: Sequence[str], dirs: Sequence[str], paths: Sequence[str])
 
 #: folders below a project root looked into for nested repositories (``a/b/c/.git``)
 REPO_DEPTH = 3
+#: names the search for nested repositories never looks into, whatever ``history.exclude``
+#: says: installed dependencies (a package with a ``.git`` is no repository of the project)
+REPO_PRUNE: tuple[str, ...] = (
+    "node_modules",
+    "bower_components",
+    ".venv",
+    "venv",
+    ".tox",
+    ".nox",
+    "site-packages",
+)
 
 
 def repo_find_args(
@@ -137,7 +148,7 @@ def repo_find_args(
     print — NUL-terminated — every folder at most ``depth`` levels below it holding a
     ``.git`` (a folder, or the file of a submodule / linked worktree); ``.`` is the project's
     own. A ``.git`` folder is never entered; the pruned names, folders and paths are those
-    of :func:`find_args`; mount points are not crossed."""
+    of :func:`find_args` plus :data:`REPO_PRUNE`; mount points are not crossed."""
     return [
         ".",
         "-xdev",
@@ -150,7 +161,7 @@ def repo_find_args(
         "-printf",
         "%h\\0",
         "-o",
-        *_prune_expr(names, dirs, paths),
+        *_prune_expr([*REPO_PRUNE, *names], dirs, paths),
     ]
 
 

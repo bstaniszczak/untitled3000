@@ -43,10 +43,13 @@ def test_walk_finds_folders_and_files_named_dot_git(tmp_path: Path) -> None:
     write(root / "sub" / "mod" / ".git", "gitdir: ../../.git/modules/mod\n")  # a submodule
     (root / "a" / "b" / "c" / ".git").mkdir(parents=True)  # depth 3: found
     (root / "a" / "b" / "c" / "d" / ".git").mkdir(parents=True)  # depth 4: too deep
-    (root / "node_modules" / "x" / ".git").mkdir(parents=True)  # pruned
+    # installed dependencies: pruned whatever history.exclude says
+    (root / "node_modules" / "x" / ".git").mkdir(parents=True)
+    (root / "web" / "node_modules" / "pkg" / ".git").mkdir(parents=True)
+    (root / ".venv" / "src" / "lib" / ".git").mkdir(parents=True)
     (root / "skip" / "y" / ".git").mkdir(parents=True)  # history.exclude name
     (root / ".untitled" / "local" / "z" / ".git").mkdir(parents=True)
-    got = repos.walk_repos(str(root), names=["node_modules"], dirs=["skip"])
+    got = repos.walk_repos(str(root), dirs=["skip"])
     want = [root / "a" / "b" / "c", root / "parcels", root / "sub" / "mod"]
     assert got == RepoScan(tuple(sorted(str(p) for p in want)), True, "walk")
 
