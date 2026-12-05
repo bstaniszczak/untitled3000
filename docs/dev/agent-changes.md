@@ -55,6 +55,17 @@ blob over 32 MiB or any git error gives `unknown` with a reason — never "absen
 would delete the file. Gitlinks are found at resolution time (the folder's entry type in the
 commit), so no list of submodules has to be kept with the checkpoint.
 
+**Which repository** (`CheckpointData.git_for(path)`): a checkpoint holds the facts of the
+repository holding the project root (`git`) and of the repositories nested inside the
+project (`nested`, see below); a file's facts are those of the **innermost** one holding it
+(the shortest relative path). A nested repository's facts win even when they are incomplete
+(its status failed or timed out: recorded as `complete` False) — the outer repository never
+vouches for a file inside a nested one. A nested repository that was *not* found (deeper
+than the search, over the cap) falls back to the outer facts, which are safe there: git
+lists an embedded repository as an untracked or ignored `dir/` (not clean), and a
+submodule is a gitlink on the way (`unknown`, above). So a registered submodule that the
+search finds uses its own commit (innermost wins); one it does not find stays `unknown`.
+
 **Case.** Records are keyed by `core.agent_changes.file_key`: `path_key`, case-folded on
 Windows except for WSL paths (`core.paths.is_wsl_path` — a Linux file system, where `Foo.txt`
 and `foo.txt` are two files and keep two records). macOS and Linux keys keep the case: on a
@@ -86,6 +97,36 @@ source otherwise; the files of a wholly untracked folder, which status lists as 
 from `git ls-files --others --exclude-standard -- <dir>` within the same caps; ignored files
 are not read). **Hand the prompt to the agent only after
 `new_checkpoint` returned**: a file it changes meanwhile would be captured changed.
+
+**Nested repositories.** The same status runs in every repository found inside the project
+folder — a project folder that is no repository but holds several (`parcels/.git`,
+`util/.git`), a clone in an ignored folder, a submodule (`.git` file) — and their changed /
+untracked files are captured too (after the project repository's, within the same caps):
+
+* **The search** (`services/agent_changes/repos.py`, `nested_repos`): folders at most
+  `REPO_DEPTH` (3) levels below the root holding a `.git` folder or file, at most
+  `MAX_NESTED_REPOS` (32); `.git` folders are not entered, links / junctions not followed,
+  the built-in ignored names, `.untitled/local` and the bare names of `history.exclude` are
+  pruned (as the scan does). A WSL project runs `find` inside the distribution
+  (`wsl_command`, argv only: the path is the `cd` argument; `core.agent_scan.
+  repo_find_args`: `-xdev -maxdepth 4 -name .git -prune -printf '%h\0' -o ( … ) -prune`;
+  6 s, 1 MiB); when it cannot run, and for any other project: a breadth-first `os.scandir`
+  walk on the scans' threads (20 000 entries, 2 s). The editor's git hub only discovers the
+  repository *above* a file, so there is nothing to reuse.
+* **Cached per project** for `NESTED_TTL_S` (60 s, monotonic clock): the prompt and the
+  turn-end checkpoint of one exchange share one search. A repository created within that
+  minute is found by a later checkpoint (until then its files fall back as described above).
+* **Bounded**: the search runs concurrently with the project repository's status; then the
+  nested statuses, at most `NESTED_CONCURRENCY` (4) at a time, each within
+  `NESTED_STATUS_TIMEOUT` (8 s) and all within `NESTED_BUDGET_S` (10 s) of the start
+  (cancelling kills git's process tree). A repository not done in time, or whose
+  `rev-parse --show-toplevel` is not that folder, is recorded with incomplete facts; the
+  other repositories and the checkpoint are not affected. The project repository's status
+  keeps its own 30 s limit, as before.
+* **Cost** for a project that is one ordinary repository: one depth-3 walk of its folders
+  (pruned as above; about 100 `scandir` calls and 1 300 entries for this editor's own
+  repository with its `.venv` — milliseconds, while `git status` itself reads the whole
+  tree) run concurrently with that status, at most once a minute. Finding nothing, the checkpoint and its file are exactly as before.
 
 ### Listing changes
 
@@ -166,7 +207,7 @@ uses the data folder for the rest of the run). Reading looks at both places; a c
 found in both: the copy with the larger `saved_ms` wins.
 
 **File format** (`core.agent_changes.to_doc` / `from_doc`; a contract — change it only with
-a new `version`):
+a new `version`, or with an optional field an older build may ignore):
 
 ```json
 {"format": "u3k-agent-checkpoint", "version": 1,
@@ -174,12 +215,22 @@ a new `version`):
  "root": "C:\\work\\proj", "label": "", "origin": "prompt",
  "git": {"repo_root": "C:\\work\\proj", "head": "<40 or 64 hex>|null",
          "dirty": ["src/a.py", "build/"], "complete": true} | null,
+ "nested_git": [{"repo_root": "C:\\work\\proj\\parcels", "head": …, "dirty": […],
+                 "complete": true}, …],                       (optional, 0.8.1)
  "files": [{"path": "C:\\work\\proj\\src\\a.py", "noted": true,
             "pre": {"kind": "disk", "exists": true, "digest": "<sha256>", "size": 12,
                     "where": "history", "snapshot_id": "<project-id>-p:42"} | null}],
  "overflow": false, "saved_ms": 1764800000123,
  "signature": "hmac-sha256:…"}
 ```
+
+`nested_git` (the facts of the nested repositories) is written only when there are some, so
+a project of one repository writes exactly the old document. It needed no new `version`: an
+older build ignores the field (`from_doc` reads known keys only; the signature covers the
+whole document either way) and reads `git` as before — for the folder of several
+repositories that is today's "no facts", and a `git_blob` pre-image resolved from a nested
+repository then reads as gone (its commit is not in the outer repository, and the bytes are
+checked against the digest anyway).
 
 Written atomically (temp + replace), coalesced (one write per burst of notes), ASCII JSON.
 Local history keeps the bytes as `reason="agent"`, `checkpoint_id=<id>` snapshots
@@ -208,14 +259,18 @@ a checkpoint would be **listed by the review on its own** and offers *revert*, a
   root must be the project's (`file_key`), every file path inside it
   (`history_policy.safe_entry_path`: no `..`, UNC / device spelling, drive switch), kinds /
   `where` from the known sets and consistent, digests / oids / snapshot ids by pattern, git
-  paths as safe relative parts, the repository root must contain or lie in the project, sizes
+  paths as safe relative parts, the repository root must contain or lie in the project
+  (a `nested_git` root: strictly inside it, a safe path there, each listed once and not the
+  `git` one, at most 32), sizes
   and counts bounded (16 MiB per file in the data folder, 4 MiB in a project, at most
   200 files per place, `MAX_FILES` records, 5000
   git paths, label 200 / reason 256 characters). Anything off: the whole file is ignored.
 * **Bytes are verified**: `pre_image_bytes` returns bytes only when their SHA-256 equals the
   recorded digest (a replaced history store or git object cannot change what is restored). A
-  git blob is read only from the repository `discover` finds for the project now, and only
-  when its root is the recorded one.
+  git blob is read only from the repository whose facts hold the file (`git_for`) — for the
+  project's facts the one `discover` finds for the project now, for nested facts the one
+  `discover` finds at the recorded root — only when its root is the recorded one, and only
+  at that repository's recorded commit.
 * **Links**: the folders on the way (`store_dir`) and each checkpoint file (`lstat`) — a link
   or junction is not read; a file is not written through one.
 
@@ -401,8 +456,9 @@ newest checkpoint are noted exactly like watcher events. A watched project never
   incomplete (`agent_review.SCAN_INCOMPLETE`) for every range that includes it
   (`scan_incomplete`). What was found is noted anyway.
 
-What such a project then shows: without git facts (the project folder is no repository —
-nested repositories are not looked into) a noted file's pre-image is the newest `save` /
+What such a project then shows: a file in a repository (the project's or one nested in it,
+[above](#what-a-new-checkpoint-records)) gets its git pre-image like anywhere else. Without
+git facts for it a noted file's pre-image is the newest `save` /
 `agent` local-history version before the checkpoint, else `unknown` (listed while it
 exists, no left side in the diff, no revert, accept works; a deleted file with an unknown
 pre-image is not listed). The turn-end checkpoint captures every noted file as `disk`, so a
@@ -491,4 +547,6 @@ checkpoint is stored.
 Tests: `tests/ui/test_agent_hooks.py`, `test_agent_diff.py`, `test_agent_pane_model.py`
 (no wx: fakes of the store, the terminal, the bridge, the index); the scan:
 `tests/core/test_agent_scan.py`, `tests/services/agent_changes/test_unwatched_scan.py` (a
-fake `wsl.exe` runner: no distribution needed).
+fake `wsl.exe` runner: no distribution needed); nested repositories:
+`tests/services/agent_changes/test_nested_repos.py` (real temp repositories, a fake runner
+for WSL).

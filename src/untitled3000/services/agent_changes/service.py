@@ -16,9 +16,11 @@ See docs/dev/agent-changes.md. The pure model is ``core/agent_changes.py``.
   there that does not verify (copied in, committed by someone, edited) is ignored — never
   listed, never deleted — and every value of a file that does is checked again
   (``core.agent_changes.from_doc``).
-* **Git facts**: ``git status`` of the project's repository is recorded with each
-  checkpoint (the git service's runner; nothing is written to the repository): a file git
-  did not list was clean, its pre-image is the blob at the checkpoint's commit.
+* **Git facts**: ``git status`` of the project's repository — and of every repository
+  nested inside the project folder (``repos.nested_repos``, bounded) — is recorded with each
+  checkpoint (the git service's runner; nothing is written to a repository): a file the
+  innermost repository holding it did not list was clean, its pre-image is the blob at
+  that repository's commit.
 
 Threading: every public coroutine must run on the ``AsyncRuntime`` loop. The model is
 changed on one writer thread (FIFO: a note and a checkpoint are applied in the order they
@@ -38,7 +40,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -66,6 +68,7 @@ from untitled3000.core.paths import default_paths, is_wsl_path, rel_under
 from untitled3000.core.project_state import AGENT_CHANGES_DIR, SIGNATURE_KEY, LocalState
 from untitled3000.core.settings import Settings
 from untitled3000.platform import IS_WINDOWS
+from untitled3000.services.agent_changes.repos import RepoScan, nested_repos
 from untitled3000.services.git import GitException, GitRepo, GitRunner, discover
 from untitled3000.services.git.parsers import parse_status_v2
 from untitled3000.services.local_history import LocalHistory
@@ -101,6 +104,17 @@ STATUS_TIMEOUT = 30.0
 GIT_BLOB_LIMIT = 32 * 1024 * 1024
 #: concurrent git / history look-ups of one ``changes`` call
 RESOLVE_CONCURRENCY = 8
+#: the nested repositories found in a project are reused by checkpoints for this long
+NESTED_TTL_S = 60.0
+#: a checkpoint's work on nested repositories (the search, then their ``git status``) ends
+#: this long after it began; what is not done by then is recorded as incomplete
+NESTED_BUDGET_S = 10.0
+#: ... per repository (``rev-parse``, ``status``, ``ls-files`` of untracked folders)
+NESTED_STATUS_TIMEOUT = 8.0
+#: nested repositories whose status runs at the same time
+NESTED_CONCURRENCY = 4
+
+type FindRepos = Callable[[str, Sequence[str]], Awaitable[RepoScan]]
 
 
 def agent_changes_dir() -> Path:
@@ -252,6 +266,10 @@ class _Chain:
     repo: GitRepo | None = None
     repo_known: bool = False
     fold: bool | None = None  # the project's file system ignores case (None: not probed)
+    # file_key(nested repository root) -> its repository now (None: not one any more)
+    repos: dict[str, GitRepo | None] = field(default_factory=lambda: {})
+    nested: tuple[str, ...] | None = None  # nested repository roots found (None: not yet)
+    nested_at: float = 0.0  # when (monotonic)
 
     def index(self, checkpoint_id: str) -> int | None:
         for i, d in enumerate(self.items):
@@ -285,12 +303,15 @@ class AgentChanges:
         memory_budget: int = MEMORY_BUDGET,
         is_redirected: Callable[[str | os.PathLike[str]], bool] = platform.is_redirected,
         clock: Callable[[], int] = lambda: int(time.time() * 1000),
+        find_repos: FindRepos = nested_repos,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         """``history``: the editor's local history (pre-images go there; its limits and
         exclusion list apply). ``local_state``: decides which projects keep their
         checkpoints in their own folder (None: all in ``base_dir``, default
         ``<data>/agent-changes``). ``git_runner``: git facts at a checkpoint (None: none).
-        ``keep()``: checkpoints kept per project, read at every new checkpoint."""
+        ``keep()``: checkpoints kept per project, read at every new checkpoint.
+        ``find_repos(root, history_exclude)``: the repositories nested in a project."""
         self.history = history
         self.base_dir = base_dir if base_dir is not None else agent_changes_dir()
         self._local = local_state
@@ -300,6 +321,8 @@ class AgentChanges:
         self._memory_budget = memory_budget
         self._is_redirected = is_redirected
         self._clock = clock
+        self._find_repos = find_repos
+        self._monotonic = monotonic
         self._lock = threading.Lock()
         self._chains: dict[str, _Chain] = {}  # file_key(root) -> chain
         self._owner: dict[str, str] = {}  # checkpoint id -> file_key(root)
@@ -702,7 +725,7 @@ class AgentChanges:
                 return replace(pre, where="", reason=ac.REASON_LOST)
         return pre
 
-    async def _image_bytes(self, checkpoint_id: str, pre: PreImage) -> bytes | None:
+    async def _image_bytes(self, checkpoint_id: str, pre: PreImage, path: str) -> bytes | None:
         if pre.exists is not True or pre.digest is None:
             return None
         data: bytes | None = None
@@ -716,10 +739,21 @@ class AgentChanges:
                 chain = self._chain_of(checkpoint_id)
                 with self._lock:
                     owner = self._data_of(checkpoint_id)
-                    git = owner.git if owner is not None else None
-                repo = await self._repo(chain) if chain is not None else None
-                # only from the repository the facts were taken in (the project's now)
-                if repo is not None and git is not None and _same(repo.root, git.repo_root):
+                    found = owner.git_for(path) if owner is not None else None
+                git = found[0] if found is not None else None
+                repo = (
+                    await self._repo_for(chain, owner, git)
+                    if chain is not None and owner is not None and git is not None
+                    else None
+                )
+                # only from the repository the facts were taken in (the one holding the
+                # file now), and only that repository's commit at the checkpoint
+                if (
+                    repo is not None
+                    and git is not None
+                    and _same(repo.root, git.repo_root)
+                    and pre.git_oid == git.head
+                ):
                     # the stored size first: a blob over the cap is never read into memory
                     entry = await self._tree_entry(repo, pre.git_oid, pre.git_path)
                     if (
@@ -765,12 +799,113 @@ class AgentChanges:
         chain.repo_known = True
         return chain.repo
 
-    async def _git_facts(self, chain: _Chain) -> tuple[GitFacts | None, list[str]]:
-        """``git status`` now: the facts to keep and the paths of changed / untracked files
-        (repository-relative) worth capturing."""
-        repo = await self._repo(chain, refresh=True)
-        if repo is None:
-            return None, []
+    async def _repo_at(
+        self, chain: _Chain, repo_root: str, *, refresh: bool = False
+    ) -> GitRepo | None:
+        """The repository whose top is ``repo_root`` (a nested one; cached per project).
+        None: there is none now (no repository, or ``repo_root`` lies in another one)."""
+        if self._runner is None:
+            return None
+        key = ac.file_key(repo_root)
+        if not refresh and key in chain.repos:
+            return chain.repos[key]
+        try:
+            loc = await discover(repo_root, self._runner)
+        except Exception as e:
+            log.info("agent changes: no git repository at %s: %s", repo_root, e)
+            loc = None
+        repo = (
+            GitRepo(self._runner, *loc) if loc is not None and _same(loc.root, repo_root) else None
+        )
+        chain.repos[key] = repo
+        return repo
+
+    async def _repo_for(
+        self, chain: _Chain, owner: CheckpointData, git: GitFacts
+    ) -> GitRepo | None:
+        """The repository to read ``git``'s blobs from: the project's (the one ``discover``
+        finds for the project root) for the root facts, else the nested one."""
+        if git is owner.git:
+            return await self._repo(chain)
+        return await self._repo_at(chain, git.repo_root)
+
+    async def _nested_roots(self, chain: _Chain, timeout: float) -> tuple[str, ...]:
+        """The repositories nested in the project: found again when the last search is
+        older than :data:`NESTED_TTL_S`. A search cut short by ``timeout`` or failing finds
+        none and is reused as well (a share that hangs must not hold every checkpoint)."""
+        now = self._monotonic()
+        if chain.nested is not None and now - chain.nested_at < NESTED_TTL_S:
+            return chain.nested
+        try:
+            async with asyncio.timeout(max(0.0, timeout)):
+                found = await self._find_repos(chain.root, self.history_exclude)
+        except TimeoutError:
+            log.info("agent changes: looking for repositories in %s took too long", chain.root)
+            found = RepoScan((), False)
+        except Exception:
+            log.exception("agent changes: looking for repositories in %s failed", chain.root)
+            found = RepoScan((), False)
+        spec = self._spec_now()
+        roots = tuple(
+            dict.fromkeys(
+                hp.display_path(r)
+                for r in found.roots
+                if ac.tracked_rel(hp.display_path(r), chain.root, spec) is not None
+            )
+        )[: ac.MAX_NESTED_REPOS]
+        if not found.complete:
+            log.info("agent changes: the search for repositories in %s is incomplete", chain.root)
+        chain.nested, chain.nested_at = roots, now
+        return roots
+
+    async def _git_facts(
+        self, chain: _Chain
+    ) -> tuple[GitFacts | None, tuple[GitFacts, ...], list[tuple[GitFacts, list[str]]]]:
+        """``git status`` now of the project's repository and of the repositories nested in
+        the project (concurrently, bounded): the facts to keep (root, nested) and, per
+        repository, the paths of changed / untracked files (repository-relative) worth
+        capturing. A nested repository whose status cannot be had in time is recorded with
+        incomplete facts: nothing vouches for its files (never the outer repository)."""
+        if self._runner is None:
+            return None, (), []
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + NESTED_BUDGET_S
+
+        async def outer() -> tuple[GitFacts, list[str]] | None:
+            repo = await self._repo(chain, refresh=True)
+            return await self._status(repo) if repo is not None else None
+
+        root_got, roots = await asyncio.gather(
+            outer(), self._nested_roots(chain, deadline - loop.time())
+        )
+        top = root_got[0] if root_got is not None else None
+        if top is not None:
+            roots = tuple(r for r in roots if not _same(r, top.repo_root))
+        gate = asyncio.Semaphore(NESTED_CONCURRENCY)
+
+        async def nested(root: str) -> tuple[GitFacts, list[str]]:
+            got: tuple[GitFacts, list[str]] | None = None
+            async with gate:
+                left = min(NESTED_STATUS_TIMEOUT, deadline - loop.time())
+                try:
+                    async with asyncio.timeout(max(0.0, left)):
+                        repo = await self._repo_at(chain, root, refresh=True)
+                        got = await self._status(repo) if repo is not None else None
+                except TimeoutError:
+                    log.info("agent changes: git status of %s took too long", root)
+                except Exception:
+                    log.exception("agent changes: git status of %s failed", root)
+            if got is None or not _same(got[0].repo_root, root):
+                return GitFacts(root, None, (), complete=False), []
+            return got
+
+        inner = await asyncio.gather(*(nested(r) for r in roots))
+        captures = ([root_got] if root_got is not None else []) + list(inner)
+        return top, tuple(f for f, _ in inner), captures
+
+    async def _status(self, repo: GitRepo) -> tuple[GitFacts, list[str]] | None:
+        """``git status`` of ``repo`` now: its facts and the paths of changed / untracked
+        files (repository-relative) worth capturing. None: it failed."""
         try:
             out = await repo.git(
                 "status",
@@ -784,10 +919,10 @@ class AgentChanges:
             st = parse_status_v2(out.stdout)
         except GitException as e:
             log.info("agent changes: git status failed in %s: %s", repo.root, e)
-            return None, []
+            return None
         except Exception:
             log.exception("agent changes: git status failed")
-            return None, []
+            return None
         dirty, complete = ac.git_dirty((e.path, e.orig_path) for e in st.entries)
         capture = [
             e.path
@@ -907,17 +1042,17 @@ class AgentChanges:
 
     async def _resolve(self, chain: _Chain, owner: CheckpointData, path: str) -> PreImage:
         """A noted file's content at ``owner``'s checkpoint, found afterwards: the git blob
-        when git said the file was clean then (``git_blob``; not in that commit = it did not
-        exist), else the newest local-history version at or before the checkpoint whose reason
-        says it was the file's content on disk (``core.agent_changes.BASELINE_REASONS``:
-        ``history``), else ``unknown``."""
-        git = owner.git
+        when the innermost repository holding it said the file was clean then (``git_blob``;
+        not in that commit = it did not exist), else the newest local-history version at or
+        before the checkpoint whose reason says it was the file's content on disk
+        (``core.agent_changes.BASELINE_REASONS``: ``history``), else ``unknown``."""
+        found = owner.git_for(path)
         unknown = PreImage.unknown()
-        if git is not None and self._runner is not None:
-            rel = rel_under(path, git.repo_root)
+        if found is not None and self._runner is not None:
+            git, rel = found
             fold = await self._folds(chain)
-            if rel and git.clean(rel, fold=fold):
-                repo = await self._repo(chain)
+            if git.clean(rel, fold=fold):
+                repo = await self._repo_for(chain, owner, git)
                 if repo is not None and _same(repo.root, git.repo_root):
                     if git.head is None:  # no commit yet and not untracked: it did not exist
                         return PreImage.absent("git_blob")
@@ -983,8 +1118,8 @@ class AgentChanges:
             last = chain.items[-1].checkpoint.time_ms if chain.items else 0
         t = max(self._clock(), last + 1)
         cp = Checkpoint(ac.new_checkpoint_id(t), t, root, label[: ac.MAX_LABEL_CHARS], origin)
-        git, dirty = await self._git_facts(chain)
-        plan = await self._w(lambda: self._capture_plan(chain, git, dirty))
+        git, nested, dirty = await self._git_facts(chain)
+        plan = await self._w(lambda: self._capture_plan(chain, dirty))
         max_file = self._max_file_bytes()
 
         def read_all() -> list[bytes | _Skip | None]:
@@ -998,7 +1133,7 @@ class AgentChanges:
             return out
 
         reads = await self._io(read_all)
-        data = CheckpointData(cp, git)
+        data = CheckpointData(cp, git, nested=nested)
         for (key, path, _prev), got in zip(plan, reads, strict=True):
             if isinstance(got, _Skip):
                 continue
@@ -1020,10 +1155,11 @@ class AgentChanges:
         return cp
 
     def _capture_plan(
-        self, chain: _Chain, git: GitFacts | None, dirty: list[str]
+        self, chain: _Chain, dirty: list[tuple[GitFacts, list[str]]]
     ) -> list[tuple[str, str, PreImage | None]]:
         """What a new checkpoint reads: every file of the previous one (changed ones first,
-        with its pre-image there for reuse), then git's changed / untracked files."""
+        with its pre-image there for reuse), then the changed / untracked files git lists in
+        each repository (the project's first, then the nested ones)."""
         spec = self._spec_now()
         out: list[tuple[str, str, PreImage | None]] = []
         seen: set[str] = set()
@@ -1033,8 +1169,8 @@ class AgentChanges:
             for key, rec in records:
                 out.append((key, rec.path, rec.pre))
                 seen.add(key)
-        if git is not None:
-            for rel in dirty:
+        for git, rels in dirty:
+            for rel in rels:
                 parts = rel.split("/")
                 if not all(parts):
                     continue
@@ -1044,6 +1180,8 @@ class AgentChanges:
                     continue
                 out.append((key, path, None))
                 seen.add(key)
+                if len(out) >= CAPTURE_MAX_FILES:
+                    return out
         return out[:CAPTURE_MAX_FILES]
 
     def _publish(self, chain: _Chain, data: CheckpointData) -> None:
@@ -1294,7 +1432,7 @@ class AgentChanges:
             decided = ac.plan_revert(change, digest)
             if decided is not None:
                 return decided
-            data = await self._image_bytes(change.checkpoint_id, change.pre_image)
+            data = await self._image_bytes(change.checkpoint_id, change.pre_image, change.path)
         except Exception:
             log.exception("agent changes: planning a revert failed")
             return RevertPlan("none", reason=ac.REASON_GONE)
@@ -1307,7 +1445,7 @@ class AgentChanges:
         digest). None: the file did not exist, the pre-image is unknown, or its bytes are
         gone. Never use it to revert: :meth:`revert_plan` tells these cases apart and checks
         that the file is still what was listed."""
-        return await self._image_bytes(change.checkpoint_id, change.pre_image)
+        return await self._image_bytes(change.checkpoint_id, change.pre_image, change.path)
 
     async def target_bytes(self, change: Change) -> bytes | None:
         """The bytes of ``change.target`` (a range's end); None as for
@@ -1315,7 +1453,7 @@ class AgentChanges:
         read the file)."""
         if change.target is None or change.target_checkpoint_id is None:
             return None
-        return await self._image_bytes(change.target_checkpoint_id, change.target)
+        return await self._image_bytes(change.target_checkpoint_id, change.target, change.path)
 
     async def accept(
         self,
