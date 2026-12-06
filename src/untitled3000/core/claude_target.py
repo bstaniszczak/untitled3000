@@ -265,6 +265,10 @@ class BridgeEndpoint:
     auth_token: str = field(repr=False)
     bind_host: str = LOOPBACK
     connect_host: str = LOOPBACK
+    #: the Claude Code hook listener on the same hosts (``core/claude_hooks.py``); None =
+    #: no hooks for this launch (``agent_changes.cli_hooks`` off)
+    hooks_port: int | None = None
+    hooks_token: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -556,6 +560,7 @@ def launch_spec(
     wsl_exe: str = "wsl.exe",
     env_via: Literal["argv", "wslenv"] = "argv",
     login: bool = True,
+    secret_env: Mapping[str, str] | None = None,
 ) -> LaunchSpec:
     """The PTY launch of ``argv`` (a Claude Code or shell profile) for ``target``.
 
@@ -570,12 +575,17 @@ def launch_spec(
       (:data:`LOGIN_SCRIPT`). ``argv=None`` = the distribution's login shell itself
       (``wsl.exe -d <distro> --cd <cwd>``; variables via ``WSLENV``). ``WSL_UTF8=1`` keeps
       wsl.exe's own messages readable in the terminal.
+
+    ``secret_env`` (the hook token) never goes on a command line: the environment block,
+    for WSL forwarded with ``WSLENV`` whatever ``env_via`` says.
     """
     extra = {**(env or {}), **bridge_env(target)}
+    secret = dict(secret_env or {})
     if target.kind != "wsl":
         if not argv:
             raise ValueError("a non-WSL launch needs a command")
-        return LaunchSpec(tuple(argv), {**base_env, **extra}, target.cwd, shlex.join(argv))
+        block = {**base_env, **extra, **secret}
+        return LaunchSpec(tuple(argv), block, target.cwd, shlex.join(argv))
     assert target.distro is not None and target.linux_cwd is not None
     head = [wsl_exe, "-d", target.distro, "--cd", target.linux_cwd]
     block = {**base_env, **WSL_EXE_ENV}
@@ -587,6 +597,9 @@ def launch_spec(
         pairs: list[str] = []
     else:
         pairs = [f"{k}={v}" for k, v in extra.items()]
+    if secret:
+        block.update(secret)
+        block["WSLENV"] = wslenv(secret, block.get("WSLENV"))
     if argv is None:
         return LaunchSpec(tuple(head), block, None, shlex.join(shown))
     tail = ["sh", "-c", LOGIN_SCRIPT, "u3k", *argv] if login else list(argv)
