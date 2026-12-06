@@ -105,7 +105,7 @@ listener: `services/claude_bridge/hook_server.py`.
   `agent_changes.enabled and agent_changes.cli_hooks` — so the settings apply to terminals
   started afterwards) binds a second socket on the endpoint's `bind_host` (loopback
   natively, the WSL gateway address for NAT-mode WSL; the URL uses `connect_host`), started
-  and closed with the endpoint. Asyncio streams, one request per connection: `POST` to
+  and closed with the endpoint. A listener that fails to start closes its socket and is dropped: the port is already in the launch, and a refused connection is a fast, non-blocking hook error where an open port nobody accepts on would hold every prompt for the 20 s hook timeout. Asyncio streams, one request per connection: `POST` to
   `/prompt` or `/stop` only (`404` / `405`), `Authorization` compared with
   `secrets.compare_digest` (`401`), `Content-Length` (or chunked) required (`411`), caps
   16 KiB header / 1 MiB body (`413`) / 10 s to send the request / 16 connections. The answer
@@ -114,7 +114,7 @@ listener: `services/claude_bridge/hook_server.py`.
   Nothing raises into the loop.
 - **Routing.** Endpoints are per terminal, so the endpoint names the terminal; the payload's
   `cwd` (a Linux path for WSL) is mapped with the endpoint's `PathMapper` and must lie in
-  the project (`hook_root`), else the event is ignored. The event is posted to the GUI
+  the project (`hook_root`), else the event is ignored (a WARNING with both paths, once per endpoint). The event is posted to the GUI
   thread → `ClaudeBridgeService.hook_event` → `on_hook(terminal_id, root, event, done)` (set
   by `AgentHooks` while the review is on). A `prompt`'s `200` is sent when `done()` is called
   or after `PROMPT_ANSWER_CAP_S` (8 s, well below the hook's 20 s timeout); a `stop` is
