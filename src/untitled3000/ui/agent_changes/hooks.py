@@ -15,7 +15,15 @@ come back through the Dispatcher):
   file changes while a Claude Code session of this project is connected and the project
   has a checkpoint → ``note_changed``; a ``Rescan`` only refreshes the pane;
 * **turn end** — ``TerminalManager.on_turn_end`` (a heuristic, ``TurnWatch``): Claude Code
-  looks idle again after a prompt the editor submitted → a ``turn_end`` checkpoint.
+  looks idle again after a prompt the editor submitted → a ``turn_end`` checkpoint;
+* **Claude Code hooks** — ``ClaudeBridgeService.on_hook`` (``core/claude_hooks.py``, HTTP
+  hooks of the ``claude`` the editor started): ``UserPromptSubmit`` — also a prompt typed
+  straight into Claude Code — → a ``prompt`` checkpoint before Claude Code works on it (its
+  answer waits for the checkpoint); ``Stop`` → the turn end. The prompt the editor's gate
+  already took a checkpoint for is not taken twice (the gate's mark, consumed by the next
+  prompt hook of that terminal within :data:`GATE_MATCH_S`); once a terminal's ``claude``
+  sent a hook event its ``Stop`` is the turn end and the heuristic is ignored for it
+  (until its Claude Code session disconnects).
 
 A project whose tree is not watched (WSL, a share, ``files.watch.force_polling``, a failed
 native watch: no tree events) is **scanned** instead (:meth:`AgentHooks.unwatched_scan`,
@@ -23,14 +31,17 @@ native watch: no tree events) is **scanned** instead (:meth:`AgentHooks.unwatche
 the changes; the files modified since the newest checkpoint are noted under the watcher's
 rule (``should_note``, the index's ignore rule, the store's exclusions).
 
-``agent_changes.enabled`` false turns all four off.
+``agent_changes.enabled`` false turns all of them off (``agent_changes.cli_hooks`` false:
+the Claude Code hooks only).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -44,6 +55,7 @@ from untitled3000.ui.agent_changes import work
 
 if TYPE_CHECKING:
     from untitled3000.core.agent_changes import Checkpoint, Origin
+    from untitled3000.core.claude_hooks import HookEvent
     from untitled3000.core.watch import TreeEvent
     from untitled3000.services.agent_changes.scan import ScanResult
     from untitled3000.ui.main_frame import MainFrame
@@ -51,10 +63,14 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 ENABLED_SETTING = "agent_changes.enabled"
+CLI_HOOKS_SETTING = "agent_changes.cli_hooks"
 #: seconds a prompt waits for its checkpoint at most (then it is typed anyway)
 GATE_TIMEOUT_S = 20.0
 #: tree events of one burst above which the filtering runs off the GUI thread
 BIG_BURST = 500
+#: seconds after the gate opened in which the prompt hook of that terminal is the gate's
+#: prompt (its checkpoint is taken already): the gate's wait + typing, with a margin
+GATE_MATCH_S = GATE_TIMEOUT_S + 40.0
 
 
 class AgentHooks:
@@ -78,6 +94,11 @@ class AgentHooks:
         self.closed = False
         #: checkpoints whose range a scan could not cover completely (the pane says so)
         self.scan_cut: set[str] = set()
+        self.clock: Callable[[], float] = time.monotonic
+        #: terminal id -> (root, when the gate opened): a prompt the editor sends
+        self._gates: dict[str, tuple[Path, float]] = {}
+        #: terminal id -> root: its claude sends hook events (Stop ends its turns)
+        self._hooked: dict[str, Path] = {}
 
     # -- set-up -------------------------------------------------------------------------------
     def enabled(self) -> bool:
@@ -109,6 +130,34 @@ class AgentHooks:
     def _client_changed(self, root: Path) -> None:
         if self.connected(root):
             self.watch(root)
+        # a terminal whose Claude Code session left: the next claude there may come without
+        # working hooks (an untrusted folder, an old version) — the heuristic is back
+        self._forget_hooks(root, keep=self._served(root))
+
+    def _served(self, root: Path) -> set[str] | None:
+        """Terminal ids of ``root`` with a connected Claude Code session (None = unknown)."""
+        b = self._bridge.bridge_of(root) if self._bridge is not None else None
+        if b is None or not b.connected:
+            return set()
+        clients, endpoints = getattr(b, "clients", None), getattr(b, "endpoints", None)
+        if clients is None or endpoints is None:
+            return None
+        return {tid for c in clients() if (ep := endpoints.get(c.endpoint)) for tid in ep.targets}
+
+    def _forget_hooks(
+        self, root: Path | None = None, keep: AbstractSet[str] | None = frozenset()
+    ) -> None:
+        """Drop the hook state of ``root``'s terminals (all: ``root=None``) except
+        ``keep`` (``None``: keep all)."""
+        if keep is None:
+            return
+        key = path_key(root) if root is not None else None
+        for tid, (r, _at) in list(self._gates.items()):
+            if tid not in keep and (key is None or path_key(r) == key):
+                del self._gates[tid]
+        for tid, r in list(self._hooked.items()):
+            if tid not in keep and (key is None or path_key(r) == key):
+                del self._hooked[tid]
 
     def _settings_changed(self, keys: set[str]) -> None:
         if ENABLED_SETTING in keys or any(ENABLED_SETTING.startswith(k + ".") for k in keys):
@@ -127,6 +176,8 @@ class AgentHooks:
                 self._turn_sub = term.on_turn_end(self.turn_ended)
             if bridge is not None:
                 bridge.open_diff_listeners.append(self.open_diff)
+                if hasattr(bridge, "on_hook"):
+                    bridge.on_hook = self.hook_event
             for root in list(self._wanted.values()):
                 self.watch(root)
             return
@@ -137,6 +188,9 @@ class AgentHooks:
             self._turn_sub = None
         if bridge is not None and self.open_diff in bridge.open_diff_listeners:
             bridge.open_diff_listeners.remove(self.open_diff)
+        if bridge is not None and getattr(bridge, "on_hook", None) == self.hook_event:
+            bridge.on_hook = None
+        self._forget_hooks()
         for idx, fn in self._indexes.values():
             if fn in idx.listeners:
                 idx.listeners.remove(fn)
@@ -221,6 +275,7 @@ class AgentHooks:
         if root is None or not self.enabled():
             proceed()
             return
+        self._gates[_terminal_id] = (root, self.clock())  # its prompt hook is not a new prompt
         timer = self.app.dispatcher.call_later(GATE_TIMEOUT_S, proceed)
 
         def then(_cp: Checkpoint | None) -> None:
@@ -233,11 +288,46 @@ class AgentHooks:
             timer.cancel()  # the manager types the prompt itself
             raise
 
-    def turn_ended(self, _terminal_id: str, root: Path | None) -> None:
+    def turn_ended(self, terminal_id: str, root: Path | None) -> None:
         """The turn-end hook (heuristic): a ``turn_end`` checkpoint — in a project whose
-        tree is not watched after a scan for what the turn changed."""
+        tree is not watched after a scan for what the turn changed. Ignored for a terminal
+        whose ``claude`` sends hook events (its ``Stop`` hook is the turn end)."""
+        if terminal_id in self._hooked:
+            log.debug("agent changes: turn end of %s comes from its Stop hook", terminal_id)
+            return
         if root is not None and self.enabled() and not self.closed:
             self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
+
+    def hook_event(
+        self, terminal_id: str, root: Path, event: HookEvent, done: Callable[[], None]
+    ) -> None:
+        """A Claude Code hook of ``terminal_id``'s ``claude`` (``core/claude_hooks.py``):
+        ``prompt`` → a ``prompt`` checkpoint (in an unwatched project after a scan), then
+        ``done()`` — unless it is the prompt the editor's gate took one for; ``stop`` →
+        ``done()`` at once, then the turn end."""
+        if self.closed or not self.enabled() or not self.app.settings.get(CLI_HOOKS_SETTING, True):
+            done()
+            return
+        self._hooked[terminal_id] = root
+        if event.kind == "stop":
+            done()
+            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
+            return
+        gate = self._gates.pop(terminal_id, None)
+        if gate is not None and self.clock() - gate[1] <= GATE_MATCH_S:
+            done()  # the editor's prompt: its checkpoint was taken by the gate
+            return
+        try:
+            self.new_checkpoint(
+                root,
+                "prompt",
+                prompt_label(event.prompt),
+                lambda _cp: done(),
+                scan=self.unwatched_scan(root),
+            )
+        except Exception:
+            done()
+            raise
 
     # -- projects without tree events --------------------------------------------------------
     def unwatched_scan(self, root: Path) -> work.Scan | None:
