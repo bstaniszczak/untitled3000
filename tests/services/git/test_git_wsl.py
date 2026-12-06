@@ -52,6 +52,40 @@ def test_probe_failure_falls_back_once_with_a_notice() -> None:
     assert r.fallback_reason("ubuntu") == "git is not installed in Ubuntu"
 
 
+def test_a_wsl_failure_is_tried_again_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    from untitled3000.services.git import runner as runner_mod
+
+    now = [1000.0]
+    monkeypatch.setattr(runner_mod.time, "monotonic", lambda: now[0])
+    notices: list[str] = []
+    r = GitRunner(wsl=programs(True), on_notice=notices.append)
+    assert run(r.wsl_target(UNC)) == ("Ubuntu", "/home/me/proj")
+    r._fall_back("Ubuntu", "no answer", retry=True)  # pyright: ignore[reportPrivateUsage]
+    assert run(r.wsl_target(UNC)) is None
+    assert r.fallback_reason("Ubuntu") == "no answer"
+    now[0] += runner_mod.FALLBACK_RETRY_S - 1
+    assert run(r.wsl_target(UNC)) is None
+    now[0] += 2  # WSL is back: the distribution's git again
+    assert run(r.wsl_target(UNC)) == ("Ubuntu", "/home/me/proj")
+    assert r.fallback_reason("Ubuntu") is None
+    # it fails again: the user was told once already
+    r._fall_back("Ubuntu", "no answer", retry=True)  # pyright: ignore[reportPrivateUsage]
+    assert run(r.wsl_target(UNC)) is None
+    assert len(notices) == 1
+
+
+def test_a_missing_git_is_not_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    from untitled3000.services.git import runner as runner_mod
+
+    now = [1000.0]
+    monkeypatch.setattr(runner_mod.time, "monotonic", lambda: now[0])
+    r = GitRunner(wsl=programs(False, "git is not installed in Ubuntu"))
+    assert run(r.wsl_target(UNC)) is None
+    now[0] += runner_mod.FALLBACK_RETRY_S * 10
+    assert run(r.wsl_target(UNC)) is None
+    assert r.fallback_reason("Ubuntu") == "git is not installed in Ubuntu"
+
+
 def test_broken_notice_callback_is_harmless() -> None:
     def boom(_msg: str) -> None:
         raise RuntimeError("ui gone")

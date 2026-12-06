@@ -57,6 +57,11 @@ minor versions may still change settings, commands and the plugin API.
   keeps drawn effects and shaking off regardless.
 
 ### Fixed
+- **Git in a WSL project after WSL stopped answering.** When WSL failed once (for example
+  after the computer slept) the editor used Git for Windows for that project until it was
+  restarted, and Git for Windows listed every executable file as modified (it cannot see
+  the executable bit over `\\wsl.localhost`). The distribution's git is now tried again
+  after a minute, and Git for Windows no longer compares file modes in a WSL project.
 - **Agent changes: deleted files, line endings, missing old content.** In a WSL or network
   project a file the agent deleted was never listed (the search finds modified files
   only): files `git status` shows changed since the previous checkpoint (also the old

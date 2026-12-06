@@ -73,3 +73,21 @@ def test_git_trust_env_only_for_wsl_paths(monkeypatch) -> None:
     assert more["GIT_CONFIG_COUNT"] == "4" and more["GIT_CONFIG_KEY_2"] == "safe.directory"
     monkeypatch.setattr(wsl, "TRUST_WSL_REPOSITORIES", False)
     assert wsl.git_trust_env(r"\\wsl.localhost\Ubuntu-22.04\x", root=root) == {}
+
+
+def test_git_share_env_turns_file_modes_off_on_wsl_paths_only() -> None:
+    from untitled3000.core import wsl
+
+    assert wsl.git_share_env(r"\\wsl.localhost\Ubuntu-22.04\home\me\proj") == {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.fileMode",
+        "GIT_CONFIG_VALUE_0": "false",
+    }
+    more = wsl.git_share_env(r"\\wsl$\Debian\x", {"GIT_CONFIG_COUNT": "2"})
+    assert more == {
+        "GIT_CONFIG_COUNT": "3",
+        "GIT_CONFIG_KEY_2": "core.fileMode",
+        "GIT_CONFIG_VALUE_2": "false",
+    }
+    assert wsl.git_share_env(r"D:\untitled") == {}
+    assert wsl.git_share_env(None) == {}

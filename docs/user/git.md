@@ -210,7 +210,9 @@ the file share:
   a login shell, so an ssh-agent started from `~/.bashrc` is not seen.
 - Cancelling a fetch / pull / push (or a timeout) stops git inside the distribution too.
 - If git is not installed in the distribution (or `wsl.exe` fails), the editor says so once
-  and uses Git for Windows over `\\wsl.localhost` instead (slower).
+  and uses Git for Windows over `\\wsl.localhost` instead (slower). When WSL itself stopped
+  answering (for example after the computer slept), the distribution's git is tried again
+  after a minute.
 
 `git.wsl_mode`: `"inside"` (default) or `"windows"` (always Git for Windows; then
 `git.trust_wsl_repositories` keeps it from refusing those repositories as "dubious

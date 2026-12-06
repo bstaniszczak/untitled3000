@@ -127,6 +127,32 @@ def git_trust_env(
     return out
 
 
+def git_share_env(cwd: object, base: Mapping[str, str] | None = None) -> dict[str, str]:
+    r"""Environment entries for Git for Windows working in a WSL repository over the file
+    share (``cwd`` under ``\wsl.localhost\<distro>\``; empty otherwise).
+
+    ``core.fileMode=false``: a repository made by the distribution's git has
+    ``core.fileMode=true``, but Windows does not see the executable bit over the share, so
+    every executable file would be listed as modified (mode 100755 → 100644) and a commit
+    would drop the bit. Command scope (``GIT_CONFIG_COUNT`` …), appended after ``base``'s
+    entries; nothing is written to the repository's configuration.
+    """
+    from untitled3000.core.paths import wsl_parts
+
+    if cwd is None or wsl_parts(str(cwd)) is None:
+        return {}
+    base = base or {}
+    try:
+        n = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
+    except ValueError:
+        n = 0
+    return {
+        "GIT_CONFIG_COUNT": str(n + 1),
+        f"GIT_CONFIG_KEY_{n}": "core.fileMode",
+        f"GIT_CONFIG_VALUE_{n}": "false",
+    }
+
+
 # --- running a program inside a distribution ----------------------------------------------
 
 type WslMode = Literal["inside", "windows"]
