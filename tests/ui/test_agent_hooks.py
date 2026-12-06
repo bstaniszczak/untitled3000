@@ -11,10 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core.agent_changes import Checkpoint
-from untitled3000.core.agent_review import prompt_label, should_note, tree_note_paths
+from untitled3000.core.agent_review import (
+    prompt_key,
+    prompt_label,
+    should_note,
+    tree_note_paths,
+)
 from untitled3000.core.watch import Changed, Created, Deleted, Moved, Rescan
 from untitled3000.services.terminal.prompt import MIN_TURN_S, TurnWatch
-from untitled3000.ui.agent_changes.hooks import AgentHooks
+from untitled3000.ui.agent_changes.hooks import GATE_MARKS_MAX, GATE_MATCH_S, AgentHooks
 
 ROOT = Path("C:/proj") if __import__("os").name == "nt" else Path("/proj")
 
@@ -77,13 +82,21 @@ class Settings:
     def __init__(self, enabled: bool = True) -> None:
         self.enabled = enabled
         self.subs: list[Any] = []
+        self.values: dict[str, Any] = {}
 
     def get(self, key: str, default: Any = None) -> Any:
-        return self.enabled if key == "agent_changes.enabled" else default
+        if key == "agent_changes.enabled":
+            return self.enabled
+        return self.values.get(key, default)
 
     def subscribe(self, fn: Any) -> Any:
         self.subs.append(fn)
         return type("D", (), {"dispose": lambda self: None})()
+
+    def set_value(self, key: str, value: Any) -> None:
+        self.values[key] = value
+        for fn in self.subs:
+            fn({key})
 
     def set_enabled(self, on: bool) -> None:
         self.enabled = on
@@ -111,15 +124,33 @@ class BridgeService:
         self.open_diff_listeners: list[Any] = []
         self.client_listeners: list[Any] = []
         self.bridge = Bridge(connected)
+        self.on_hook: Any = None
 
     def bridge_of(self, _root: Any) -> Bridge:
         return self.bridge
+
+
+class Registry:
+    """The terminal's Claude Code target registry: only removals matter here."""
+
+    def __init__(self) -> None:
+        self.listeners: list[Any] = []
+
+    def on_change(self, fn: Any) -> Any:
+        self.listeners.append(fn)
+        return type("D", (), {"dispose": lambda _s: self.listeners.remove(fn)})()
+
+    def remove(self, tid: str) -> None:
+        old = type("T", (), {"terminal_id": tid})()
+        for fn in list(self.listeners):
+            fn(old, None)
 
 
 class Terminals:
     def __init__(self) -> None:
         self.before_prompt: Any = None
         self.turn: list[Any] = []
+        self.targets = Registry()
 
     def on_turn_end(self, fn: Any) -> Any:
         self.turn.append(fn)
@@ -420,3 +451,249 @@ def test_a_watched_or_unconnected_project_is_not_scanned(monkeypatch: Any) -> No
     app.settings.set_enabled(False)
     assert h.unwatched_scan(ROOT) is None
     assert calls == []
+
+
+# -- Claude Code hooks (a prompt typed straight into Claude Code, the Stop hook) -------------
+def _hook(kind: str, prompt: str = "") -> Any:
+    from untitled3000.core.claude_hooks import HookEvent
+
+    return HookEvent(kind, session_id="s1", prompt=prompt)  # type: ignore[arg-type]
+
+
+class Done:
+    def __init__(self) -> None:
+        self.n = 0
+
+    def __call__(self) -> None:
+        self.n += 1
+
+
+def test_a_prompt_typed_in_claude_code_takes_a_prompt_checkpoint_before_the_answer() -> None:
+    h, store, _term, bridge, _app, changed = _hooks()
+    assert bridge.on_hook == h.hook_event
+    done = Done()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "refactor\n the  parser"), done)
+    assert store.calls == [("checkpoint", ROOT, "refactor the parser", "prompt")]
+    assert done.n == 1 and changed == [(ROOT, True)]
+
+
+def _clocked(h: Any) -> list[float]:
+    now = [100.0]
+    h.clock = lambda: now[0]
+    return now
+
+
+def kinds(store: Store) -> list[str]:
+    return [c[3] for c in store.calls if c[0] == "checkpoint"]
+
+
+def test_the_editors_prompt_makes_exactly_one_prompt_checkpoint() -> None:
+    h, store, term, bridge, _app, _changed = _hooks()
+    now = _clocked(h)
+    term.before_prompt("t1", ROOT, "explain\r\nthis  \n", lambda: None)
+    now[0] += 3  # typed; Claude Code fires UserPromptSubmit for it (its own whitespace)
+    done = Done()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "explain\nthis"), done)
+    assert done.n == 1 and kinds(store) == ["prompt"]  # only the gate's
+    bridge.on_hook("t1", ROOT, _hook("prompt", "explain this"), done)  # typed again by hand
+    assert kinds(store) == ["prompt", "prompt"] and done.n == 2
+
+
+def test_an_editor_prompt_that_never_fires_the_hook_does_not_swallow_the_next() -> None:
+    # (a) a slash command / a prompt that never reached Claude Code leaves its mark behind
+    h, store, term, bridge, _app, _changed = _hooks()
+    _clocked(h)
+    term.before_prompt("t1", ROOT, "/compact", lambda: None)
+    bridge.on_hook("t1", ROOT, _hook("prompt", "fix the tests"), Done())
+    assert kinds(store) == ["prompt", "prompt"]
+    assert store.calls[-1][2] == "fix the tests"
+
+
+def test_a_long_queued_editor_prompt_is_still_matched() -> None:
+    # (b) Claude Code was busy: the hook comes long after the gate
+    h, store, term, bridge, _app, _changed = _hooks()
+    now = _clocked(h)
+    term.before_prompt("t1", ROOT, "later", lambda: None)
+    now[0] += GATE_MATCH_S - 1
+    bridge.on_hook("t1", ROOT, _hook("prompt", "later"), Done())
+    assert kinds(store) == ["prompt"]
+    term.before_prompt("t1", ROOT, "too late", lambda: None)
+    now[0] += GATE_MATCH_S + 1  # expired: a doubled checkpoint, never a lost one
+    bridge.on_hook("t1", ROOT, _hook("prompt", "too late"), Done())
+    assert kinds(store) == ["prompt", "prompt", "prompt"]
+
+
+def test_two_editor_prompts_in_one_turn_are_both_matched() -> None:
+    # (c) two gates before either hook: one slot would double one of them
+    h, store, term, bridge, _app, _changed = _hooks()
+    _clocked(h)
+    term.before_prompt("t1", ROOT, "first", lambda: None)
+    term.before_prompt("t1", ROOT, "second", lambda: None)
+    bridge.on_hook("t1", ROOT, _hook("prompt", "second"), Done())
+    bridge.on_hook("t1", ROOT, _hook("prompt", "first"), Done())
+    assert kinds(store) == ["prompt", "prompt"]
+    term.before_prompt("t2", ROOT, "other terminal", lambda: None)
+    bridge.on_hook("t1", ROOT, _hook("prompt", "other terminal"), Done())
+    assert len(kinds(store)) == 4  # a mark of t2 is not t1's
+
+
+def test_the_gate_marks_are_capped() -> None:
+    h, store, term, bridge, _app, _changed = _hooks()
+    _clocked(h)
+    for i in range(GATE_MARKS_MAX + 2):
+        term.before_prompt("t1", ROOT, f"p{i}", lambda: None)
+    bridge.on_hook("t1", ROOT, _hook("prompt", "p0"), Done())  # dropped as the oldest
+    bridge.on_hook("t1", ROOT, _hook("prompt", f"p{GATE_MARKS_MAX + 1}"), Done())
+    assert len(kinds(store)) == GATE_MARKS_MAX + 2 + 1
+
+
+def test_prompt_key_normalisation() -> None:
+    assert prompt_key("  a\r\n\tb  \n\n") == "a b" == prompt_key("a b")
+    assert prompt_key("x\x1b[201~y") == "x[201~y"
+    assert prompt_key("[Pasted text #1 +20 lines]") != prompt_key("one\ntwo")
+
+
+def test_stop_ends_the_turn_and_a_later_heuristic_end_is_dropped() -> None:
+    _h, store, term, bridge, app, _changed = _hooks()
+    term.turn[0]("t1", ROOT)  # no hook seen yet: the heuristic counts at once
+    assert kinds(store) == ["turn_end"]
+    done = Done()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), done)
+    bridge.on_hook("t1", ROOT, _hook("stop"), done)
+    term.turn[0]("t1", ROOT)  # Stop first, the heuristic after it: the same turn
+    assert kinds(store) == ["turn_end", "prompt", "turn_end"] and done.n == 2
+    assert not [t for t in app.dispatcher.timers if not t.cancelled and t.fn.__name__ == "fire"]
+
+
+def test_a_heuristic_end_waits_for_stop_and_stop_cancels_it() -> None:
+    _h, store, term, bridge, app, _changed = _hooks()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    term.turn[0]("t1", ROOT)  # the heuristic first: deferred
+    term.turn[0]("t1", ROOT)  # once
+    deferred = [t for t in app.dispatcher.timers if t.fn.__name__ == "fire"]
+    assert len(deferred) == 1 and kinds(store) == ["prompt"]
+    bridge.on_hook("t1", ROOT, _hook("stop"), Done())
+    assert deferred[0].cancelled and kinds(store) == ["prompt", "turn_end"]
+    deferred[0].fn()  # a timer firing late anyway does nothing
+    assert kinds(store) == ["prompt", "turn_end"]
+
+
+def test_without_stop_the_deferred_heuristic_end_counts() -> None:
+    # Stop may not fire after an Esc interrupt
+    _h, store, term, bridge, app, _changed = _hooks()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    term.turn[0]("t1", ROOT)
+    (deferred,) = [t for t in app.dispatcher.timers if t.fn.__name__ == "fire"]
+    deferred.fn()
+    assert kinds(store) == ["prompt", "turn_end"]
+    bridge.on_hook("t1", ROOT, _hook("stop"), Done())  # a Stop after all: the true end
+    term.turn[0]("t1", ROOT)  # and no third one from the heuristic
+    assert kinds(store) == ["prompt", "turn_end", "turn_end"]
+
+
+def test_a_new_prompt_cancels_the_deferred_end() -> None:
+    _h, store, term, bridge, app, _changed = _hooks()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    term.turn[0]("t1", ROOT)
+    (deferred,) = [t for t in app.dispatcher.timers if t.fn.__name__ == "fire"]
+    bridge.on_hook("t1", ROOT, _hook("prompt", "next"), Done())  # its checkpoint closes it
+    assert deferred.cancelled and kinds(store) == ["prompt", "prompt"]
+
+
+def test_a_disconnect_or_a_closed_terminal_brings_the_heuristic_back() -> None:
+    _h, store, term, bridge, _app, _changed = _hooks()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    bridge.bridge.connected = False
+    for fn in bridge.client_listeners:
+        fn(ROOT)
+    term.turn[0]("t1", ROOT)
+    assert kinds(store) == ["prompt", "turn_end"]  # at once, not deferred
+    # a terminal closed without ever connecting: its target is removed
+    bridge.on_hook("t3", ROOT, _hook("prompt", "go"), Done())
+    term.targets.remove("t3")
+    term.turn[0]("t3", ROOT)
+    assert kinds(store) == ["prompt", "turn_end", "prompt", "turn_end"]
+
+
+def test_another_terminal_connecting_keeps_the_hook_state() -> None:
+    _h, store, term, bridge, _app, _changed = _hooks()
+    eps: dict[str, Any] = {"local/t1": type("E", (), {"targets": {"t1"}})()}
+    clients: list[Any] = []
+    bridge.bridge.endpoints = eps  # type: ignore[attr-defined]
+    bridge.bridge.clients = lambda: list(clients)  # type: ignore[attr-defined]
+
+    def connect(tid: str) -> None:
+        eps[f"local/{tid}"] = type("E", (), {"targets": {tid}})()
+        clients.append(type("C", (), {"endpoint": f"local/{tid}"})())
+        for fn in bridge.client_listeners:
+            fn(ROOT)
+
+    # t9's hooks came before its WebSocket connection; t1 connecting must not drop them
+    bridge.on_hook("t9", ROOT, _hook("prompt", "go"), Done())
+    connect("t1")
+    term.turn[0]("t9", ROOT)
+    assert kinds(store) == ["prompt"]  # deferred: t9 still counts as hooked
+    connect("t9")
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    clients[:] = clients[1:]  # t1 left, t9 still there
+    for fn in bridge.client_listeners:
+        fn(ROOT)
+    term.turn[0]("t1", ROOT)
+    assert kinds(store) == ["prompt", "prompt", "turn_end"]  # t1: at once
+
+
+def test_hooks_off_answer_at_once_and_change_nothing() -> None:
+    h, store, term, bridge, app, _changed = _hooks()
+    app.settings.values["agent_changes.cli_hooks"] = False
+    done = Done()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "x"), done)
+    bridge.on_hook("t1", ROOT, _hook("stop"), done)
+    assert done.n == 2 and store.calls == []
+    term.turn[0]("t1", ROOT)  # no hook state: the heuristic still works
+    assert kinds(store) == ["turn_end"]
+    hook = h.hook_event
+    app.settings.set_enabled(False)
+    assert bridge.on_hook is None
+    hook("t1", ROOT, _hook("prompt", "x"), done)
+    assert done.n == 3 and len(store.calls) == 1
+
+
+def test_cli_hooks_turned_off_mid_session_brings_the_heuristic_back() -> None:
+    _h, store, term, bridge, app, _changed = _hooks()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    term.turn[0]("t1", ROOT)
+    (deferred,) = [t for t in app.dispatcher.timers if t.fn.__name__ == "fire"]
+    app.settings.set_value("agent_changes.cli_hooks", False)
+    assert deferred.cancelled
+    term.turn[0]("t1", ROOT)
+    assert kinds(store) == ["prompt", "turn_end"]  # at once
+    app.settings.set_value("agent_changes.cli_hooks", True)
+    term.turn[0]("t1", ROOT)  # the state was forgotten: still the heuristic
+    assert kinds(store) == ["prompt", "turn_end", "turn_end"]
+
+
+def test_a_failed_checkpoint_still_answers_the_hook() -> None:
+    _h, store, _term, bridge, _app, _changed = _hooks()
+
+    async def broken(*_a: Any, **_k: Any) -> Any:
+        raise OSError("disk full")
+
+    store.new_checkpoint = broken  # type: ignore[method-assign]
+    done = Done()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "x"), done)
+    assert done.n == 1
+
+
+def test_a_prompt_in_an_unwatched_project_is_scanned_first(monkeypatch: Any) -> None:
+    from untitled3000.services.agent_changes.scan import ScanResult
+
+    _h, store, _term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    app.index = UnwatchedIndex()
+    _scanning(monkeypatch, ScanResult((str(ROOT / "a.py"),), True, "wsl"))
+    done = Done()
+    bridge.on_hook("t1", ROOT, _hook("prompt", "next"), done)
+    assert store.calls == [
+        ("note", ROOT, (str(ROOT / "a.py"),)),
+        ("checkpoint", ROOT, "next", "prompt"),
+    ]
+    assert done.n == 1

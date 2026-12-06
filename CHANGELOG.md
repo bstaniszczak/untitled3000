@@ -55,6 +55,19 @@ minor versions may still change settings, commands and the plugin API.
   draw, shake or play on top of the editor (used by the editor-side effects of the next
   plugin API; nothing reads it yet). The system's "reduce motion" preference (Windows)
   keeps drawn effects and shaking off regardless.
+- **Agent changes: prompts typed straight into Claude Code get a checkpoint too.** The
+  Claude Code the editor starts in its terminal now gets two Claude Code HTTP hooks
+  through its command line (`--settings`; nothing is written to Claude Code's settings
+  files): before it works on any prompt — also one typed directly into the CLI — the editor
+  takes a `prompt` checkpoint (Claude Code waits for it, at most 8 s; in a WSL / network
+  project after the scan for changed files), and Claude Code's `Stop` takes the `turn_end`
+  checkpoint instead of the screen heuristic, which no longer adds a second one for that
+  terminal. A prompt the editor sends still gets exactly one checkpoint. Needs a Claude Code
+  version with HTTP hooks (and a trusted folder); without hook events everything works as
+  before. A terminal profile passing its own `--settings` keeps it and gets no hooks. New
+  setting `agent_changes.cli_hooks` (default `true`; applies to Claude Code terminals
+  started afterwards). New environment variable `U3K_HOOK_TOKEN` in that `claude`'s
+  environment.
 
 ### Fixed
 - **Git in a WSL project after WSL stopped answering.** When WSL failed once (for example

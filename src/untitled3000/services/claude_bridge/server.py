@@ -19,6 +19,14 @@ Lifecycle (GUI thread): :meth:`Bridge.open_endpoint` binds the listening socket 
 it spawns ``claude``), then starts serving and writes the lock file in the background;
 :meth:`Bridge.close_endpoint` / :meth:`Bridge.stop` close the connections and remove the
 lock files.
+
+Claude Code hooks (``core/claude_hooks.py``): an endpoint opened with ``hooks=True`` also
+listens for Claude Code's HTTP hooks on a second port of the same address
+(:class:`~untitled3000.services.claude_bridge.hook_server.HookServer`, its own token
+:attr:`Bridge.hooks_token`); each event is posted to the GUI thread
+(``BridgeHost.hook_event``, optional) with the project root and the endpoint's terminal. A
+``prompt`` is answered when the host calls ``done()`` or after :data:`PROMPT_ANSWER_CAP_S`;
+a ``stop`` at once.
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from untitled3000.core.async_bridge import AsyncRuntime, Dispatcher
+from untitled3000.core.claude_hooks import PROMPT_ANSWER_CAP_S, HookEvent, hook_root
 from untitled3000.core.claude_target import (
     AUTH_HEADER,
     IDE_NAME,
@@ -50,6 +59,7 @@ from untitled3000.core.claude_target import (
 )
 from untitled3000.services.claude_bridge import lockfile
 from untitled3000.services.claude_bridge import protocol as P
+from untitled3000.services.claude_bridge.hook_server import HookServer
 from untitled3000.services.claude_bridge.placement import Placement
 
 if TYPE_CHECKING:
@@ -127,6 +137,12 @@ class BridgeHost(Protocol):
         ...
 
 
+#: ``hook_event(bridge, terminal_id, project_root, event, done)`` — the optional method of a
+#: :class:`BridgeHost` receiving Claude Code hook events (GUI thread); ``done()`` (any
+#: thread, once) lets the listener answer the hook request.
+type HookEventFn = Callable[[Bridge, str, Path, HookEvent, Callable[[], None]], None]
+
+
 @dataclass(eq=False)
 class Endpoint:
     """One listening socket of a bridge for one target environment."""
@@ -139,6 +155,8 @@ class Endpoint:
     lock_path: Path
     lock_text: str
     targets: set[str] = field(default_factory=set)  # terminal ids served
+    hooks: HookServer | None = None  # the Claude Code hook listener (started with the server)
+    hook_cwd_warned: bool = False  # GUI thread: a hook from outside the project was logged
     # loop thread only:
     server: Server | None = None
     connections: dict[int, _Conn] = field(default_factory=dict)
@@ -174,6 +192,7 @@ class Bridge:
         editor_pid: int,
         server_version: str = "0",
         token: str | None = None,
+        hooks_token: str | None = None,
         ide_name: str = IDE_NAME,
         alive: Callable[[int], bool] | None = None,
     ) -> None:
@@ -184,6 +203,11 @@ class Bridge:
         self.editor_pid = editor_pid
         self.server_version = server_version
         self.token = token or new_token()
+        #: the token of the hook listeners (never the WebSocket token: this one is in the
+        #: environment of ``claude`` and its child processes)
+        self.hooks_token = hooks_token or new_token()
+        #: seconds a prompt hook is held at most while its checkpoint is taken
+        self.hook_answer_cap = PROMPT_ANSWER_CAP_S
         self.ide_name = ide_name
         self._alive = alive
         self.endpoints: dict[str, Endpoint] = {}
@@ -203,11 +227,18 @@ class Bridge:
         return self.endpoints.get(key)
 
     def open_endpoint(
-        self, placement: Placement, target: ClaudeTarget, *, port: int = 0
+        self,
+        placement: Placement,
+        target: ClaudeTarget,
+        *,
+        port: int = 0,
+        hooks: bool = False,
+        hooks_port: int = 0,
     ) -> Endpoint:
         """The endpoint for ``placement`` (created and bound now if new) serving
         ``target``; the lock file is written in the background. ``port`` asks for a port
-        (a restart keeps it; a random one when it is taken)."""
+        (a restart keeps it; a random one when it is taken). ``hooks``: also bind a Claude
+        Code hook listener on the same host (``hooks_port`` when free, else a random one)."""
         ep = self.endpoints.get(placement.key)
         if ep is not None:
             ep.targets.add(target.terminal_id)
@@ -232,14 +263,55 @@ class Bridge:
             lock_text=json.dumps(content),
             targets={target.terminal_id},
         )
+        if hooks:
+            try:
+                hsock = _listen(placement.bind_host, hooks_port)
+                hsock.setblocking(False)
+            except OSError as e:
+                log.warning("no Claude Code hook listener on %s: %s", placement.bind_host, e)
+            else:
+                ep.hooks = HookServer(hsock, self.hooks_token, functools.partial(self._hook, ep))
         self.endpoints[placement.key] = ep
         self.runtime.submit(self._start(ep))
         return ep
 
     def bridge_endpoint(self, ep: Endpoint) -> BridgeEndpoint:
         return BridgeEndpoint(
-            ep.port, self.token, ep.placement.bind_host, ep.placement.connect_host
+            ep.port,
+            self.token,
+            ep.placement.bind_host,
+            ep.placement.connect_host,
+            hooks_port=ep.hooks.port if ep.hooks is not None else None,
+            hooks_token=self.hooks_token if ep.hooks is not None else "",
         )
+
+    def _deliver_hook(self, ep: Endpoint, event: HookEvent, done: Callable[[], None]) -> None:
+        """GUI thread: hand a hook event to the host (``done()`` at once when nobody takes
+        it, the endpoint is gone or the event's ``cwd`` is outside the project)."""
+        deliver: HookEventFn | None = getattr(self.host, "hook_event", None)
+        if deliver is None or self.stopped or self.endpoints.get(ep.key) is not ep:
+            done()
+            return
+        try:
+            root = hook_root(event.cwd, ep.mapper.to_host, self.project_root)
+        except Exception:
+            root = None
+        if root is None:
+            if not ep.hook_cwd_warned:  # once per endpoint (its claude keeps its cwd)
+                ep.hook_cwd_warned = True
+                log.warning(
+                    "Claude Code hook of %s ignored: its cwd %s is not in the project %s",
+                    ep.key,
+                    event.cwd,
+                    self.project_root,
+                )
+            done()
+            return
+        try:
+            deliver(self, min(ep.targets, default=""), root, event, done)
+        except Exception:
+            log.exception("handling a Claude Code hook failed")
+            done()
 
     def release(self, terminal_id: str) -> list[str]:
         """``terminal_id`` is gone: close the endpoints nobody uses any more (their keys)."""
@@ -290,9 +362,39 @@ class Bridge:
             self.runtime.submit(self._send_all(messages))
 
     # -- loop thread ------------------------------------------------------------------------
+    async def _hook(self, ep: Endpoint, event: HookEvent) -> None:
+        """A hook request: post it to the GUI thread; a prompt's answer waits for ``done()``
+        (at most :attr:`hook_answer_cap` s)."""
+        loop = asyncio.get_running_loop()
+        answered: asyncio.Future[None] = loop.create_future()
+
+        def finish() -> None:
+            if not answered.done():
+                answered.set_result(None)
+
+        def done() -> None:
+            with contextlib.suppress(RuntimeError):  # the loop is gone: nobody waits
+                loop.call_soon_threadsafe(finish)
+
+        self.dispatcher.post(lambda: self._deliver_hook(ep, event, done))
+        if event.kind != "prompt":
+            return
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(answered, self.hook_answer_cap)
+
     async def _start(self, ep: Endpoint) -> None:
         from websockets.asyncio.server import serve
 
+        if ep.hooks is not None and not ep.closed:
+            try:
+                await ep.hooks.start()
+            except Exception:
+                # nobody would accept: every prompt of that claude would wait for the hook's
+                # timeout; a closed port fails fast (a non-blocking hook error)
+                log.exception("cannot start the Claude Code hook listener: closing its port")
+                hooks, ep.hooks = ep.hooks, None
+                with contextlib.suppress(Exception):
+                    await hooks.close()
         try:
             ep.server = await serve(
                 functools.partial(self._serve_connection, ep),
@@ -358,6 +460,8 @@ class Bridge:
         ep.closed = True
         if ep.keeper is not None:
             ep.keeper.cancel()
+        if ep.hooks is not None:
+            await ep.hooks.close()
         await self._shutdown_server(ep)
         await self._remove_lock(ep)
 

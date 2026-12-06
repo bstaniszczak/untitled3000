@@ -75,6 +75,65 @@ locks of one project are listed by a hand-started `claude`'s `/ide`; a terminal'
 `claude` picks its port (`CLAUDE_CODE_SSE_PORT`). Bind addresses come from
 `choose_transport` — never `0.0.0.0` / `::` (`_listen` refuses them too).
 
+## Claude Code hooks
+
+For the agent changes review ([agent-changes.md](agent-changes.md#the-hooks-uiagent_changeshookspy))
+the editor also gets Claude Code's **HTTP hooks** `UserPromptSubmit` (every prompt, also one
+typed straight into the CLI) and `Stop` (a turn ended). Pure part: `core/claude_hooks.py`;
+listener: `services/claude_bridge/hook_server.py`.
+
+- **Only the session the editor starts.** `plan_launch` → `claude_hook_args` puts
+  `--settings <inline JSON>` in front of a Claude Code profile's arguments when the target's
+  `BridgeEndpoint.hooks_port` is set. Nothing is written to any `.claude/settings*.json`. The
+  JSON (one ASCII line) is `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "http", "url":
+  "http://HOST:PORT/prompt", "timeout": 20, "headers": {"Authorization": "Bearer
+  $U3K_HOOK_TOKEN"}, "allowedEnvVars": ["U3K_HOOK_TOKEN"]}]}], "Stop": [… /stop …]}}`.
+- **Token transport.** `U3K_HOOK_TOKEN` (the bridge's `hooks_token`, a second
+  `secrets.token_hex(16)`, never the WebSocket token: it is in the environment of `claude`
+  and of everything it starts) goes through `launch_spec(secret_env=…)`: the environment
+  block natively, `WSLENV` for WSL whatever `claude.env_via` says — never on a command line,
+  never in a file. Claude Code interpolates it into the header itself.
+- **Inline JSON, not a file**, because it is proven: the opt-in real-WSL test
+  (`tests/services/claude_bridge/test_e2e_wsl_hooks.py`) runs the exact launch
+  (`plan_launch` → `windows_command` → `CreateProcess` → `wsl.exe` → login shell) with a
+  stand-in for `claude` and gets the JSON byte-identical and the token through `WSLENV`
+  (both `env_via` modes); `tests/services/terminal/test_terminal_pty.py` does the same
+  through a `claude.cmd` npm shim (`cmd.exe` quoting). No file means nothing to clean up.
+- **A profile with its own `--settings`** (or `--settings=…`) keeps it and gets no hooks
+  (logged once per profile): how Claude Code merges two `--settings` flags is unknown.
+- **The listener.** `Bridge.open_endpoint(…, hooks=True)` (the service passes
+  `agent_changes.enabled and agent_changes.cli_hooks` — so the settings apply to terminals
+  started afterwards) binds a second socket on the endpoint's `bind_host` (loopback
+  natively, the WSL gateway address for NAT-mode WSL; the URL uses `connect_host`), started
+  and closed with the endpoint. A listener that fails to start closes its socket and is dropped: the port is already in the launch, and a refused connection is a fast, non-blocking hook error where an open port nobody accepts on would hold every prompt for the 20 s hook timeout. Asyncio streams, one request per connection: `POST` to
+  `/prompt` or `/stop` only (`404` / `405`), `Authorization` compared with
+  `secrets.compare_digest` (`401`), `Content-Length` (or chunked) required (`411`), caps
+  16 KiB header / 1 MiB body (`413`) / 10 s to send the request / 16 connections. The answer
+  is always `200` with **no body** (also for a body it cannot parse): Claude Code waits for
+  the answer before it works on the prompt and a body like `{"decision": "block"}` blocks it.
+  Nothing raises into the loop.
+- **Routing.** Endpoints are per terminal, so the endpoint names the terminal; the payload's
+  `cwd` (a Linux path for WSL) is mapped with the endpoint's `PathMapper` and must lie in
+  the project (`hook_root`), else the event is ignored (a WARNING with both paths, once per endpoint). The event is posted to the GUI
+  thread → `ClaudeBridgeService.hook_event` → `on_hook(terminal_id, root, event, done)` (set
+  by `AgentHooks` while the review is on). A `prompt`'s `200` is sent when `done()` is called
+  or after `PROMPT_ANSWER_CAP_S` (8 s, well below the hook's 20 s timeout); a `stop` is
+  answered at once. *Claude: Restart Bridge* rebinds the hook port with the same token (the
+  running `claude` keeps its URL).
+- **Verified** (Claude Code 2.1.337 inside WSL, by hand): the document above given as a
+  file path; the POST reaching a listener on the Windows side at the WSL gateway address;
+  `$U3K_HOOK_TOKEN` interpolated from the `claude` process environment; the payload keys
+  (`UserPromptSubmit`: `cwd`, `hook_event_name`, `permission_mode`, `prompt`, `prompt_id`,
+  `session_id`, `transcript_path`; `Stop`: also `background_tasks`, `effort`,
+  `last_assistant_message`, `session_crons`, `stop_hook_active`); Claude Code waiting for
+  the answer (a 3 s delay delayed the turn) and a `block` body blocking the prompt.
+- **Not verified**: Claude Code reading the *inline* JSON form (documented; the argv
+  transport itself is proven, see above); a connection failure / non-2xx / timeout being a
+  non-blocking error (documented); hooks held back in an untrusted folder (documented —
+  then no events arrive and the review falls back to the gate + `TurnWatch`); old Claude
+  Code versions meeting an unknown hook type; two `--settings` flags; whether `Stop` fires
+  after an Esc interrupt.
+
 ## The protocol (`protocol.py`)
 
 Followed: coder/claudecode.nvim `PROTOCOL.md` and its `lua/claudecode/tools/*.lua` at
