@@ -411,14 +411,17 @@ messages) is `core/agent_review.py`.
 ### The hooks (`ui/agent_changes/hooks.py`)
 
 Each is a few lines calling the store on the runtime; none blocks the GUI thread.
-`agent_changes.enabled` false turns all four off.
+`agent_changes.enabled` false turns all of them off; `agent_changes.cli_hooks` false only
+the Claude Code hooks (last two rows).
 
 | Hook | Wired at | Store call |
 |---|---|---|
 | prompt | `TerminalManager.before_prompt(terminal_id, root, text, proceed)`, called by `_type` — the lowest paste point, so a prompt sent at once and one typed later from the queue both pass — before any key (also the clear keys of `replace`) | `await new_checkpoint(root, label=<prompt head>, origin="prompt")`, then `proceed()` types the prompt (also after a failure or `GATE_TIMEOUT_S` = 20 s). While the gate is open the terminal counts as busy (`Terminal.gating`): a new prompt is queued |
 | openDiff | `ClaudeBridgeService.open_diff_listeners(root, path, bytes, as_of_ms)`, from `DiffController.open`: the bytes of `new_file_path` read in the same executor job as the old text, before the diff tab is shown (Claude Code writes only after Accept) | `record_pre_image(root, path, bytes or None, "source", as_of_ms=<read time>)` — the store drops it when a change was already noted and the read is after the checkpoint |
 | watcher | a listener on the project index's tree events (`ProjectIndex.listeners`: the one tree watch of the project, its ignore predicate = `exclude` + `.gitignore`), subscribed when a workspace is shown and when a checkpoint is taken; events of a burst are drained once per GUI turn | `note_changed(root, *paths)` when `should_note(enabled, connected, has_checkpoint)` — a Claude Code session of *this* project is connected (`bridge_of(root).connected`) and the project has a checkpoint (asked once per project after a restart); `tree_note_paths`: files only, ignored ones out, `Moved` = old + new path, `Rescan` only refreshes the pane |
-| turn end | `TerminalManager.on_turn_end(listener)`: armed when the editor pressed Enter after its prompt (not with `claude.auto_submit` off), checked every 0.25 s with `services/terminal/prompt.TurnWatch` | `new_checkpoint(root, origin="turn_end")` — in a project without tree events after the scan below |
+| turn end | `TerminalManager.on_turn_end(listener)`: armed when the editor pressed Enter after its prompt (not with `claude.auto_submit` off), checked every 0.25 s with `services/terminal/prompt.TurnWatch` | `new_checkpoint(root, origin="turn_end")` — in a project without tree events after the scan below; **ignored for a terminal whose `claude` sends hook events** |
+| hook: prompt | `ClaudeBridgeService.on_hook(terminal_id, root, event, done)` for Claude Code's `UserPromptSubmit` HTTP hook ([claude-bridge.md](claude-bridge.md#claude-code-hooks)) — every prompt, also one typed straight into Claude Code | `new_checkpoint(root, label=prompt_label(prompt), origin="prompt")` (after the scan below in a project without tree events), then `done()` sends the hook's `200` — Claude Code waits for it (at most `PROMPT_ANSWER_CAP_S` = 8 s). Skipped (`done()` at once) when it is the editor's own prompt — see below |
+| hook: stop | the same, Claude Code's `Stop` HTTP hook | `done()` at once, then as *turn end* |
 
 **The turn end is a heuristic**: over when Claude Code printed something since the submit,
 at least `MIN_TURN_S` (2 s) passed and the idle heuristic (`IdleTracker.state`: quiet
@@ -427,6 +430,24 @@ prompt; a permission dialog keeps it running. A long silent pause inside a turn 
 early (one extra checkpoint: the later changes go to the next range). `turn_pending(root)`
 (a prompt of the editor waits, is being typed or its turn has not ended) is what the revert
 warning uses.
+
+**The hooks replace the guesses, without duplicates.** A prompt the editor sends passes the
+gate (a `prompt` checkpoint) and is then submitted, so Claude Code fires `UserPromptSubmit`
+for it too. The gate leaves a mark per terminal (`AgentHooks._gates`: root + clock); the
+next prompt hook of that terminal within `GATE_MATCH_S` (`GATE_TIMEOUT_S` + 40 = 60 s)
+consumes it and takes no checkpoint. No text comparison (what Claude Code reports may differ
+from what was pasted); the cost of a gated prompt that never reached Claude Code is one
+missing checkpoint for a prompt typed within that minute. The first hook event of a terminal
+marks it (`AgentHooks._hooked`); from then on its `Stop` is the turn end and the
+`TurnWatch` heuristic (which once ended a turn 4 s after the prompt while Claude Code was
+still working) is ignored for it. Without hook events (an older Claude Code, an untrusted
+folder, a profile's own `--settings`, `cli_hooks` off) nothing changes. Both marks of a
+terminal are dropped when its Claude Code session disconnects (`client_listeners`: the
+terminals still served by a connected client are kept) and when the review is turned off.
+`Stop` fires once per turn end; with `stop_hook_active` (another Stop hook made Claude Code
+continue) a second `turn_end` follows — harmless (an empty range). A turn interrupted with
+Esc may end without `Stop`: the next prompt's checkpoint (scanned first when unwatched)
+closes the range.
 
 ### Projects without file events (the scan)
 

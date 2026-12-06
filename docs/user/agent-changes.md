@@ -15,13 +15,29 @@ this checkpoint". One is taken:
   this* and the other presets): the editor takes the checkpoint first and types the prompt
   only after it is stored (a prompt is never lost: if the checkpoint takes longer than 20
   seconds or fails, the prompt is sent anyway);
-- **when Claude Code looks finished** with a prompt the editor sent — back at its empty
-  prompt, nothing printed for a moment. This is a guess from what the terminal shows, the
-  same one that decides when a waiting prompt is typed; a long pause in the middle of a
+- **before every prompt you type straight into Claude Code** in the editor's terminal:
+  Claude Code waits until the checkpoint is stored (at most 8 seconds) before it works on
+  the prompt. A prompt the editor sends gets one checkpoint, not two;
+- **when Claude Code finishes a turn** — Claude Code itself tells the editor. Without that
+  signal (see below) the editor guesses it for a prompt it sent: Claude Code back at its
+  empty prompt, nothing printed for a moment. That guess comes from what the terminal shows,
+  the same one that decides when a waiting prompt is typed; a long pause in the middle of a
   turn can look like an end;
 - **when you ask**: *Agent: New Checkpoint* (Claude menu → *New Checkpoint*, or the pane's
-  button). Use it before you type a prompt into Claude Code's terminal yourself — the
-  editor does not see those.
+  button).
+
+How the editor learns about prompts you type and about the end of a turn: when it starts
+Claude Code in its terminal, it passes two Claude Code **hooks** on the command line
+(`--settings`): Claude Code then tells the editor, over a local connection with a secret
+only that session knows, when a prompt is submitted and when a turn ends. **Nothing is
+written to Claude Code's settings files** (neither yours nor the project's), and a Claude
+Code you start elsewhere is not affected. This needs a Claude Code version with HTTP hooks;
+Claude Code may also hold hooks back until you trust the folder (its first-run question).
+Without them — an older Claude Code, an untrusted folder, a terminal profile that passes its
+own `--settings` (the editor then leaves it alone), or `agent_changes.cli_hooks` set to
+`false` — everything works as before: checkpoints only before the prompts the editor sends
+(take one yourself with *Agent: New Checkpoint* before typing a prompt), and the guessed
+turn end. The setting applies to Claude Code terminals started after the change.
 
 The newest 20 checkpoints per project are kept (`agent_changes.keep_checkpoints`). The
 setting `agent_changes.enabled` (default `true`) turns the automatic checkpoints and the
@@ -101,8 +117,8 @@ status bar.
   than that, or one created in the last minute, is not looked into: its files behave as in
   a folder without git (inside a submodule found that way: no revert).
 - **WSL projects and network shares** send no file events. There the editor looks for
-  files modified since the newest checkpoint instead: when Claude Code finishes a turn and
-  whenever the pane refreshes (so the list does not update by itself while Claude Code
+  files modified since the newest checkpoint instead: when Claude Code finishes a turn,
+  before a prompt typed into Claude Code (with hooks) and whenever the pane refreshes (so the list does not update by itself while Claude Code
   works — press **Refresh**). In WSL the search runs inside the distribution (`find`);
   elsewhere it walks the folder, at most 5 seconds and 100 000 entries — when a search
   stops early, a note says the list may be incomplete. Deleted files are not found this
