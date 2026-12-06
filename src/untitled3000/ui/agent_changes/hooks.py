@@ -20,10 +20,13 @@ come back through the Dispatcher):
   hooks of the ``claude`` the editor started): ``UserPromptSubmit`` — also a prompt typed
   straight into Claude Code — → a ``prompt`` checkpoint before Claude Code works on it (its
   answer waits for the checkpoint); ``Stop`` → the turn end. The prompt the editor's gate
-  already took a checkpoint for is not taken twice (the gate's mark, consumed by the next
-  prompt hook of that terminal within :data:`GATE_MATCH_S`); once a terminal's ``claude``
-  sent a hook event its ``Stop`` is the turn end and the heuristic is ignored for it
-  (until its Claude Code session disconnects).
+  already took a checkpoint for is not taken twice (the gate's marks per terminal, matched
+  by :func:`~untitled3000.core.agent_review.prompt_key` within :data:`GATE_MATCH_S`; no
+  match → a checkpoint). Once a terminal's ``claude`` sent a hook event its ``Stop`` is the
+  turn end; the heuristic's end is then dropped after a Stop and otherwise deferred
+  :data:`STOP_GRACE_S` s (a hook event cancels it). The state of a terminal is dropped when
+  its Claude Code session disconnects, its target is removed (process ended, terminal
+  closed) or ``agent_changes.cli_hooks`` is turned off.
 
 A project whose tree is not watched (WSL, a share, ``files.watch.force_polling``, a failed
 native watch: no tree events) is **scanned** instead (:meth:`AgentHooks.unwatched_scan`,
@@ -40,13 +43,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
-from collections.abc import Set as AbstractSet
+from collections import deque
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.agent_changes import MAX_FILES
-from untitled3000.core.agent_review import prompt_label, should_note, tree_note_paths
+from untitled3000.core.agent_review import (
+    prompt_key,
+    prompt_label,
+    should_note,
+    tree_note_paths,
+)
 from untitled3000.core.agent_scan import needs_scan
 from untitled3000.core.async_bridge import run_async
 from untitled3000.core.paths import path_key
@@ -68,9 +76,14 @@ CLI_HOOKS_SETTING = "agent_changes.cli_hooks"
 GATE_TIMEOUT_S = 20.0
 #: tree events of one burst above which the filtering runs off the GUI thread
 BIG_BURST = 500
-#: seconds after the gate opened in which the prompt hook of that terminal is the gate's
-#: prompt (its checkpoint is taken already): the gate's wait + typing, with a margin
-GATE_MATCH_S = GATE_TIMEOUT_S + 40.0
+#: seconds a gated prompt's mark waits for its ``UserPromptSubmit`` hook (marks are matched
+#: by text, so the window can be generous: the scale of ``terminal.claude.queue_timeout_s``)
+GATE_MATCH_S = 300.0
+#: marks kept per terminal at most (the oldest go first)
+GATE_MARKS_MAX = 8
+#: seconds a heuristic turn end of a terminal with hooks waits for its ``Stop`` hook (or
+#: its next prompt hook) before it counts — Stop may not fire after an Esc interrupt
+STOP_GRACE_S = 10.0
 
 
 class AgentHooks:
@@ -95,10 +108,18 @@ class AgentHooks:
         #: checkpoints whose range a scan could not cover completely (the pane says so)
         self.scan_cut: set[str] = set()
         self.clock: Callable[[], float] = time.monotonic
-        #: terminal id -> (root, when the gate opened): a prompt the editor sends
-        self._gates: dict[str, tuple[Path, float]] = {}
+        #: terminal id -> marks (prompt_key(text), when the gate opened) of the prompts the
+        #: editor's gate took a checkpoint for: their prompt hooks take none
+        self._gates: dict[str, deque[tuple[str, float]]] = {}
         #: terminal id -> root: its claude sends hook events (Stop ends its turns)
         self._hooked: dict[str, Path] = {}
+        #: terminals with hooks whose turn runs (a prompt hook came, no Stop yet)
+        self._turn_open: set[str] = set()
+        #: terminal id -> the deferred heuristic turn end (cancelled by a hook event)
+        self._deferred: dict[str, Any] = {}
+        #: root key -> terminal ids with a connected Claude Code session last time
+        self._served_before: dict[str, set[str]] = {}
+        self._targets_sub: Any = None
 
     # -- set-up -------------------------------------------------------------------------------
     def enabled(self) -> bool:
@@ -121,6 +142,9 @@ class AgentHooks:
             listeners.append(self._index_created)
         if self._bridge is not None and hasattr(self._bridge, "client_listeners"):
             self._bridge.client_listeners.append(self._client_changed)
+        registry = getattr(self._terminal, "targets", None)
+        if registry is not None and hasattr(registry, "on_change"):
+            self._targets_sub = registry.on_change(self._target_changed)
         self.sync_enabled()
 
     def _index_created(self, root: Path, _index: Any) -> None:
@@ -131,37 +155,64 @@ class AgentHooks:
         if self.connected(root):
             self.watch(root)
         # a terminal whose Claude Code session left: the next claude there may come without
-        # working hooks (an untrusted folder, an old version) — the heuristic is back
-        self._forget_hooks(root, keep=self._served(root))
+        # working hooks (an untrusted folder, an old version) — the heuristic is back. Only
+        # the terminals that were connected and are no longer: another one connecting (or a
+        # claude whose hooks came before its connection) changes nothing.
+        key = path_key(root)
+        now = self._served(root)
+        if now is None:  # the bridge cannot say per terminal
+            if not self.connected(root):
+                self._forget_hooks([t for t, r in self._hooked.items() if path_key(r) == key])
+            return
+        self._forget_hooks(self._served_before.get(key, set()) - now)
+        self._served_before[key] = now
 
     def _served(self, root: Path) -> set[str] | None:
         """Terminal ids of ``root`` with a connected Claude Code session (None = unknown)."""
         b = self._bridge.bridge_of(root) if self._bridge is not None else None
-        if b is None or not b.connected:
+        if b is None:
             return set()
         clients, endpoints = getattr(b, "clients", None), getattr(b, "endpoints", None)
         if clients is None or endpoints is None:
             return None
+        if not b.connected:
+            return set()
         return {tid for c in clients() if (ep := endpoints.get(c.endpoint)) for tid in ep.targets}
 
-    def _forget_hooks(
-        self, root: Path | None = None, keep: AbstractSet[str] | None = frozenset()
-    ) -> None:
-        """Drop the hook state of ``root``'s terminals (all: ``root=None``) except
-        ``keep`` (``None``: keep all)."""
-        if keep is None:
-            return
-        key = path_key(root) if root is not None else None
-        for tid, (r, _at) in list(self._gates.items()):
-            if tid not in keep and (key is None or path_key(r) == key):
-                del self._gates[tid]
-        for tid, r in list(self._hooked.items()):
-            if tid not in keep and (key is None or path_key(r) == key):
-                del self._hooked[tid]
+    def _target_changed(self, old: Any, new: Any) -> None:
+        """The terminal's Claude Code target registry: a target removed = its process
+        ended or the terminal closed (also without ever connecting)."""
+        if new is None and old is not None:
+            self._forget_hooks([old.terminal_id])
+
+    def _forget_hooks(self, terminal_ids: Iterable[str] | None = None) -> None:
+        """Drop the hook state of ``terminal_ids`` (None: of every terminal)."""
+        tids = (
+            set(self._gates) | set(self._hooked) | self._turn_open | set(self._deferred)
+            if terminal_ids is None
+            else set(terminal_ids)
+        )
+        for tid in tids:
+            self._gates.pop(tid, None)
+            self._hooked.pop(tid, None)
+            self._turn_open.discard(tid)
+            timer = self._deferred.pop(tid, None)
+            if timer is not None:
+                timer.cancel()
+        if terminal_ids is None:
+            self._served_before.clear()
+
+    def cli_hooks_on(self) -> bool:
+        return bool(self.app.settings.get(CLI_HOOKS_SETTING, True))
 
     def _settings_changed(self, keys: set[str]) -> None:
-        if ENABLED_SETTING in keys or any(ENABLED_SETTING.startswith(k + ".") for k in keys):
+        def hit(name: str) -> bool:
+            return name in keys or any(name.startswith(k + ".") for k in keys)
+
+        if hit(ENABLED_SETTING):
             self.sync_enabled()
+        if hit(CLI_HOOKS_SETTING) and not self.cli_hooks_on():
+            self._forget_hooks()  # running claudes may still call: their events are ignored
 
     def sync_enabled(self) -> None:
         """Attach or detach the hooks to follow the setting."""
@@ -209,6 +260,9 @@ class AgentHooks:
         if self._settings_sub is not None:
             self._settings_sub.dispose()
             self._settings_sub = None
+        if self._targets_sub is not None:
+            self._targets_sub.dispose()
+            self._targets_sub = None
         for sub in self._subs:
             sub.dispose()
         self._subs.clear()
@@ -275,7 +329,7 @@ class AgentHooks:
         if root is None or not self.enabled():
             proceed()
             return
-        self._gates[_terminal_id] = (root, self.clock())  # its prompt hook is not a new prompt
+        self._mark_gate(_terminal_id, text)  # its prompt hook is not a new prompt
         timer = self.app.dispatcher.call_later(GATE_TIMEOUT_S, proceed)
 
         def then(_cp: Checkpoint | None) -> None:
@@ -288,15 +342,53 @@ class AgentHooks:
             timer.cancel()  # the manager types the prompt itself
             raise
 
+    def _mark_gate(self, terminal_id: str, text: str) -> None:
+        marks = self._gates.setdefault(terminal_id, deque(maxlen=GATE_MARKS_MAX))
+        marks.append((prompt_key(text), self.clock()))
+
+    def _take_gate(self, terminal_id: str, prompt: str) -> bool:
+        """The prompt hook's prompt is one the gate took a checkpoint for (by
+        :func:`prompt_key`, within :data:`GATE_MATCH_S`): consume that mark."""
+        marks = self._gates.get(terminal_id)
+        if not marks:
+            return False
+        now, key = self.clock(), prompt_key(prompt)
+        while marks and now - marks[0][1] > GATE_MATCH_S:
+            marks.popleft()  # never matched: a slash command, a prompt that was not sent
+        for i, (k, _at) in enumerate(marks):
+            if k == key:
+                del marks[i]
+                return True
+        return False
+
     def turn_ended(self, terminal_id: str, root: Path | None) -> None:
         """The turn-end hook (heuristic): a ``turn_end`` checkpoint — in a project whose
-        tree is not watched after a scan for what the turn changed. Ignored for a terminal
-        whose ``claude`` sends hook events (its ``Stop`` hook is the turn end)."""
-        if terminal_id in self._hooked:
-            log.debug("agent changes: turn end of %s comes from its Stop hook", terminal_id)
+        tree is not watched after a scan for what the turn changed. For a terminal whose
+        ``claude`` sends hook events: dropped when its Stop already ended the turn, else
+        deferred :data:`STOP_GRACE_S` s — a Stop or a prompt hook meanwhile cancels it."""
+        if root is None or not self.enabled() or self.closed:
             return
-        if root is not None and self.enabled() and not self.closed:
+        if terminal_id not in self._hooked or not self.cli_hooks_on():
             self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
+            return
+        if terminal_id not in self._turn_open or terminal_id in self._deferred:
+            log.debug("agent changes: turn end of %s came from its Stop hook", terminal_id)
+            return
+
+        def fire() -> None:
+            if self._deferred.pop(terminal_id, None) is None:
+                return
+            if self.closed or not self.enabled() or terminal_id not in self._turn_open:
+                return
+            self._turn_open.discard(terminal_id)  # no Stop came (an interrupt?): end it here
+            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
+
+        self._deferred[terminal_id] = self.app.dispatcher.call_later(STOP_GRACE_S, fire)
+
+    def _cancel_deferred(self, terminal_id: str) -> None:
+        timer = self._deferred.pop(terminal_id, None)
+        if timer is not None:
+            timer.cancel()
 
     def hook_event(
         self, terminal_id: str, root: Path, event: HookEvent, done: Callable[[], None]
@@ -305,16 +397,18 @@ class AgentHooks:
         ``prompt`` → a ``prompt`` checkpoint (in an unwatched project after a scan), then
         ``done()`` — unless it is the prompt the editor's gate took one for; ``stop`` →
         ``done()`` at once, then the turn end."""
-        if self.closed or not self.enabled() or not self.app.settings.get(CLI_HOOKS_SETTING, True):
+        if self.closed or not self.enabled() or not self.cli_hooks_on():
             done()
             return
         self._hooked[terminal_id] = root
+        self._cancel_deferred(terminal_id)  # the hook decides this turn's end
         if event.kind == "stop":
             done()
+            self._turn_open.discard(terminal_id)
             self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
             return
-        gate = self._gates.pop(terminal_id, None)
-        if gate is not None and self.clock() - gate[1] <= GATE_MATCH_S:
+        self._turn_open.add(terminal_id)
+        if self._take_gate(terminal_id, event.prompt):
             done()  # the editor's prompt: its checkpoint was taken by the gate
             return
         try:

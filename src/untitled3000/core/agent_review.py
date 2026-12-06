@@ -68,6 +68,20 @@ def prompt_label(text: str) -> str:
     return flat[: PROMPT_LABEL_CHARS - 1].rstrip() + "…"
 
 
+_CONTROLS = re.compile("[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def prompt_key(text: str) -> str:
+    """What a prompt is compared by — the text the editor's gate types against the
+    ``prompt`` Claude Code's ``UserPromptSubmit`` hook reports for it: control characters
+    dropped (the paste drops them), every run of whitespace — CR LF / LF / tabs, the
+    indentation and trailing newlines a paste may gain or lose — one space, stripped.
+    Anything else (e.g. Claude Code reporting a ``[Pasted text …]`` placeholder) does not
+    match: the prompt then gets its own checkpoint (a doubled one is harmless, a lost one
+    is not)."""
+    return _SPACE.sub(" ", _CONTROLS.sub("", text)).strip()
+
+
 def should_note(*, enabled: bool, connected: bool, has_checkpoint: bool) -> bool:
     """Watcher events become notes only while the review is on, a Claude Code session of
     this project is connected and the project has a checkpoint."""
