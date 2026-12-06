@@ -275,3 +275,47 @@ def test_without_hooks_no_listener_and_no_hook_fields(env: Any, tmp_path: Path) 
     be = bridge.bridge_endpoint(ep)
     assert ep.hooks is None and be.hooks_port is None and be.hooks_token == ""
     disp.run(lambda: bridge.stop()).result(10)
+
+
+def _hooked_bridge(env: Any, tmp_path: Path, host: Any) -> tuple[Bridge, Any]:
+    rt, disp, _host = env
+    target = local_target(tmp_path)
+    bridge = Bridge(rt, disp, host, project_root=target.project_root, editor_pid=os.getpid())
+    placement = DefaultPlacer(home=tmp_path / "home", environ={}).place_now(target)
+    assert placement is not None
+    ep = disp.run(lambda: bridge.open_endpoint(placement, target, hooks=True))
+    return bridge, ep
+
+
+def test_a_listener_that_cannot_start_closes_its_port(
+    env: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    async def broken(_self: Any) -> None:
+        raise OSError("no")
+
+    monkeypatch.setattr(HookServer, "start", broken)
+    bridge, ep = _hooked_bridge(env, tmp_path, HookHost())
+    port = ep.hooks.port  # already handed to the launch
+    assert wait(lambda: ep.hooks is None)
+    assert wait(ep.lock_path.exists)  # the WebSocket side is not affected
+    with pytest.raises(OSError):  # refused: a fast, non-blocking hook error for Claude Code
+        post(port, request(token=bridge.hooks_token), timeout=5)
+    env[1].run(lambda: bridge.stop()).result(10)
+
+
+def test_a_cwd_outside_the_project_is_warned_once_per_endpoint(
+    env: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    host = HookHost()
+    bridge, ep = _hooked_bridge(env, tmp_path, host)
+    assert wait(ep.lock_path.exists)
+    caplog.set_level("INFO")
+    other = json.dumps({**PROMPT, "cwd": str(tmp_path / "elsewhere")}).encode()
+    for _ in range(3):
+        assert post(ep.hooks.port, request(body=other, token=bridge.hooks_token))[0] == 200
+    warned = [r for r in caplog.records if "is not in the project" in r.getMessage()]
+    assert len(warned) == 1 and warned[0].levelname == "WARNING"
+    assert str(tmp_path / "elsewhere") in warned[0].getMessage()
+    assert str(bridge.project_root) in warned[0].getMessage()
+    assert host.hooks == []
+    env[1].run(lambda: bridge.stop()).result(10)

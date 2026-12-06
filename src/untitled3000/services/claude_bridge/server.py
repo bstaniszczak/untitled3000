@@ -156,6 +156,7 @@ class Endpoint:
     lock_text: str
     targets: set[str] = field(default_factory=set)  # terminal ids served
     hooks: HookServer | None = None  # the Claude Code hook listener (started with the server)
+    hook_cwd_warned: bool = False  # GUI thread: a hook from outside the project was logged
     # loop thread only:
     server: Server | None = None
     connections: dict[int, _Conn] = field(default_factory=dict)
@@ -296,7 +297,14 @@ class Bridge:
         except Exception:
             root = None
         if root is None:
-            log.info("Claude Code hook from %s: outside %s, ignored", event.cwd, self.project_root)
+            if not ep.hook_cwd_warned:  # once per endpoint (its claude keeps its cwd)
+                ep.hook_cwd_warned = True
+                log.warning(
+                    "Claude Code hook of %s ignored: its cwd %s is not in the project %s",
+                    ep.key,
+                    event.cwd,
+                    self.project_root,
+                )
             done()
             return
         try:
@@ -381,7 +389,12 @@ class Bridge:
             try:
                 await ep.hooks.start()
             except Exception:
-                log.exception("cannot start the Claude Code hook listener")
+                # nobody would accept: every prompt of that claude would wait for the hook's
+                # timeout; a closed port fails fast (a non-blocking hook error)
+                log.exception("cannot start the Claude Code hook listener: closing its port")
+                hooks, ep.hooks = ep.hooks, None
+                with contextlib.suppress(Exception):
+                    await hooks.close()
         try:
             ep.server = await serve(
                 functools.partial(self._serve_connection, ep),
