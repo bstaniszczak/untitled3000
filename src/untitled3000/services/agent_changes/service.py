@@ -119,6 +119,8 @@ NESTED_BUDGET_S = 8.0
 NESTED_STATUS_TIMEOUT = 8.0
 #: nested repositories whose status runs at the same time
 NESTED_CONCURRENCY = 4
+#: paths named in one log line about noted files
+NOTE_LOG_FILES = 8
 
 type FindRepos = Callable[[str, Sequence[str]], Awaitable[RepoScan]]
 
@@ -1158,22 +1160,36 @@ class AgentChanges:
     # ------------------------------------------------------------------ API
 
     async def new_checkpoint(
-        self, project_root: str | os.PathLike[str], *, label: str = "", origin: Origin = "manual"
+        self,
+        project_root: str | os.PathLike[str],
+        *,
+        label: str = "",
+        origin: Origin = "manual",
+        session: str = "",
     ) -> Checkpoint:
         """Take a checkpoint of the project now and make it the newest: record ``git
         status``, and the exact content (``disk``) of the files of the previous checkpoint
         and of the files git lists as changed or untracked (bounded). Hand the prompt to the
         agent only after this returned — a file the agent changes meanwhile would be
         captured changed. Older checkpoints beyond ``agent_changes.keep_checkpoints`` are
-        pruned."""
+        pruned. ``session``: the agent session it belongs to (``Checkpoint.session``; a
+        value that is no tag is dropped)."""
         if origin not in ac.ORIGINS:
             raise ValueError(f"unknown checkpoint origin {origin!r}")
         root = hp.display_path(project_root)
+        started = self._monotonic()
         chain = await self._w(lambda: self._chain_sync(root))
         with self._lock:
             last = chain.items[-1].checkpoint.time_ms if chain.items else 0
         t = max(self._clock(), last + 1)
-        cp = Checkpoint(ac.new_checkpoint_id(t), t, root, label[: ac.MAX_LABEL_CHARS], origin)
+        cp = Checkpoint(
+            ac.new_checkpoint_id(t),
+            t,
+            root,
+            label[: ac.MAX_LABEL_CHARS],
+            origin,
+            session if ac.valid_session(session) else "",
+        )
         git, nested, dirty = await self._git_facts(chain)
         fold = await self._folds(chain) if dirty else False
         plan = await self._w(lambda: self._capture_plan(chain, dirty, fold=fold))
@@ -1209,7 +1225,48 @@ class AgentChanges:
                 self._settle(r.pre for r in data.files.values() if r.pre is not None)
 
         await self._w(publish)
+        facts = [g for g in (git, *nested) if g is not None]
+        log.info(
+            "agent changes: checkpoint %s (%s%s) of %s: %d files captured, git facts of %d"
+            " repositories (%d incomplete), %.1f s",
+            cp.id,
+            cp.origin,
+            f", session {cp.session}" if cp.session else "",
+            root,
+            len(data.files),
+            len(facts),
+            sum(1 for g in facts if not g.complete),
+            self._monotonic() - started,
+        )
         return cp
+
+    async def capture_before_write(
+        self,
+        project_root: str | os.PathLike[str],
+        path: str | os.PathLike[str],
+        *,
+        deadline: float | None = None,
+    ) -> bool:
+        """An agent is about to write ``path`` (its tool said so, before the write): read
+        the file now as its content at the project's newest checkpoint (kind ``source``;
+        absent = the agent creates it) and note it as changed. A file that cannot be read
+        (too big, not a regular file, a link leading outside the project) is noted only: its
+        content is looked for when the changes are listed — and so is one read too late:
+        ``deadline`` (``time.monotonic()``) is when the agent stops waiting and writes, and
+        content read after it may be the new one already. True: the content was kept."""
+        root = hp.display_path(project_root)
+        p = hp.display_path(path)
+        if ac.tracked_rel(p, root, self._spec_now()) is None:
+            return False
+        max_file = self._max_file_bytes()
+        got = await self._io(lambda: _read_capped(p, max_file, root))
+        kept = False
+        if deadline is not None and self._monotonic() >= deadline:
+            log.warning("agent changes: %s was read too late to be its content before the write", p)
+        elif not isinstance(got, _Skip):
+            kept = await self.record_pre_image(root, p, got, "source")
+        self.note_changed(root, p)
+        return kept
 
     def _note_from_status(
         self,
@@ -1228,7 +1285,7 @@ class AgentChanges:
         The new checkpoint's ``_mark`` writes ``prev`` too (``_dirty``; ``_mark`` itself
         takes the lock)."""
         root = prev.checkpoint.project_root
-        noted = False
+        noted: list[str] = []
         for facts, rels in dirty:
             for rel in rels:
                 parts = rel.split("/")
@@ -1250,9 +1307,15 @@ class AgentChanges:
                 key = ac.file_key(path)
                 if key not in prev.files or not prev.files[key].noted:
                     prev.note(key, path, self._max_files)
-                    noted = True
+                    noted.append(path)
         if noted:
-            log.debug("agent changes: changes found by git status noted in %s", root)
+            log.info(
+                "agent changes: %d files git lists as changed noted against %s (%s): %s",
+                len(noted),
+                prev.checkpoint.id,
+                prev.checkpoint.origin,
+                ", ".join(noted[:NOTE_LOG_FILES]) + (" ..." if len(noted) > NOTE_LOG_FILES else ""),
+            )
             self._dirty.add(prev.checkpoint.id)
 
     def _capture_plan(
@@ -1330,15 +1393,25 @@ class AgentChanges:
                 at = chain.index(checkpoint_id) if checkpoint_id is not None else None
                 data = chain.items[at if at is not None else -1]  # pruned: the newest
                 overflow = data.overflow
-                changed = False
+                fresh: list[str] = []
                 for p in paths:
                     if ac.tracked_rel(p, root, spec) is not None:
                         key = ac.file_key(p)
                         before = data.files.get(key)
                         data.note(key, p, self._max_files)
-                        changed = changed or data.files.get(key) is not before
-                changed = changed or data.overflow != overflow
+                        if data.files.get(key) is not before:
+                            fresh.append(p)
+                changed = bool(fresh) or data.overflow != overflow
             if changed:  # a file noted again (a scan finds it every time) writes nothing
+                log.info(
+                    "agent changes: %d changed files noted against %s (%s)%s: %s",
+                    len(fresh),
+                    data.checkpoint.id,
+                    data.checkpoint.origin,
+                    ", over the file limit" if data.overflow else "",
+                    ", ".join(fresh[:NOTE_LOG_FILES])
+                    + (" ..." if len(fresh) > NOTE_LOG_FILES else ""),
+                )
                 self._mark(data.checkpoint.id)
         except Exception:
             log.exception("agent changes: noting a change failed")
@@ -1510,6 +1583,16 @@ class AgentChanges:
         if found:
             await self._w(lambda: self._store_resolved(found))
         out = [c for c in results if c is not None]
+        if current is None:  # the pane's listing (a diff tab passes the bytes it shows)
+            log.info(
+                "agent changes: since %s (%s)%s: %d of %d tracked files differ%s",
+                checkpoint.id,
+                checkpoint.origin,
+                f" until {until.id}" if until is not None else "",
+                len(out),
+                len(rows),
+                ", truncated" if truncated else "",
+            )
         return ChangeSet(
             checkpoint,
             until,

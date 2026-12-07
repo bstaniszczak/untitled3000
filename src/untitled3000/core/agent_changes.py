@@ -88,6 +88,8 @@ KEEP_SETTING = "agent_changes.keep_checkpoints"
 DEFAULT_KEEP = 20
 MAX_KEEP = 1000
 MAX_LABEL_CHARS = 200
+#: most characters of a checkpoint's session tag (:attr:`Checkpoint.session`)
+MAX_SESSION_CHARS = 80
 MAX_REASON_CHARS = 256
 #: most repository paths git's status at a checkpoint keeps; more = the facts are incomplete
 MAX_GIT_ENTRIES = 5000
@@ -98,6 +100,7 @@ FORMAT = "u3k-agent-checkpoint"
 VERSION = 1
 
 _ID = re.compile(r"cp-(\d{1,16})-([0-9a-f]{12})")
+_SESSION = re.compile(rf"[A-Za-z0-9._:-]{{1,{MAX_SESSION_CHARS}}}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 #: ``<store id>:<row>`` of local history (``LOCAL_SUFFIX`` = ``-p``)
@@ -142,6 +145,15 @@ class Checkpoint:
     project_root: str  # normalised display spelling
     label: str = ""
     origin: Origin = "manual"
+    #: which agent session took it (an opaque tag: one per conversation of an agent in one
+    #: of the editor's terminals; "" = none, e.g. a manual checkpoint or one of an older
+    #: build). The review lists by default since the first prompt of the newest session.
+    session: str = ""
+
+
+def valid_session(v: object) -> bool:
+    """``v`` may be a checkpoint's session tag."""
+    return isinstance(v, str) and _SESSION.fullmatch(v) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -551,10 +563,12 @@ def _git_doc(g: GitFacts) -> dict[str, Any]:
 def to_doc(data: CheckpointData) -> dict[str, Any]:
     """The JSON document of a checkpoint (format :data:`FORMAT`, :data:`VERSION`). The facts
     of nested repositories go to the optional ``nested_git`` list (written only when there
-    are some): a build that does not know it ignores it and reads ``git`` as before."""
+    are some): a build that does not know it ignores it and reads ``git`` as before. The
+    same holds for the optional ``session`` tag."""
     cp = data.checkpoint
     git = _git_doc(data.git) if data.git is not None else None
     nested = {"nested_git": [_git_doc(g) for g in data.nested]} if data.nested else {}
+    session = {"session": cp.session} if cp.session else {}
     return {
         "format": FORMAT,
         "version": VERSION,
@@ -563,6 +577,7 @@ def to_doc(data: CheckpointData) -> dict[str, Any]:
         "root": cp.project_root,
         "label": cp.label,
         "origin": cp.origin,
+        **session,
         "git": git,
         **nested,
         "files": [
@@ -733,12 +748,15 @@ def _from_doc(doc: object, root: str, max_files: int) -> CheckpointData | None:
     overflow, saved_ms = m.get("overflow", False), m.get("saved_ms", 0)
     if not isinstance(overflow, bool) or not hp.valid_time(saved_ms):
         return None
+    session = m.get("session", "")
     cp = Checkpoint(
         id=cast(str, cid),
         time_ms=cast(int, time_ms),
         project_root=root,
         label=label[:MAX_LABEL_CHARS],
         origin=cast(Origin, origin),
+        # a tag that is not one is dropped, not a reason to lose the checkpoint
+        session=cast(str, session) if valid_session(session) else "",
     )
     git = _git_from(m.get("git"), root)
     nested = _nested_from(m.get("nested_git"), root, git)
