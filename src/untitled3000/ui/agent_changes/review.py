@@ -321,6 +321,7 @@ class AgentReview:
             return
         if cmd.type == "select":
             self.model.selected = path_key(cmd.path) if cmd.path else None
+            self.push()  # Accept file / Revert file follow the selected row
         elif cmd.type == "open" and cmd.path:
             self.open_diff(cmd.path)
         elif cmd.type == "checkpoint" and cmd.value:

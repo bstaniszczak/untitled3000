@@ -629,7 +629,10 @@ A web page (`data/webview/diff/agent_changes.html` / `.js` / `.css`, reusing `di
 the Edit Preview pane's `edit_preview.css`) in an `AgentChangesPane`. `AgentReview` keeps an
 `agent_review.PaneModel` (checkpoints, chosen checkpoint, rows, notes, failures, busy) and
 sends `model.wire()`; page messages are validated by `parse_command` (paths must be listed
-rows, actions from `ACTIONS`). Refresh: debounced (0.4 s), on the runtime
+rows, actions from `ACTIONS`). A `select` message is answered with the state: *Accept
+file* / *Revert file* are enabled by the selected row (`enabled_actions`); the page keeps
+its table while the rows are the same, so the two clicks of a double click hit one row.
+Refresh: debounced (0.4 s), on the runtime
 (`work.list_rows`: `checkpoints`, `changes`, +/- counts for the first 200 files ≤ 2 MiB),
 nothing while no place of the list is on screen (it refreshes when one is shown). A new
 checkpoint, a turn end and every `PostToolUse` ask for a refresh, so the list follows the

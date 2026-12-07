@@ -11,6 +11,7 @@
 
   var state = null;
   var selected = null;
+  var shown = null; // the rows in the table, as JSON (null: no table)
 
   function $(id) {
     return document.getElementById(id);
@@ -64,6 +65,14 @@
       buttons[i].disabled = !(s.enabled && s.enabled[name]);
     }
     var list = $("list");
+    var key = JSON.stringify(rows);
+    if (rows.length && key === shown) {
+      // the same rows (a selection, the buttons): the table stays, so the second click of
+      // a double click finds the row the first one hit
+      select(s.selected, false);
+      return;
+    }
+    shown = rows.length ? key : null;
     list.textContent = "";
     if (!rows.length) {
       if (s.empty) list.appendChild(el("div", "notice", s.empty));

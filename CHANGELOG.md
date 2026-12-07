@@ -55,6 +55,9 @@ minor versions may still change settings, commands and the plugin API.
   checkpoint's text, the row and the status bar say that only saving the tab is missing.
   When the one file of a revert is not reverted, the status bar shows the reason itself;
   every revert from the list is written to the log.
+- **Agent changes: a click on a file enables *Accept file* and *Revert file*.** The two
+  buttons under the list stayed disabled after a row was clicked, until something else
+  refreshed the list.
 - **Restore one hunk or some lines from local history.** A history diff tab now has
   *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
   right-click menu): the old text goes back into the file's tab, one undo step, nothing
