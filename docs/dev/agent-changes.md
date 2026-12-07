@@ -783,6 +783,23 @@ fake `wsl.exe` runner: no distribution needed); nested repositories:
 `tests/services/agent_changes/test_nested_repos.py` (real temp repositories, a fake runner
 for WSL).
 
+**Scenarios in a real window** (`tests/ui/test_agent_scenarios_ui.py`, `gui`; helpers in
+`tests/ui/agent_scenario.py`): what a user does, start to end. A project has a Claude Code
+terminal on a fake PTY; `ClaudeSession` is its `claude` — it reads the `--settings`
+document from the command line the editor started it with and the token from its
+environment, posts the hooks over real HTTP (`UserPromptSubmit`, `PreToolUse` /
+`PostToolUse` only for tools with a matcher, `Stop`), writes files between the tool hooks,
+changes files without hooks (`bash`) and can open the IDE connection (`connect`). `Dom`
+drives the pages of the running editor — the list's buttons, rows, chooser and keys, a diff
+tab's hunk and selection buttons — with real clicks (an element must exist and be enabled)
+and reads them back. Each scenario ends with the file on disk, the tab's text, the list and
+the status bar: a turn's files and the tab's count, accept / revert of files that are open,
+not open, unsaved, created, deleted, changed behind the list or changed again; hunk and
+line operations; the *Console* dot; the *Since* chooser; the pane of its own after the
+terminal is closed; shell changes in a git repository, a nested repository, a project
+without file events, an ignored file, CRLF; a prompt sent from the editor and the "Claude
+Code is still working" question. A new behaviour of the review gets a scenario here.
+
 **End to end** (`tests/services/agent_changes/test_e2e_wsl.py`, marker `wsl_e2e`): the
 services built as `ui/app.py` builds them (`LocalState`, `LocalHistory.from_settings`,
 `AgentChanges.from_settings`, a real `GitRunner`), fresh objects between the steps (a
