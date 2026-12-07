@@ -148,7 +148,7 @@ def test_prune_plan_keeps_the_newest() -> None:
 
 @pytest.mark.parametrize(
     ("value", "want"),
-    [(None, 20), (5, 5), (0, 1), (10**9, ac.MAX_KEEP), (True, 20), ("3", 20), (2.7, 2)],
+    [(None, 100), (5, 5), (0, 1), (10**9, ac.MAX_KEEP), (True, 100), ("3", 100), (2.7, 2)],
 )
 def test_keep_from_settings(value: object, want: int) -> None:
     def get(key: str, default: Any) -> Any:

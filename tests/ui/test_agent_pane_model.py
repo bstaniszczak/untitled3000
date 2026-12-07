@@ -271,6 +271,64 @@ def test_apply_on_disk_restores_a_deleted_file_and_trashes_an_added_one(
     assert trashed == [new] and not new.exists()
 
 
+def _cp(n: int, origin: str, session: str = "", label: str = "") -> Checkpoint:
+    t = 1_764_800_000_000 + n * 1000
+    return Checkpoint(f"cp-{t}-0123456789ab", t, "/p", label, origin, session)  # type: ignore[arg-type]
+
+
+def test_default_checkpoint_is_the_first_prompt_of_the_newest_session() -> None:
+    """The failure of 2026-12-07: Claude Code reported a background subagent's hand-back as
+    a prompt, its checkpoint became the default start and the list was empty. The default
+    start is the first prompt of the conversation, whatever prompts follow."""
+    p1, e1 = _cp(1, "prompt", "A", "plan it"), _cp(2, "turn_end", "A")
+    p2, e2 = _cp(3, "prompt", "A", "yes, do it"), _cp(4, "turn_end", "A")
+    p3, e3 = _cp(5, "prompt", "A", "(a subagent reported back)"), _cp(6, "turn_end", "A")
+    assert ar.default_checkpoint([e1, p1]) == p1
+    assert ar.default_checkpoint([e3, p3, e2, p2, e1, p1]) == p1
+    # another claude (a restart, another terminal): its first prompt starts a new list
+    q1, q2 = _cp(7, "prompt", "B"), _cp(9, "prompt", "B")
+    assert ar.default_checkpoint([q1, e3, p3, e2, p2, e1, p1]) == q1
+    assert ar.default_checkpoint([q2, _cp(8, "turn_end", "B"), q1, e3, p3, p2, p1]) == q1
+    # two sessions taking turns: the newest prompt's session, from its first prompt on
+    assert ar.default_checkpoint([_cp(10, "prompt", "A"), q2, q1, p3, p2, p1]) == p1
+    # a manual checkpoint is a start the user set: the newest thing, or inside the session
+    manual = _cp(4, "manual")
+    assert ar.default_checkpoint([manual, p2, e1, p1]) == manual
+    assert ar.default_checkpoint([e3, p3, manual, p2, e1, p1]) == manual
+    assert ar.default_checkpoint([q1, manual, p2, e1, p1]) == q1  # ... not before it began
+    # checkpoints of an older build carry no tag: each prompt is its own start
+    old1, old2 = _cp(1, "prompt"), _cp(3, "prompt")
+    assert ar.default_checkpoint([_cp(4, "turn_end"), old2, old1]) == old2
+    assert ar.default_checkpoint([p3, old2, old1]) == p3
+
+
+def test_the_since_box_offers_the_prompts_and_names_the_start() -> None:
+    p1, e1 = _cp(1, "prompt", "A", "plan it"), _cp(2, "turn_end", "A")
+    p2, e2 = _cp(3, "prompt", "A", "yes, do it"), _cp(4, "turn_end", "A")
+    cps = [e2, p2, e1, p1]
+    assert ar.chooser(cps, p1) == [p2, p1]
+    assert ar.chooser(cps, e1) == [p2, e1, p1]  # the one chosen stays visible
+    assert ar.chooser([e2, e1], None) == [e2, e1]  # nothing else to offer
+    m = ar.PaneModel(root="/p")
+    m.set_checkpoints(cps)
+    wire = m.wire(now_ms=p1.time_ms)
+    assert wire["checkpoint"] == p1.id
+    assert [c["id"] for c in wire["checkpoints"]] == [p2.id, p1.id]
+    texts = [c["text"] for c in wire["checkpoints"]]
+    assert texts[1].endswith(f"plan it · {ar.SESSION_START}")
+    assert ar.SESSION_START not in texts[0]
+    m.set_checkpoints([e1, p1])  # one prompt: the start is the newest prompt, no mark
+    assert ar.SESSION_START not in m.wire(now_ms=p1.time_ms)["checkpoints"][0]["text"]
+
+
+def test_prompts_nobody_typed_are_named_not_quoted() -> None:
+    hand_back = '<agent-message from="ae9b9d1c3c7d972a7">\n[Subagent hand-back] done'
+    assert ar.prompt_label(hand_back) == "(a subagent reported back)"
+    task = "<task-notification>\n<task-id>b1</task-id> finished"
+    assert ar.prompt_label(task) == "(a background task finished)"
+    assert ar.prompt_label("  fix <agent-message parsing") == "fix <agent-message parsing"
+
+
 def test_default_checkpoint_is_the_start_of_the_last_exchange(tmp_path: Path) -> None:
     """After a turn the newest checkpoint is its turn_end one (nothing changed since): by
     default the pane lists since the prompt before it — the turn's changes."""

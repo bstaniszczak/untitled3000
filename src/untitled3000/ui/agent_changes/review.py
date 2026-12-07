@@ -137,6 +137,13 @@ class AgentReview:
             self.by_key = {path_key(c.path): c for c in (cs.changes if cs else ())}
             if cps:
                 self.hooks.known[path_key(root)] = True
+            log.info(
+                "agent changes: the pane shows %d files since %s (%d checkpoints%s)",
+                len(rows),
+                cp.id if cp is not None else "no checkpoint",
+                len(cps),
+                "" if chosen else ", the default start",
+            )
             self.push()
 
         run_async(
@@ -179,8 +186,12 @@ class AgentReview:
         elif cmd.type == "open" and cmd.path:
             self.open_diff(cmd.path)
         elif cmd.type == "checkpoint" and cmd.value:
+            log.info("agent changes: the pane lists since %s (chosen)", cmd.value)
             self.model.selected_cp = cmd.value
-            self.model.loaded = False
+            # the old list is not this checkpoint's: show "Loading…" until the new one came
+            self.model.rows, self.model.loaded = [], False
+            self.changeset, self.by_key = None, {}
+            self.push()
             self.refresh_now()
         elif cmd.type == "action" and cmd.value:
             self.run_action(cmd.value, cmd.path)

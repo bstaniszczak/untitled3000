@@ -83,9 +83,11 @@ WHERES: tuple[Where, ...] = ("history", "memory", "git", "")
 BASELINE_REASONS: tuple[str, ...] = ("save", "agent")
 #: most files one checkpoint tracks (notes + records); beyond it the review is truncated
 MAX_FILES = 1000
-#: checkpoints kept per project (setting ``agent_changes.keep_checkpoints``)
+#: checkpoints kept per project (setting ``agent_changes.keep_checkpoints``). A turn takes
+#: two (its prompt, its end) and the pane lists since the first prompt of the agent session
+#: by default: a session longer than half of this loses its oldest turns from that list
 KEEP_SETTING = "agent_changes.keep_checkpoints"
-DEFAULT_KEEP = 20
+DEFAULT_KEEP = 100
 MAX_KEEP = 1000
 MAX_LABEL_CHARS = 200
 #: most characters of a checkpoint's session tag (:attr:`Checkpoint.session`)
