@@ -54,7 +54,8 @@ editor tabs look exactly like the Markdown *Edit* / *Preview* tabs, on every OS.
 ## `TabBar`
 
 Drawing (`draw(dc)`, also used by the tests on a `MemoryDC`), with the theme colours of
-`ui.bottom_tabs.BottomTabs` (the preview bar's tabs): bar = `tab_inactive_background`, selected tab = the editor `background`,
+`ui.bottom_tabs.BottomTabs` (the preview bar's tabs; also the Terminal pane's): bar =
+`tab_inactive_background`, selected tab = the editor `background`,
 text `tab_inactive_foreground` / `tab_active_foreground`, accent = `palette_match` (only on
 the active group's selected tab), lines = `popup_border`, font = `ui_face()` 9 pt.
 

@@ -1,8 +1,9 @@
 """Owner-drawn tabs at the bottom of a view, in the style of the editor tabs: they *hang*
 from the content above them (the active tab has the content's background and no top border).
 
-Used by a tab's preview bar (*Edit* | *<preview title>*, ``ui/editor/previews.py``). The
-keys are the caller's; a click calls ``on_select(key)`` — the caller decides and then calls
+Used by a tab's preview bar (*Edit* | *<preview title>*, ``ui/editor/previews.py``) and by
+the Terminal pane (*Console* | *Agent changes*, ``ui/terminal/pane.py``). The keys are the
+caller's; a click calls ``on_select(key)`` — the caller decides and then calls
 :meth:`BottomTabs.select`.
 """
 

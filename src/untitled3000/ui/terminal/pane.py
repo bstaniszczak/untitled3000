@@ -7,17 +7,26 @@ list) and ``✕`` (kill the shown terminal). Exited terminals stay until closed,
 
 Built lazily: until the first terminal the pane holds only the strip and a hint — the web
 view (and xterm.js) is created with the first terminal (startup budget).
+
+**Views of a tab.** A terminal's tab can show something else in place of its console: the
+windows given to :meth:`TerminalPane.add_extra` (children of the pane, hidden until chosen).
+While the shown terminal has such views the pane has tabs at its bottom (*Console* | …,
+``ui/bottom_tabs.py``); the manager decides which exist and which is shown
+(:meth:`TerminalPane.show_views`). The console's web view is only hidden, never destroyed:
+the terminal keeps running.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import wx
 
+from untitled3000.core.terminal_views import CONSOLE, CONSOLE_TITLE
 from untitled3000.core.theme import Theme
+from untitled3000.ui.bottom_tabs import BottomTabs
 
 if TYPE_CHECKING:
     from untitled3000.ui.terminal.view import TerminalView
@@ -170,9 +179,20 @@ class TerminalPane(wx.Panel):
             self, label="No terminal yet — press + (or Terminal: New Terminal) to start one."
         )
         self.view: TerminalView | None = None
+        #: the windows shown in place of the console, by key (:meth:`add_extra`)
+        self.extras: dict[str, wx.Window] = {}
+        #: what the body shows now: :data:`CONSOLE` or the key of an extra
+        self.shown_view = CONSOLE
+        self.view_tabs = BottomTabs[str](
+            self, lambda key: on_action("view", key), ((CONSOLE, CONSOLE_TITLE),)
+        )
+        self.view_tabs.Hide()
+        self._body = wx.BoxSizer(wx.VERTICAL)  # the console and the extras: one is shown
         self._sizer = wx.BoxSizer(wx.VERTICAL)
         self._sizer.Add(self.strip, 0, wx.EXPAND)
         self._sizer.Add(self.hint, 0, wx.ALL, 12)
+        self._sizer.Add(self._body, 1, wx.EXPAND)
+        self._sizer.Add(self.view_tabs, 0, wx.EXPAND)
         self.SetSizer(self._sizer)
 
     def attach_view(self, view: TerminalView) -> None:
@@ -180,7 +200,45 @@ class TerminalPane(wx.Panel):
             return
         self.view = view
         self.hint.Hide()
-        self._sizer.Add(view, 1, wx.EXPAND)
+        self._body.Add(view, 1, wx.EXPAND)
+        view.Show(self.shown_view == CONSOLE)
+        self.Layout()
+
+    def add_extra(self, key: str, window: wx.Window) -> None:
+        """A view that can replace the console of a tab (``window``: a child of this pane).
+        Hidden until :meth:`show_views` selects it."""
+        window.Hide()
+        self.extras[key] = window
+        self._body.Add(window, 1, wx.EXPAND)
+
+    def remove_extra(self, key: str) -> None:
+        window = self.extras.pop(key, None)
+        if window is not None:
+            self._body.Detach(window)
+            window.Hide()
+            if self.shown_view == key:
+                self.show_views((), CONSOLE)
+
+    def show_views(self, labels: Sequence[tuple[str, str]], selected: str) -> None:
+        """The bottom tabs of the shown terminal — ``(key, label)``, the console first; fewer
+        than two: no tabs — and the view its body shows (``selected``; an unknown key shows
+        the console)."""
+        if selected != CONSOLE and selected not in self.extras:
+            selected = CONSOLE
+        bar = len(labels) > 1
+        if bar:
+            self.view_tabs.set_labels(labels)
+            self.view_tabs.select(selected)
+        if selected == self.shown_view and bar == self.view_tabs.IsShown():
+            if bar:
+                self._sizer.Layout()  # a label may have changed its width
+            return
+        self.shown_view = selected
+        self.view_tabs.Show(bar)
+        if self.view is not None:
+            self.view.Show(selected == CONSOLE)
+        for key, window in self.extras.items():
+            window.Show(key == selected)
         self.Layout()
 
     def set_hint(self, text: str) -> None:
@@ -193,6 +251,7 @@ class TerminalPane(wx.Panel):
         self.hint.SetForegroundColour(wx.Colour(theme.color("foreground", "#d4d4d4")))
         self.hint.SetBackgroundColour(bg)
         self.strip.apply_theme(theme)
+        self.view_tabs.apply_theme(theme)
         if self.view is not None:
             self.view.SetBackgroundColour(bg)
         self.Refresh()
