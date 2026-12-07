@@ -646,7 +646,9 @@ each with a page of its own (built the first time its place is shown) fed the sa
   (2026-12-07): a pane of its own next to the terminal made every pane small.
 - **the AUI pane** `PaneSpec("agent_changes", "Agent changes", "bottom", (700, 260),
   visible=False)`: the fallback for a project without a Claude Code terminal (manual
-  checkpoints).
+  checkpoints). While the list's tab is on screen (`label_shown()`) the pane is hidden
+  again (`_retire_pane`, posted from `pane_shown`): a saved layout or a pane opened before
+  Claude Code was started must not leave a second, smaller copy next to the terminal.
 
 `agent.show_changes` (`AgentReview.toggle`) picks the place: the project's Claude Code
 terminal (`claude_terminal()`: the current tab when it is one, else the newest running,

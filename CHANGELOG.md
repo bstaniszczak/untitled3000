@@ -38,8 +38,8 @@ minor versions may still change settings, commands and the plugin API.
   turn ended, or it probably asks for permission to change a file). *Agent: Show Changes*
   now opens that tab of the project's Claude Code terminal (again: back to the console);
   the separate Agent changes pane is used only in a project without a Claude Code
-  terminal. Command ids and context keys are unchanged (`agent_changes_pane` is true in
-  either place).
+  terminal and hides by itself while the Terminal pane shows one. Command ids and context
+  keys are unchanged (`agent_changes_pane` is true in either place).
 - **Agent changes: *Revert hunk / lines* of a file that is not open writes the file.** It
   used to open the file in a background tab and put the reverted lines there, unsaved — the
   file on disk, Claude Code, git and the list kept the agent's version, which read as "the

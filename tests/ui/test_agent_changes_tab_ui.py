@@ -117,3 +117,19 @@ def test_without_a_claude_terminal_the_pane_of_its_own_is_used(u3k: Any, tmp_pat
     u3k.run_command("agent.show_changes")
     assert u3k.panes.is_shown("agent_changes") and not u3k.panes.is_shown("terminal")
     assert rv.is_shown() and not rv.tab.shown()
+
+
+def test_the_pane_of_its_own_hides_while_the_tab_is_on_screen(claude: Any) -> None:
+    """A saved layout (or a pane opened before Claude Code started) showed the list twice."""
+    u3k, term, rv, t, _proj = claude
+    assert u3k.panes.is_shown("terminal") and term.current() is t
+    u3k.panes.show("agent_changes", True)
+    u3k.after_layout_change()
+    assert pump(lambda: not u3k.panes.is_shown("agent_changes"), 5)
+    assert u3k.panes.is_shown("terminal") and term.pane.view_tabs.IsShown()
+    # with the Terminal pane hidden the pane of its own may be looked at
+    u3k.panes.show("terminal", False)
+    u3k.panes.show("agent_changes", True)
+    u3k.after_layout_change()
+    assert not pump(lambda: not u3k.panes.is_shown("agent_changes"), 1)
+    assert rv.is_shown()

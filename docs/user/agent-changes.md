@@ -75,7 +75,8 @@ no pane of its own and is as large as your terminal.
 Terminal pane with the project's Claude Code terminal on its **Agent changes** tab and puts
 the keyboard there; run it again to go back to the console. In a project without a Claude
 Code terminal (you take checkpoints yourself, see above) the same command shows a separate
-**Agent changes** pane at the bottom instead — the same list.
+**Agent changes** pane at the bottom instead — the same list. That pane hides by itself as
+soon as the Terminal pane shows a Claude Code terminal: the list is never on screen twice.
 
 On top of the list: **Since** — the checkpoint the list starts from, newest first
 (time, why it was taken, the start of the prompt).

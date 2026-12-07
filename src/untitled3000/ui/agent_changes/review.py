@@ -5,7 +5,8 @@ The list has two places showing the same model (``pane.py``): the *Agent changes
 Claude Code terminal (:meth:`AgentReview.embed`: a ``TabView`` of the Terminal pane, its
 label carries the number of files, a dot on *Console* says that Claude Code wants the
 user) and the AUI pane of its own. ``agent.show_changes`` goes to the first when the
-project has a Claude Code terminal.
+project has a Claude Code terminal; while the Terminal pane shows such a terminal the pane
+of its own is hidden (never both on screen).
 
 GUI thread only; store calls and file I/O run on the ``AsyncRuntime`` (``work.py``) and
 come back through the Dispatcher (``run_async``). The list does nothing while neither a
@@ -67,6 +68,7 @@ class AgentReview:
         self._tab_files = 0  # the number in the tab's label
         #: the last listing was for the label only: list again when the list is shown
         self._unscanned = False
+        self._retiring = False  # hiding the pane of its own is on its way
         self.changeset: ChangeSet | None = None
         self.by_key: dict[str, Change] = {}
         self._timer: Any = None
@@ -182,6 +184,11 @@ class AgentReview:
     def pane_shown(self) -> None:
         """After every layout change while a place of the list, or its tab's label, is
         visible."""
+        if self.pane.shown() and self.label_shown() and not self._retiring:
+            # the list has its tab on screen: the pane of its own (a saved layout, or shown
+            # before Claude Code was started) would only be a second, smaller copy
+            self._retiring = True
+            self.app.dispatcher.post(self._retire_pane)  # not inside a layout change
         listed = False
         for view in self.views():
             if view.shown():
@@ -190,6 +197,18 @@ class AgentReview:
         if self._dirty or (listed and self._unscanned):
             self._dirty = False
             self.refresh_now()
+
+    def _retire_pane(self) -> None:
+        """Hide the pane of its own while the Terminal pane shows a Claude Code terminal
+        (the list is in its tab)."""
+        self._retiring = False
+        if not self.frame or not (self.pane.shown() and self.label_shown()):
+            return
+        log.info(
+            "agent changes: the list is in the Claude Code terminal's tab: its own pane hidden"
+        )
+        self.frame.panes.show(PANE, False)
+        self.frame.after_layout_change()
 
     def workspace_shown(self, root: Path | None) -> None:
         self.model = ar.PaneModel(root=str(root) if root is not None else None)
