@@ -1,9 +1,19 @@
-"""The window's agent changes review: the "Agent changes" pane's controller, the diff tabs
-and the whole-file Accept / Revert (``docs/dev/agent-changes.md``, "The UI").
+"""The window's agent changes review: the controller of the "Agent changes" list, the diff
+tabs and the whole-file Accept / Revert (``docs/dev/agent-changes.md``, "The UI").
+
+The list has two places showing the same model (``pane.py``): the *Agent changes* tab of a
+Claude Code terminal (:meth:`AgentReview.embed`: a ``TabView`` of the Terminal pane, its
+label carries the number of files, a dot on *Console* says that Claude Code wants the
+user) and the AUI pane of its own. ``agent.show_changes`` goes to the first when the
+project has a Claude Code terminal.
 
 GUI thread only; store calls and file I/O run on the ``AsyncRuntime`` (``work.py``) and
-come back through the Dispatcher (``run_async``). The pane does nothing while it is hidden
-(a refresh asked meanwhile runs when it is shown); refreshes are debounced.
+come back through the Dispatcher (``run_async``). The list does nothing while neither a
+place of it nor its tab's label is on screen (a refresh asked meanwhile runs when one is
+shown); refreshes are debounced. While only the label is on screen (the console of a Claude
+Code terminal is looked at) the listing keeps the number in the label current but leaves
+out the search for changed files of a project without file events — that runs when the
+list itself is shown.
 
 Revert (file / all): every file goes through ``revert_plan`` (``work.plan_reverts``);
 history pre-images that may be stale (``stale_risk``) are asked about once and planned
@@ -44,7 +54,18 @@ class AgentReview:
         self.app = frame.app
         self.hooks = hooks
         self.model = ar.PaneModel()
-        self.pane = AgentChangesPane(frame, frame, self.page_command)
+        #: the AUI pane of its own (hidden by default)
+        self.pane = AgentChangesPane(
+            frame, frame, self.page_command, visible=lambda: frame.panes.is_shown(PANE)
+        )
+        #: the list inside a Claude Code terminal's tab (:meth:`embed`; None: no terminals)
+        self.tab: AgentChangesPane | None = None
+        self.terminals: Any = None  # the window's TerminalManager, once embedded
+        #: terminal ids whose console wants the user while their tab shows the list
+        self._marks: set[str] = set()
+        self._tab_files = 0  # the number in the tab's label
+        #: the last listing was for the label only: list again when the list is shown
+        self._unscanned = False
         self.changeset: ChangeSet | None = None
         self.by_key: dict[str, Change] = {}
         self._timer: Any = None
@@ -69,8 +90,88 @@ class AgentReview:
         self.request_refresh()
         self._refresh_diffs()
 
+    # -- the two places ---------------------------------------------------------------------
+    def views(self) -> list[AgentChangesPane]:
+        return [self.pane] if self.tab is None else [self.tab, self.pane]
+
+    def is_shown(self) -> bool:
+        """A place of the list is on screen."""
+        return any(v.shown() for v in self.views())
+
+    def embed(self, terminals: Any) -> None:
+        """Offer the list in the tabs of ``terminals``' Claude Code terminals (the window's
+        ``TerminalManager``): *Console* | *Agent changes* at the bottom of the Terminal pane."""
+        from untitled3000.ui.terminal.manager import TabView
+
+        if self.tab is not None or not self.frame:
+            return
+        self.terminals = terminals
+        self.tab = AgentChangesPane(
+            terminals.pane,
+            self.frame,
+            self.page_command,
+            visible=lambda: terminals.tab_view_visible(ar.TAB_VIEW),
+            label="agent-changes-tab",
+        )
+        tab = self.tab
+        terminals.add_tab_view(
+            TabView(
+                ar.TAB_VIEW,
+                lambda: ar.tab_title(self._tab_files),
+                tab,
+                lambda t: t.is_claude,
+                shown=self.pane_shown,
+                focus=lambda: tab.page.focus_page() if tab else None,
+                console_mark=lambda tid: tid in self._marks,
+                left=self._marks.discard,
+            )
+        )
+
+    def attention(self, terminal_id: str, why: str) -> None:
+        """From the hooks: ``terminal_id``'s Claude Code wants the user (``why``: its turn
+        ended, it seems to ask for permission) or works again (``""``). While that
+        terminal's tab shows the list — the console is covered — its *Console* tab gets a dot."""
+        mgr = self.terminals
+        if mgr is None:
+            return
+        covered = mgr.view_key(mgr.terminals.get(terminal_id)) == ar.TAB_VIEW
+        marked = terminal_id in self._marks
+        now = ar.console_marked(why, covered)
+        if now == marked:
+            return
+        if now:
+            self._marks.add(terminal_id)
+        else:
+            self._marks.discard(terminal_id)
+        mgr.refresh_tab_views()
+
+    def claude_terminal(self) -> Any:
+        """The Claude Code terminal of the project whose tab shows the list: the current
+        tab when it is one, else the newest running one, else the newest (None: none)."""
+        mgr = self.terminals
+        if mgr is None or self.tab is None:
+            return None
+        cur = mgr.current()
+        if cur is not None and cur.is_claude:
+            return cur
+        mine = [t for t in mgr.of_project(self.frame.project_root) if t.is_claude]
+        alive = [t for t in mine if t.alive]
+        return (alive or mine or [None])[-1]
+
+    def apply_theme(self, theme: Any = None) -> None:
+        for view in self.views():
+            view.apply_theme(theme)
+
+    def label_shown(self) -> bool:
+        """The list's tab is on screen — its label counts the files — whether or not the
+        list is: the Terminal pane shows a Claude Code terminal."""
+        mgr = self.terminals
+        if mgr is None or self.tab is None or not mgr.pane_shown():
+            return False
+        return any(v.key == ar.TAB_VIEW for v in mgr.views_of(mgr.current()))
+
     def request_refresh(self, delay: float = REFRESH_DELAY) -> None:
-        if not self.pane.shown():
+        if not (self.is_shown() or self.label_shown()):
             self._dirty = True
             return
         if self._timer is not None:
@@ -78,9 +179,14 @@ class AgentReview:
         self._timer = self.app.dispatcher.call_later(delay, self.refresh_now)
 
     def pane_shown(self) -> None:
-        """After every layout change while the pane is visible."""
-        self.pane.ensure_built()
-        if self._dirty:
+        """After every layout change while a place of the list, or its tab's label, is
+        visible."""
+        listed = False
+        for view in self.views():
+            if view.shown():
+                view.ensure_built()
+                listed = True
+        if self._dirty or (listed and self._unscanned):
             self._dirty = False
             self.refresh_now()
 
@@ -88,7 +194,7 @@ class AgentReview:
         self.model = ar.PaneModel(root=str(root) if root is not None else None)
         self.changeset, self.by_key = None, {}
         self._dirty = True
-        if self.pane.shown():
+        if self.is_shown() or self.label_shown():
             self.push()
             self.request_refresh(0)
 
@@ -106,7 +212,10 @@ class AgentReview:
         gen = self._gen
         store, chosen, fallback = self.store, self.model.selected_cp, self.fallback()
         # a project without tree events: look for changed files first (noted before listing)
-        scan = self.hooks.unwatched_scan(root)
+        # — not for the number in the tab's label alone: when the list itself is shown
+        full = self.is_shown()
+        self._unscanned = not full
+        scan = self.hooks.unwatched_scan(root) if full else None
 
         async def listing() -> tuple[work.ScanOutcome | None, Any]:
             outcome: work.ScanOutcome | None = None
@@ -155,8 +264,16 @@ class AgentReview:
         )
 
     def push(self) -> None:
-        if self.frame:
-            self.pane.show_state(self.model.wire())
+        if not self.frame:
+            return
+        state = self.model.wire()
+        for view in self.views():
+            view.show_state(state)
+        files = len(self.model.rows)
+        if files != self._tab_files:
+            self._tab_files = files
+            if self.terminals is not None:
+                self.terminals.refresh_tab_views()  # the tab's label carries the number
 
     def _failed(self, what: str) -> Any:
         def failed(exc: BaseException) -> None:
@@ -176,7 +293,8 @@ class AgentReview:
                 tab.controller.refresh(keep=True)
 
     # -- the page ---------------------------------------------------------------------------
-    def page_command(self, data: Any) -> None:
+    def page_command(self, data: Any, view: AgentChangesPane | None = None) -> None:
+        """A message from the page of ``view`` (None: the pane of its own)."""
         cmd = ar.parse_command(data, {k: c.path for k, c in self.by_key.items()})
         if cmd is None:
             log.warning("agent changes: message from the page refused: %r", data)
@@ -198,7 +316,7 @@ class AgentReview:
         elif cmd.type == "menu":
             if cmd.path:
                 self.model.selected = path_key(cmd.path)
-            self.pane.popup(self.menu_items(), cmd.x, cmd.y)
+            (view or self.pane).popup(self.menu_items(), cmd.x, cmd.y)
 
     def menu_items(self) -> list[tuple[str, Any]]:
         on = self.model.enabled_actions()
@@ -256,7 +374,7 @@ class AgentReview:
         agent diff tab."""
         if path is not None:
             return self.by_key.get(path_key(path))
-        if self.pane.shown() and self.model.selected is not None:
+        if self.is_shown() and self.model.selected is not None:
             change = self.by_key.get(self.model.selected)
             if change is not None:
                 return change
@@ -573,18 +691,30 @@ class AgentReview:
     # -- context keys -----------------------------------------------------------------------
     def context(self, focus: Any) -> dict[str, Any]:
         return {
-            "agent_changes_pane": self.pane.has_focus(focus),
+            "agent_changes_pane": any(v.has_focus(focus) for v in self.views()),
             "agent_diff": self.active_source() is not None,
             "agent_has_changes": bool(self.model.rows),
         }
 
-    def is_shown(self) -> bool:
-        return self.pane.shown()
-
     def toggle(self) -> None:
-        """Show (and focus) the pane, or hide it when it has the focus."""
+        """Show and focus the list — in the tab of the project's Claude Code terminal when
+        it has one (back to its console when the list has the focus), else in the pane of
+        its own (hidden again when it has the focus)."""
         import wx
 
+        from untitled3000.core.terminal_views import CONSOLE
+
+        term = self.claude_terminal()
+        if term is not None and self.tab is not None:
+            mgr = self.terminals
+            here = mgr.current() is term and mgr.tab_view_visible(ar.TAB_VIEW)
+            if here and self.tab.has_focus(wx.Window.FindFocus()):
+                mgr.show_tab_view(term.id, CONSOLE)
+                return
+            self._dirty = True
+            mgr.reveal(term.id)
+            mgr.show_tab_view(term.id, ar.TAB_VIEW)
+            return
         panes = self.frame.panes
         if panes.is_shown(PANE) and self.pane.has_focus(wx.Window.FindFocus()):
             panes.show(PANE, False)

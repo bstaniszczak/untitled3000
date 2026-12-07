@@ -198,7 +198,7 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `docker_focus` | true when the keyboard focus is in the Docker pane |
 | `docker_ready` | true when Docker was checked for the current project and can be used (a compose file, the docker CLI, a running engine, Compose v2); false until the Docker pane was shown or a docker command ran |
 | `docker_debug_service` | true when this window runs a compose service of the shown project in debug mode (Docker: Run Service in Debug Mode) that has not been run normally again |
-| `agent_changes_pane` | true when the Agent changes pane has the keyboard focus |
+| `agent_changes_pane` | true when the Agent changes list (in a Claude Code terminal's tab or in its own pane) has the keyboard focus |
 | `agent_diff` | true when the active tab is an agent changes diff (a file since a checkpoint) |
 | `agent_has_changes` | true when the Agent changes pane lists at least one changed file |
 | `<plugin>.*` | plugin-defined: keys a plugin sets for its own `when` clauses, always in its namespace `<plugin name>.` (e.g. `vim.mode`) — see the plugin's documentation |

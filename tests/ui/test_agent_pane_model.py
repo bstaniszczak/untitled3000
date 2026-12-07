@@ -495,3 +495,15 @@ def test_scan_and_note_scans_since_the_newest_checkpoint() -> None:
     empty: Any = NoteStore([])
     assert asyncio.run(work.scan_and_note(empty, Path("/p"), scan)) == work.ScanOutcome(None)
     assert asked == [CP2.time_ms]  # no checkpoint: nothing to scan since
+
+
+def test_the_tab_title_carries_the_number_of_files() -> None:
+    assert ar.tab_title(0) == "Agent changes"
+    assert ar.tab_title(3) == "Agent changes (3)"
+    assert ar.tab_title(-1) == "Agent changes"
+
+
+def test_the_console_is_marked_only_while_it_is_covered_and_wants_the_user() -> None:
+    assert ar.console_marked("done", True) and ar.console_marked("waiting", True)
+    assert not ar.console_marked("", True)  # Claude Code works again
+    assert not ar.console_marked("done", False)  # the console is in view

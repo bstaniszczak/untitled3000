@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 
 from untitled3000.core.agent_changes import MAX_FILES
 from untitled3000.core.agent_review import (
+    TOOL_WAIT_S,
     prompt_key,
     prompt_label,
     should_note,
@@ -127,6 +128,13 @@ class AgentHooks:
         #: terminal id -> the session tag of its checkpoints (``Checkpoint.session``): one
         #: per ``claude`` process of the terminal, from its first prompt until it ends
         self._sessions: dict[str, str] = {}
+        #: ``on_attention(terminal_id, why)``: that terminal's Claude Code wants the user
+        #: (``"done"``: its turn ended; ``"waiting"``: a file tool was announced and did not
+        #: finish — a permission question, probably) or works again (``""``). The review
+        #: marks the terminal's *Console* tab while the list covers the console.
+        self.on_attention: Callable[[str, str], None] | None = None
+        #: terminal id -> the timer of an announced file tool that has not finished
+        self._tool_wait: dict[str, Any] = {}
         self._targets_sub: Any = None
 
     # -- set-up -------------------------------------------------------------------------------
@@ -206,10 +214,37 @@ class AgentHooks:
             tag = self._sessions[terminal_id] = f"{safe}-{secrets.token_hex(4)}"
         return tag
 
+    def _attention(self, terminal_id: str, why: str) -> None:
+        if not why or why == "done":
+            self._tool_done(terminal_id)
+        if self.on_attention is not None:
+            self.on_attention(terminal_id, why)
+
+    def _tool_done(self, terminal_id: str) -> None:
+        timer = self._tool_wait.pop(terminal_id, None)
+        if timer is not None:
+            timer.cancel()
+
+    def _tool_announced(self, terminal_id: str) -> None:
+        """A file tool's ``PreToolUse`` was answered: Claude Code writes now — unless it asks
+        the user first. No ``PostToolUse`` within :data:`~core.agent_review.TOOL_WAIT_S`:
+        say that the console waits."""
+        self._tool_done(terminal_id)
+
+        def waits() -> None:
+            if self._tool_wait.pop(terminal_id, None) is not None and not self.closed:
+                self._attention(terminal_id, "waiting")
+
+        self._tool_wait[terminal_id] = self.app.dispatcher.call_later(TOOL_WAIT_S, waits)
+
     def _forget_hooks(self, terminal_ids: Iterable[str] | None = None) -> None:
         """Drop the hook state of ``terminal_ids`` (None: of every terminal)."""
         tids = (
-            set(self._gates) | set(self._hooked) | self._turn_open | set(self._deferred)
+            set(self._gates)
+            | set(self._hooked)
+            | self._turn_open
+            | set(self._deferred)
+            | set(self._tool_wait)
             if terminal_ids is None
             else set(terminal_ids)
         )
@@ -220,6 +255,7 @@ class AgentHooks:
             timer = self._deferred.pop(tid, None)
             if timer is not None:
                 timer.cancel()
+            self._tool_done(tid)
         if terminal_ids is None:
             self._served_before.clear()
 
@@ -355,6 +391,7 @@ class AgentHooks:
             proceed()
             return
         self._mark_gate(_terminal_id, text)  # its prompt hook is not a new prompt
+        self._attention(_terminal_id, "")
         log.info("agent changes: the editor sends a prompt to %s: checkpoint first", _terminal_id)
         timer = self.app.dispatcher.call_later(GATE_TIMEOUT_S, proceed)
 
@@ -399,6 +436,7 @@ class AgentHooks:
         session = self.session_of(terminal_id)
         if terminal_id not in self._hooked or not self.cli_hooks_on():
             log.info("agent changes: %s looks idle (no hooks): turn end", terminal_id)
+            self._attention(terminal_id, "done")
             self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root), session=session)
             return
         if terminal_id not in self._turn_open or terminal_id in self._deferred:
@@ -412,6 +450,7 @@ class AgentHooks:
                 return
             self._turn_open.discard(terminal_id)  # no Stop came (an interrupt?): end it here
             log.info("agent changes: %s looks idle and sent no Stop: turn end", terminal_id)
+            self._attention(terminal_id, "done")
             self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root), session=session)
 
         self._deferred[terminal_id] = self.app.dispatcher.call_later(STOP_GRACE_S, fire)
@@ -442,6 +481,7 @@ class AgentHooks:
         if event.kind == "stop":
             done()
             self._turn_open.discard(terminal_id)
+            self._attention(terminal_id, "done")
             log.info(
                 "agent changes: Stop hook of %s: turn end%s",
                 terminal_id,
@@ -450,6 +490,7 @@ class AgentHooks:
             self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root), session=session)
             return
         self._turn_open.add(terminal_id)
+        self._attention(terminal_id, "")
         if self._take_gate(terminal_id, event.prompt):
             log.info(
                 "agent changes: prompt hook of %s: the editor's own prompt (its checkpoint"
@@ -488,6 +529,7 @@ class AgentHooks:
         path = Path(event.path)
         who = f"{terminal_id}, subagent {event.agent_id}" if event.agent_id else terminal_id
         store = self.app.agent_changes
+        self._attention(terminal_id, "")  # it works (this also ends an older wait)
         if event.kind == "post_tool":
             done()
             log.info("agent changes: %s wrote %s (%s)", event.tool, path, who)
@@ -498,9 +540,14 @@ class AgentHooks:
             self._turn_open.add(terminal_id)  # the main agent works: its turn is open
         log.info("agent changes: %s is about to write %s (%s)", event.tool, path, who)
 
+        def answered() -> None:
+            done()
+            if not self.closed:
+                self._tool_announced(terminal_id)
+
         def failed(exc: BaseException) -> None:
             log.warning("agent changes: content of %s before the write not kept: %s", path, exc)
-            done()
+            answered()
 
         try:
             run_async(
@@ -512,7 +559,7 @@ class AgentHooks:
                     # Claude Code writes once the listener answered: at the latest then
                     deadline=event.received + HELD["pre_tool"] if event.received else None,
                 ),
-                on_done=lambda _kept: done(),
+                on_done=lambda _kept: answered(),
                 on_error=failed,
             )
         except Exception:

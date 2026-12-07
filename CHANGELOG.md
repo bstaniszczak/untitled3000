@@ -18,7 +18,7 @@ minor versions may still change settings, commands and the plugin API.
   every prompt it sends to Claude Code (and, a heuristic, when Claude Code looks finished
   with it), notes the files that change while Claude Code of the project is connected, and
   records the old content of files Claude Code proposes to change. The new **Agent
-  changes** pane (*Agent: Show Changes*; Claude menu → *Agent Changes*) lists the files
+  changes** list (*Agent: Show Changes*; Claude menu → *Agent Changes*) holds the files
   changed since a checkpoint (chooser, newest first) with kind and +/- lines; Enter opens a
   diff tab (checkpoint ↔ current text) with *Accept hunk / lines* and *Revert hunk /
   lines*. Accept / Revert a file or all files from the pane: every revert goes through the
@@ -30,6 +30,16 @@ minor versions may still change settings, commands and the plugin API.
   setting `agent_changes.enabled` (default `true`); new context keys
   `agent_changes_pane`, `agent_diff`, `agent_has_changes`; new diff-view capabilities and
   page ops `keep` / `undo`. See docs/user/agent-changes.md.
+- **Agent changes live in the Claude Code terminal's tab.** A Claude Code terminal has two
+  tabs at the bottom of the Terminal pane, **Console** | **Agent changes**: the list of
+  changed files shares the terminal's place instead of taking a pane of its own (Claude
+  Code keeps running underneath). The tab's label counts the listed files (*Agent changes
+  (3)*); while the list is shown, a dot on *Console* says that Claude Code wants you (its
+  turn ended, or it probably asks for permission to change a file). *Agent: Show Changes*
+  now opens that tab of the project's Claude Code terminal (again: back to the console);
+  the separate Agent changes pane is used only in a project without a Claude Code
+  terminal. Command ids and context keys are unchanged (`agent_changes_pane` is true in
+  either place).
 - **Restore one hunk or some lines from local history.** A history diff tab now has
   *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
   right-click menu): the old text goes back into the file's tab, one undo step, nothing

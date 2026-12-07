@@ -1,6 +1,11 @@
-"""The "Agent changes" pane: a bottom-dock AUI pane (hidden by default) with one web page
-(``data/webview/diff/agent_changes.html``, the diff view's and the Edit Preview pane's CSS
-reused) in a :class:`~untitled3000.ui.webview.page.WebPage`. The state lives in the wx-free
+"""The "Agent changes" list: one web page (``data/webview/diff/agent_changes.html``, the
+diff view's and the Edit Preview pane's CSS reused) in a
+:class:`~untitled3000.ui.webview.page.WebPage`. A window has it in two places, each an
+:class:`AgentChangesPane` showing the same state: **in the tab of a Claude Code terminal**
+(the Terminal pane's bottom tabs *Console* | *Agent changes*; ``review.AgentReview.embed``)
+— the place it is normally used — and as a bottom-dock AUI pane of its own (hidden by
+default; the fallback for a project without a Claude Code terminal). A page is built the
+first time its place is shown. The state lives in the wx-free
 :class:`~untitled3000.core.agent_review.PaneModel` of the window's
 :class:`~untitled3000.ui.agent_changes.review.AgentReview`; this class only connects it to
 the page. Every message from the page is validated (``agent_review.parse_command``) and
@@ -28,20 +33,29 @@ PANE = "agent_changes"
 
 class AgentChangesPane(wx.Panel):
     def __init__(
-        self, parent: wx.Window, frame: MainFrame, on_command: Callable[[Any], None]
+        self,
+        parent: wx.Window,
+        frame: MainFrame,
+        on_command: Callable[[Any, AgentChangesPane], None],
+        *,
+        visible: Callable[[], bool],
+        label: str = "agent-changes",
     ) -> None:
+        """``visible()``: this place is on screen now; ``on_command(data, self)``: a message
+        from its page; ``label``: the page's host label (one per place)."""
         super().__init__(parent)
         from untitled3000.ui.webview.page import WebPage
 
         self.frame = frame
         self.app = frame.app
         self.on_command = on_command
+        self.visible = visible
         self.state: dict[str, Any] | None = None
         self.page = WebPage(
             self,
             root=package_data_dir() / "webview" / "diff",
             entry="agent_changes.html",
-            label="agent-changes",
+            label=label,
             boot=self._boot,
             on_event=self._on_event,
             what="The Agent changes pane",
@@ -52,7 +66,7 @@ class AgentChangesPane(wx.Panel):
         self.SetSizer(sizer)
 
     def shown(self) -> bool:
-        return bool(self) and self.frame.panes.is_shown(PANE)
+        return bool(self) and self.visible()
 
     def has_focus(self, focus: wx.Window | None) -> bool:
         return bool(self) and self.page.has_focus(focus)
@@ -103,6 +117,6 @@ class AgentChangesPane(wx.Panel):
                 self.show_state(self.state)
         elif msg.type == "message":
             data = msg.data
-            self.app.dispatcher.post(lambda: self.on_command(data) if self else None)
+            self.app.dispatcher.post(lambda: self.on_command(data, self) if self else None)
         elif msg.type == "error":
             log.warning("agent changes page: %s", msg.data)

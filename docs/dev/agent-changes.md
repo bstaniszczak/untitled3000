@@ -615,15 +615,51 @@ step in the tab, not saved (a file that is not open is opened first). The ids ar
 
 ### The pane (`ui/agent_changes/pane.py`, `review.py`, `work.py`)
 
-`PaneSpec("agent_changes", "Agent changes", "bottom", (700, 260), visible=False)`; a web page
-(`data/webview/diff/agent_changes.html` / `.js` / `.css`, reusing `diff.css` and the Edit
-Preview pane's `edit_preview.css`). `AgentReview` keeps an `agent_review.PaneModel`
-(checkpoints, chosen checkpoint, rows, notes, failures, busy) and sends
-`model.wire()`; page messages are validated by `parse_command` (paths must be listed rows,
-actions from `ACTIONS`). Refresh: debounced (0.4 s), on the runtime (`work.list_rows`:
-`checkpoints`, `changes`, +/- counts for the first 200 files ≤ 2 MiB), nothing while the
-pane is hidden (it refreshes when shown). A new checkpoint, a turn end and every
-`PostToolUse` ask for a refresh, so the list follows the agent without *Refresh*.
+A web page (`data/webview/diff/agent_changes.html` / `.js` / `.css`, reusing `diff.css` and
+the Edit Preview pane's `edit_preview.css`) in an `AgentChangesPane`. `AgentReview` keeps an
+`agent_review.PaneModel` (checkpoints, chosen checkpoint, rows, notes, failures, busy) and
+sends `model.wire()`; page messages are validated by `parse_command` (paths must be listed
+rows, actions from `ACTIONS`). Refresh: debounced (0.4 s), on the runtime
+(`work.list_rows`: `checkpoints`, `changes`, +/- counts for the first 200 files ≤ 2 MiB),
+nothing while no place of the list is on screen (it refreshes when one is shown). A new
+checkpoint, a turn end and every `PostToolUse` ask for a refresh, so the list follows the
+agent without *Refresh*.
+
+**Two places, one model.** A window has two `AgentChangesPane`s (`AgentReview.views()`),
+each with a page of its own (built the first time its place is shown) fed the same state:
+
+- **the tab of a Claude Code terminal** (`AgentReview.embed(terminals)`, called one
+  dispatcher turn after the subsystems installed): a `TabView` of the Terminal pane
+  ([terminal.md](terminal.md#the-manager-uiterminalmanagerpy)), key
+  `agent_review.TAB_VIEW`, for terminals with `is_claude` — *Console* | *Agent changes* at
+  the bottom of the pane. This is where the list is used; it came from Marcin's click test
+  (2026-12-07): a pane of its own next to the terminal made every pane small.
+- **the AUI pane** `PaneSpec("agent_changes", "Agent changes", "bottom", (700, 260),
+  visible=False)`: the fallback for a project without a Claude Code terminal (manual
+  checkpoints).
+
+`agent.show_changes` (`AgentReview.toggle`) picks the place: the project's Claude Code
+terminal (`claude_terminal()`: the current tab when it is one, else the newest running,
+else the newest) → `reveal` + `show_tab_view(…, TAB_VIEW)`, back to the console when the
+list has the focus; none → the AUI pane as before. `is_shown()`, the context key
+`agent_changes_pane` and `change_for` look at both places. With several Claude Code
+terminals in a project each tab shows the same project list (the store is per project; a
+list per terminal would start from the terminal's session tag — not done).
+
+**The tab's label and the dot** (pure: `agent_review.tab_title`, `console_marked`): the
+label carries the number of listed rows (`push()` asks the manager to re-read titles when
+it changes). The label is on screen whenever the Terminal pane shows a Claude Code terminal
+(`label_shown()`), so refreshes also run while the console is looked at; such a listing
+leaves out the scan of a project without file events (`_unscanned`: the hooks' own scans at
+a turn's end and the tool hooks keep the notes current) and the list is listed again, with
+the scan, when it is shown. The dot
+on *Console*: `AgentHooks.on_attention(terminal_id, why)` — `"done"` on `Stop` and on a
+heuristic turn end that counts, `"waiting"` when a file tool's `PreToolUse` was answered and
+no `PostToolUse` came within `TOOL_WAIT_S` (2.5 s: Claude Code asks for permission after
+`PreToolUse`; a denied or failed tool leaves the dot until the next event), `""` on a
+prompt, a tool event or the editor's own prompt. `AgentReview.attention` keeps the mark
+only while that terminal's tab shows the list; going back to the console (`TabView.left`)
+drops it.
 
 **The default start** (`agent_review.default_checkpoint`; `work.list_rows` uses the same):
 the **first prompt of the newest agent session** — the oldest `prompt` checkpoint carrying

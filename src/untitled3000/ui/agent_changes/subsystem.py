@@ -1,6 +1,7 @@
 """The agent changes review as a window subsystem (``ui/subsystems.py``): the Claude Code
-hooks (``hooks.py``) that take checkpoints and feed the store, the "Agent changes" pane
-(``pane.py``, ``review.py``), its context keys and its menu entries. The store itself is
+hooks (``hooks.py``) that take checkpoints and feed the store, the "Agent changes" list
+(``pane.py``, ``review.py``: in the tab of a Claude Code terminal and as a pane of its
+own), its context keys and its menu entries. The store itself is
 one per application (``Application.agent_changes``, created on first use). The per-window
 :class:`~untitled3000.ui.agent_changes.review.AgentReview` is ``frame.ext.get(SERVICE)``."""
 
@@ -16,7 +17,8 @@ if TYPE_CHECKING:
 SERVICE = "agent_changes"
 
 CONTEXT_KEYS: dict[str, str] = {
-    "agent_changes_pane": "true when the Agent changes pane has the keyboard focus",
+    "agent_changes_pane": "true when the Agent changes list (in a Claude Code terminal's "
+    "tab or in its own pane) has the keyboard focus",
     "agent_diff": "true when the active tab is an agent changes diff (a file since a checkpoint)",
     "agent_has_changes": "true when the Agent changes pane lists at least one changed file",
 }
@@ -65,6 +67,15 @@ def install(frame: MainFrame) -> None:
         rv.workspace_shown(root)  # type: ignore[arg-type]
 
     ext.add_workspace_hook(WorkspaceHook(shown=shown))
-    ext.on_theme(rv.pane.apply_theme)
+    ext.on_theme(rv.apply_theme)
     ext.on_close(hooks.close)
-    frame.app.dispatcher.post(lambda: hooks.hook() if frame else None)  # after the others
+    hooks.on_attention = rv.attention
+
+    def late() -> None:  # after the other subsystems: they provide the terminal, the bridge
+        if not frame:
+            return
+        hooks.hook()
+        if ext.has("terminal"):
+            rv.embed(ext.get("terminal"))
+
+    frame.app.dispatcher.post(late)

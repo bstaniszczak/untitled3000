@@ -103,7 +103,8 @@ async def list_rows(
     store: AgentChanges, root: Path, chosen: str | None, fallback: str
 ) -> tuple[list[Checkpoint], ChangeSet | None, list[ar.FileRow]]:
     """The project's checkpoints (newest first), the changes since ``chosen`` (else
-    ``ar.default_checkpoint``: the newest prompt / manual one) and the pane's rows. The
+    ``ar.default_checkpoint``: the first prompt of the newest agent session) and the pane's
+    rows. The
     first :data:`COUNT_FILES` rows get +/- counts and say when the content before the
     change cannot be read (``ar.before_missing``: no revert)."""
     cps = await store.checkpoints(root)

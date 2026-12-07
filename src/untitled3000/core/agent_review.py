@@ -43,6 +43,30 @@ NO_CHECKPOINT = (
     "No checkpoint yet: one is taken before every prompt Claude Code gets in the editor's "
     "terminal (typed there or sent with Claude: Ask Claude…), or run Agent: New Checkpoint."
 )
+#: the key and the label of the list's view in a Claude Code terminal's tab (the Terminal
+#: pane's bottom tabs: *Console* | *Agent changes*)
+TAB_VIEW = "agent_changes"
+TAB_TITLE = "Agent changes"
+#: seconds after a file tool's ``PreToolUse`` was answered without its ``PostToolUse``:
+#: Claude Code probably asks the user for permission
+TOOL_WAIT_S = 2.5
+
+
+def console_marked(why: str, covered: bool) -> bool:
+    """Whether a Claude Code terminal's *Console* tab carries the dot after an event of its
+    hooks: ``why`` — what Claude Code wants from the user (``"done"``: its turn ended,
+    ``"waiting"``: it seems to ask for permission), empty: it works again; ``covered``: the
+    terminal's tab shows the list, not the console. Nothing to say while the console is in
+    view."""
+    return bool(why) and covered
+
+
+def tab_title(files: int) -> str:
+    """The label of the Agent changes tab of a Claude Code terminal: with the number of
+    listed files, so a growing list shows while the console is looked at."""
+    return f"{TAB_TITLE} ({files})" if files > 0 else TAB_TITLE
+
+
 #: added to the chooser entry the list starts from by default when it is not simply the
 #: newest prompt
 SESSION_START = "start of this Claude Code session"

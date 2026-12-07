@@ -814,3 +814,77 @@ def test_a_tool_event_cancels_the_deferred_heuristic_turn_end() -> None:
     assert timer.cancelled
     timer.fn()  # a cancelled timer that fires anyway does nothing
     assert kinds(store) == ["prompt"]
+
+
+# -- what the console wants from the user (the dot on a covered *Console* tab) ---------------
+def _attention(h: Any) -> list[tuple[str, str]]:
+    seen: list[tuple[str, str]] = []
+    h.on_attention = lambda tid, why: seen.append((tid, why))
+    return seen
+
+
+def _waits(app: Any) -> list[Any]:
+    return [t for t in app.dispatcher.timers if t.fn.__name__ == "waits"]
+
+
+def test_a_turn_says_working_and_its_end_says_done() -> None:
+    h, _store, term, bridge, _app, _changed = _hooks()
+    seen = _attention(h)
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    assert seen == [("t1", "")]
+    bridge.on_hook("t1", ROOT, _hook("stop"), Done())
+    assert seen[-1] == ("t1", "done")
+    term.before_prompt("t1", ROOT, "next", lambda: None)  # the editor sends a prompt
+    assert seen[-1] == ("t1", "")
+
+
+def test_the_heuristic_turn_end_says_done_too() -> None:
+    h, _store, term, bridge, app, _changed = _hooks()
+    seen = _attention(h)
+    term.turn[0]("t2", ROOT)  # a terminal without hooks: at once
+    assert seen == [("t2", "done")]
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    term.turn[0]("t1", ROOT)  # with hooks: only when no Stop came
+    assert seen[-1] == ("t1", "")
+    (deferred,) = [t for t in app.dispatcher.timers if t.fn.__name__ == "fire"]
+    deferred.fn()
+    assert seen[-1] == ("t1", "done")
+
+
+def test_an_announced_write_that_does_not_finish_says_waiting() -> None:
+    """Claude Code asks the user before it writes: no PostToolUse follows the PreToolUse."""
+    h, _store, _term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    seen = _attention(h)
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), Done())
+    assert seen == [("t1", "")]  # it works
+    (timer,) = _waits(app)
+    timer.fn()
+    assert seen[-1] == ("t1", "waiting")
+    bridge.on_hook("t1", ROOT, _tool("post_tool", ROOT / "a.py"), Done())  # allowed: written
+    assert seen[-1] == ("t1", "")
+
+
+def test_a_write_that_finishes_in_time_never_says_waiting() -> None:
+    h, _store, _term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    seen = _attention(h)
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), Done())
+    bridge.on_hook("t1", ROOT, _tool("post_tool", ROOT / "a.py"), Done())
+    (timer,) = _waits(app)
+    assert timer.cancelled
+    timer.fn()  # a cancelled timer that fires anyway says nothing
+    assert ("t1", "waiting") not in seen
+    # the next write has a timer of its own; the turn's end drops it
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "b.py"), Done())
+    bridge.on_hook("t1", ROOT, _hook("stop"), Done())
+    assert _waits(app)[-1].cancelled and seen[-1] == ("t1", "done")
+
+
+def test_a_closed_terminal_drops_its_write_timer() -> None:
+    h, _store, _term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    seen = _attention(h)
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), Done())
+    h._forget_hooks(["t1"])
+    (timer,) = _waits(app)
+    assert timer.cancelled
+    timer.fn()
+    assert ("t1", "waiting") not in seen

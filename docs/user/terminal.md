@@ -144,6 +144,11 @@ it with a message instead. How that is recognised — output quiet for
 between two `────` lines with an empty `❯` line (`terminal.claude.prompt_pattern`) — can
 be tuned in `terminal.claude.*` if a Claude Code update changes its screen.
 
+A Claude Code terminal has two tabs at the bottom of the pane: **Console** (Claude Code
+itself) and **Agent changes** — the files Claude Code changed, to review, accept or revert
+(see [Agent changes](agent-changes.md#the-list)). Claude Code keeps running while you look
+at the list; a dot on *Console* then says that it waits for you.
+
 A Claude Code terminal gets `CLAUDE_CONFIG_DIR` (another Claude Code login /
 configuration) from its profile's `env`, the project, or `claude.config_dir` — see
 [Claude Code](claude-code.md#another-claude-code-login-or-configuration-claude_config_dir).

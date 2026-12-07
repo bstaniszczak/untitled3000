@@ -48,8 +48,11 @@ def new_checkpoint(ctx: CommandContext) -> None:
 
 @commands.command("agent.show_changes", title="Agent: Show Changes")
 def show_changes(ctx: CommandContext) -> None:
-    """Show and focus the Agent changes pane (the files an AI agent changed since a
-    checkpoint); hide it when it already has the focus."""
+    """Show and focus the Agent changes list (the files an AI agent changed since a
+    checkpoint): the *Agent changes* tab of the project's Claude Code terminal (Terminal
+    pane, next to *Console*; back to the console when the list already has the focus), or —
+    in a project without a Claude Code terminal — the Agent changes pane (hidden again when
+    it has the focus)."""
     rv = _review(ctx)
     if rv is not None:
         rv.toggle()

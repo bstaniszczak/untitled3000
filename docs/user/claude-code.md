@@ -191,7 +191,8 @@ rejected).
 ## Reviewing what Claude Code changed
 
 The editor takes a checkpoint before every prompt it sends to Claude Code and lists the
-files changed since then in the **Agent changes** pane (*Claude ▸ Agent Changes*): a diff
+files changed since then in the **Agent changes** tab of the Claude Code terminal (next
+to its *Console*, at the bottom of the Terminal pane; *Claude ▸ Agent Changes*): a diff
 per file, accept or revert a file, all files or one hunk. See
 [Agent changes](agent-changes.md).
 

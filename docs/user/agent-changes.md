@@ -1,7 +1,8 @@
 # Agent changes: review what Claude Code changed
 
 When Claude Code (running in the editor's terminal, see [Claude Code](claude-code.md))
-changes your files, the **Agent changes** pane lists every file changed since a
+changes your files, the **Agent changes** list — a tab of the Claude Code terminal, next
+to its *Console* — holds every file changed since a
 **checkpoint**. Open a file as a diff — its content at the checkpoint against its text now —
 and **accept** or **revert** the change: the whole file, all files, or one hunk / some lines.
 Everything stays on your computer.
@@ -53,10 +54,30 @@ turns from the list (accept or revert what you reviewed before that). The
 setting `agent_changes.enabled` (default `true`) turns the automatic checkpoints and the
 file watching off; the pane and your own checkpoints keep working.
 
-## The pane
+## The list
+
+A Claude Code terminal has two tabs at the bottom of the Terminal pane: **Console** — Claude
+Code itself — and **Agent changes** — the list. Click one to switch; Claude Code keeps
+running while you look at the list. The same Terminal pane holds both, so the review needs
+no pane of its own and is as large as your terminal.
+
+- **Agent changes (3)** — the tab says how many files are listed, also while you look at
+  the console: you see the list grow without leaving Claude Code.
+- **Console ●** — while you look at the list, a dot on *Console* says that Claude Code
+  wants you: its turn ended, or it announced a change to a file and did not make it for a
+  few seconds (it is probably asking for your permission). The dot goes when you switch to
+  the console or when Claude Code works again.
+- Each Claude Code terminal remembers which of its two tabs you left it on. Other
+  terminals (PowerShell, a shell) have no bottom tabs. With several Claude Code terminals
+  in one project, each shows the same list of the project.
 
 *Agent: Show Changes* (Claude menu → *Agent Changes*, View menu → *Agent Changes*) shows the
-pane at the bottom. On top: **Since** — the checkpoint the list starts from, newest first
+Terminal pane with the project's Claude Code terminal on its **Agent changes** tab and puts
+the keyboard there; run it again to go back to the console. In a project without a Claude
+Code terminal (you take checkpoints yourself, see above) the same command shows a separate
+**Agent changes** pane at the bottom instead — the same list.
+
+On top of the list: **Since** — the checkpoint the list starts from, newest first
 (time, why it was taken, the start of the prompt).
 
 Until you pick one, the list starts at **the first prompt of the current Claude Code
@@ -172,7 +193,7 @@ status bar.
 
 Claude Code's own `/rewind` (Esc Esc) restores its conversation and the files it edited
 through its own tools. Use it when you want to undo a whole turn and go on from there in
-the conversation. Use the Agent changes pane to **review** files one by one, to keep part
+the conversation. Use the Agent changes list to **review** files one by one, to keep part
 of a change, to see changes made by commands Claude Code ran (which its rewind does not
 track), and to see your own edits next to the agent's.
 
