@@ -704,7 +704,8 @@ not mark which is which); every checkpoint captures the files of the previous on
 long session's captures grow with the files touched; `Stop` fires while background
 subagents still run (their writes are noted against the `turn_end` checkpoint — listed,
 since the default start is older); a tool hook whose answer was not held long enough
-(`PRE_TOOL_ANSWER_CAP_S`) leaves the file noted without its content before; the `buffer` pre-image before a reload replaces a clean buffer
+(`PRE_TOOL_ANSWER_CAP_S`) leaves the file noted without its content before (`PostToolUse`'s
+`tool_response.originalFile` could fill that gap — text, not bytes; not used); the `buffer` pre-image before a reload replaces a clean buffer
 (see "Feed it" above); a range between two checkpoints in the pane; the diff tab lists the
 whole checkpoint again on every load (`changes(cp, current=…)` hashes every tracked file —
 slow with about 1000 files); a deleted folder whose files get no per-file events is caught

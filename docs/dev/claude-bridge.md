@@ -144,13 +144,25 @@ subagent handing back, a finished background task), `Stop` (a turn ended) and `P
   `session_id`, `transcript_path`; `Stop`: also `background_tasks`, `effort`,
   `last_assistant_message`, `session_crons`, `stop_hook_active`); Claude Code waiting for
   the answer (a 3 s delay delayed the turn) and a `block` body blocking the prompt.
-- **Not verified with a real Claude Code yet** (from its hook documentation only): the
-  `PreToolUse` / `PostToolUse` HTTP hooks — the payload keys `tool_name`, `tool_input`
-  (`file_path` absolute), `tool_use_id`, `agent_id` / `agent_type` inside a subagent;
-  `PreToolUse` firing before the permission prompt and before the write, the write waiting
-  for the hook's answer; hooks firing for subagents' tool calls; several matcher groups of
-  one event; `NotebookEdit`'s `notebook_path`. If a version sends none of them, nothing
-  breaks: the review falls back to the watcher / scan / `git status`.
+- **Verified, tool hooks** (Claude Code 2.1.337 inside WSL, 2026-12-07: one headless run
+  with the document of `hooks_settings_json` given inline, against a stand-in listener that
+  held every `PreToolUse` answer for 1.5 s): the inline JSON with the four events and one
+  matcher group per tool is accepted; `PreToolUse` and `PostToolUse` arrive for `Write` and
+  `Edit` with `tool_name`, `tool_use_id`, `tool_input.file_path` (absolute; `Write`:
+  `content`, `Edit`: `old_string` / `new_string` / `replace_all`), plus `cwd`, `effort`,
+  `permission_mode`, `prompt_id`, `session_id`, `transcript_path`; **the write waits for the
+  `PreToolUse` answer** (the file was unchanged — or still absent — after the hold, and
+  changed when `PostToolUse` arrived); a subagent's `Write` sends both with `agent_id` and
+  `agent_type`; the token is interpolated for every event. `PostToolUse` also carries
+  `duration_ms` and `tool_response` (`filePath`, `originalFile` — the text before the
+  write —, `structuredPatch`, `userModified`, …): unused so far; `originalFile` could
+  back up a `PreToolUse` capture that came too late (it is decoded text, not bytes). A
+  foreground subagent's result does **not** fire `UserPromptSubmit` (a background one's
+  hand-back does).
+- **Not verified, tool hooks**: `NotebookEdit`'s `notebook_path`; `PreToolUse` relative to
+  an interactive permission prompt (the run used `acceptEdits`); a timeout / connection
+  error being non-blocking for a tool call (documented). If a version sends none of these
+  events, nothing breaks: the review falls back to the watcher / scan / `git status`.
 - **Not verified**: Claude Code reading the *inline* JSON form (documented; the argv
   transport itself is proven, see above); a connection failure / non-2xx / timeout being a
   non-blocking error (documented); hooks held back in an untrusted folder (documented —
