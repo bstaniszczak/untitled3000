@@ -40,6 +40,13 @@ minor versions may still change settings, commands and the plugin API.
   the separate Agent changes pane is used only in a project without a Claude Code
   terminal. Command ids and context keys are unchanged (`agent_changes_pane` is true in
   either place).
+- **Agent changes: *Revert hunk / lines* of a file that is not open writes the file.** It
+  used to open the file in a background tab and put the reverted lines there, unsaved — the
+  file on disk, Claude Code, git and the list kept the agent's version, which read as "the
+  revert did nothing". Now it follows *Revert file*: a file open in a tab changes in its
+  tab (one undo step, not saved); a file that is not open is written at once, the replaced
+  text kept in the local history (no copy possible: one question first). Reverts and
+  failed hunk operations are written to the log.
 - **Restore one hunk or some lines from local history.** A history diff tab now has
   *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
   right-click menu): the old text goes back into the file's tab, one undo step, nothing

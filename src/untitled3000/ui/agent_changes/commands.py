@@ -122,8 +122,9 @@ def accept_hunk(ctx: CommandContext) -> None:
 @commands.command("agent.revert_hunk", title="Agent: Revert Hunk", is_enabled=_in_agent_diff)
 def revert_hunk(ctx: CommandContext) -> None:
     """In an agent diff tab: put the selected lines, else the hunk at the cursor, back the
-    way they were at the checkpoint — in the file's tab (one undo step, not saved; a file
-    that is not open is opened first)."""
+    way they were at the checkpoint — in the file's tab when it is open (one undo step, not
+    saved), else in the file on disk at once (the replaced text is kept in the local
+    history)."""
     rv = _review(ctx)
     if rv is not None and rv.active_source() is not None:
         from untitled3000.ui import diffview

@@ -10,8 +10,12 @@ selected lines (row operations, ``docs/dev/diffview.md``):
   ``AgentChanges.accept``; nothing in the file changes (``BufferEdit.text`` None);
 * ``undo`` (*Revert hunk / lines*): ``revert_plan`` with the bytes about to be overwritten
   must say ``write``; the current text with the chosen rows put back from ``plan.data``
-  (``core.hunk_restore.restore_rows``) goes into the file's buffer — one undo step, not
-  saved (like a local history restore; a file that is not open is opened first).
+  (``core.hunk_restore.restore_rows``) goes where *Revert File* puts a whole file: a file
+  **open in a tab** changes in its buffer — one undo step, not saved; a file that is
+  **not open** is written on disk at once (the bytes it replaces kept in the local history
+  first; no copy possible → one question), so the agent, git and the list see the revert
+  without a tab being opened and saved (``BufferEdit.text`` None: nothing for the host
+  to put into a buffer).
 
 Both sides are decoded with one format (``core.agent_review.text_format``: the open tab's,
 else detected from the bytes like the editor opens a file) and a baseline is encoded with
@@ -22,6 +26,7 @@ every refresh — a source never touches a widget.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -32,7 +37,7 @@ from untitled3000.core.diffdoc import DiffDocument, from_texts
 from untitled3000.core.gitdiff import FileDiff
 from untitled3000.core.hunk_restore import STALE, restore_rows, unified_text
 from untitled3000.core.paths import path_key
-from untitled3000.core.textfile import TextFormat
+from untitled3000.core.textfile import TextFormat, write_bytes_file
 from untitled3000.ui.agent_changes import work
 from untitled3000.ui.diffview.sources import BufferEdit, Loaded, _read, caps
 
@@ -40,9 +45,12 @@ if TYPE_CHECKING:
     from untitled3000.core.agent_changes import Change, Checkpoint
     from untitled3000.services.agent_changes import AgentChanges
 
+log = logging.getLogger(__name__)
+
 STATUS = {"added": "A", "modified": "M", "deleted": "D"}
 CHANGED = "The diff changed - try again"
 NOT_EXACT = "This file's content cannot be shown as text exactly: accept the whole file"
+NOT_EXACT_REVERT = "This file's content cannot be shown as text exactly: revert the whole file"
 
 
 def _round_trips(data: bytes | None, text: str | None, fmt: TextFormat) -> bool:
@@ -72,6 +80,8 @@ class AgentDiff:
         self.buffer_provider: Callable[[], tuple[str, TextFormat] | None] | None = None
         #: asks the user (GUI) from the runtime; None: the question is answered "no"
         self.confirm: Callable[[str], Awaitable[bool]] | None = None
+        #: the local history: keeps what a revert written on disk replaces (None: no copy)
+        self.history: work.Backup | None = None
         #: called (from the runtime) after an accept / revert changed the review's state
         self.on_changed: Callable[[], None] | None = None
         self.fallback = "system"
@@ -284,12 +294,64 @@ class AgentDiff:
             text = await asyncio.to_thread(restore_rows, loaded.old_text, new, doc, rows)
         except ValueError as e:
             raise ValueError(CHANGED if str(e) == STALE else str(e)) from e
-        self._changed()
         n = len(rows)
+        if self.buffer_text is None:  # not open in a tab: the file itself, like Revert File
+            return await self._write_reverted(text, now, fmt, n)
+        log.info("agent changes: %d lines of %s reverted in its open tab (not saved)", n, self.file)
+        self._changed()
         return BufferEdit(
             self.file,
             text,
             "" if new is None else new,
             f"Reverted {n} line{'s' if n != 1 else ''} of {self.path} to the checkpoint "
             "(Undo reverts it; Save writes it)",
+        )
+
+    async def _write_reverted(
+        self, text: str, now: bytes | None, fmt: TextFormat, n: int
+    ) -> BufferEdit:
+        """Write ``text`` — the file with the chosen rows reverted — over the file, which is
+        not open in a tab and holds ``now``. The bytes it replaces are kept in the local
+        history first; when no copy can be kept the user is asked once."""
+        if not self.exact:  # encoding the text back would change bytes the user never saw
+            raise ValueError(NOT_EXACT_REVERT)
+        try:
+            data = await asyncio.to_thread(ar.encode, text, fmt)
+        except UnicodeError as e:
+            raise ValueError(NOT_EXACT_REVERT) from e
+        if await _read(self.file) != now:
+            raise ValueError(CHANGED)
+        kept = now is None or (
+            self.history is not None and await work.keep_backup(self.history, self.file, now)
+        )
+        if not kept:
+            ok = self.confirm is not None and await self.confirm(ar.no_backup_question(1))
+            if not ok:
+                raise ValueError("Not reverted")
+            if await _read(self.file) != now:  # changed while the question was open
+                raise ValueError(CHANGED)
+
+        def write() -> None:
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            write_bytes_file(self.file, data, atomic=True)
+
+        try:
+            await asyncio.to_thread(write)
+        except OSError as e:
+            log.warning("agent changes: reverted lines of %s not written: %s", self.file, e)
+            raise ValueError(f"{self.path} was not written: {e}") from e
+        log.info(
+            "agent changes: %d lines of %s reverted on disk (%s)",
+            n,
+            self.file,
+            "the replaced content is in the local history" if kept else "no backup",
+        )
+        self._changed()
+        where = "the text it replaced is in the local history" if kept else "no backup was kept"
+        return BufferEdit(
+            self.file,
+            None,
+            None,
+            f"Reverted {n} line{'s' if n != 1 else ''} of {self.path} to the checkpoint "
+            f"(file written; {where})",
         )

@@ -609,8 +609,18 @@ file is accepted) → `accept(cp, path, encode(baseline), encoding_info=…)`,
 `BufferEdit(text=None)` (state only). **`undo`** (*Revert hunk / lines*) — read the bytes
 about to be replaced, `revert_plan` must say `write` (`delete` → "revert the whole file";
 `stale_risk` → `confirm()` asks on the GUI, then plan again), `plan.data` decoded must equal
-the diff's left side, then `restore_rows` → `BufferEdit(path, text, base=current)`: one undo
-step in the tab, not saved (a file that is not open is opened first). The ids are not
+the diff's left side, then `restore_rows` and, like *Revert File*, by where the file is:
+**open in a tab** (`buffer_text`, synced on the GUI thread right before the operation) →
+`BufferEdit(path, text, base=current)`: one undo step in the tab, not saved; **not open** →
+`_write_reverted`: the text encoded with the diff's format (refused when the bytes do not
+round-trip: `NOT_EXACT_REVERT`), the file must still hold the planned bytes, the replaced
+bytes go to the local history (`work.keep_backup`; no copy → `confirm()` asks once), an
+atomic write, `BufferEdit(text=None)` — the host opens nothing. Before 2026-12-07 a file
+that was not open was opened in the background and changed in that tab, unsaved: Marcin's
+revert of a hunk "did nothing to the file" (the disk, Claude Code, git and the list all
+kept the agent's text). Each revert is logged (`agent changes: N lines of … reverted on
+disk / in its open tab`), a failed row operation of any diff tab too (`diff tab …: undo of
+N rows failed: …`, `ui/diffview/controller.py`). The ids are not
 `accept` / `revert` so no `ReviewController` extra op can shadow them.
 
 ### The pane (`ui/agent_changes/pane.py`, `review.py`, `work.py`)

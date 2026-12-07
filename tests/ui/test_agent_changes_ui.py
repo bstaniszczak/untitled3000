@@ -90,3 +90,88 @@ def test_an_unwatched_project_is_scanned_when_the_pane_refreshes(
     rv.refresh_now()
     assert pump(lambda: [r.rel for r in rv.model.rows] == ["a.txt"], 15)
     assert not rv.model.scan_incomplete
+
+
+OLD = "".join(f"line {i}\n" for i in range(1, 31))
+NEW = OLD.replace("line 3\n", "THREE\n").replace("line 25\n", "TWENTYFIVE\n")
+
+
+def _row(tab: Any, text: str) -> int:
+    return next(i for i, r in enumerate(tab.controller.doc.rows) if r.text == text)
+
+
+def _agent_diff(u3k: Any, tmp_path: Path) -> tuple[Any, Any, Path]:
+    """A project whose ``a.py`` changed on disk after a checkpoint, and its agent diff tab."""
+    from tests.ui.conftest import wait_project
+    from untitled3000.ui import diffview
+
+    proj = tmp_path / "proj"  # not tmp_path: the test profile (U3K_HOME) lives there
+    proj.mkdir()
+    f = proj / "a.py"
+    f.write_text(OLD, encoding="utf-8", newline="")
+    u3k.open_folder(proj)
+    wait_project(u3k)
+    rv = u3k.ext.get("agent_changes")
+    u3k.run_command("agent.show_changes")
+    u3k.run_command("agent.new_checkpoint")
+    assert pump(lambda: rv.model.checkpoint is not None, 15)
+    # what Claude Code's PreToolUse hook does: the content is kept before the write
+    store = u3k.app.agent_changes
+    kept = u3k.app.runtime.submit(store.capture_before_write(proj, f))
+    assert pump(kept.done, 15) and kept.result() is True
+    f.write_text(NEW, encoding="utf-8", newline="")  # the agent's write
+    store.note_changed(proj, f)
+    rv.refresh_now()
+    assert pump(lambda: [r.rel for r in rv.model.rows] == ["a.py"], 15)
+    rv.open_diff(str(f))
+    assert pump(lambda: diffview.active_tab(u3k) is not None, 15)
+    tab = diffview.active_tab(u3k)
+    assert tab is not None
+    assert pump(lambda: tab.controller.doc is not None and tab.controller.inits > 0, 15)
+    assert tab.controller.caps["undo"] is True
+    return rv, tab, f
+
+
+def test_revert_hunk_of_a_file_that_is_not_open_writes_the_file(u3k: Any, tmp_path: Path) -> None:
+    """Marcin, 2026-12-07: the hunk was reverted "nowhere" — the file stayed as the agent
+    left it. A file without a tab is written on disk, and no tab is opened for it."""
+    from untitled3000.ui.history.actions import find_open_view
+
+    rv, tab, f = _agent_diff(u3k, tmp_path)
+    assert find_open_view(u3k, f) is None
+    tab.controller.cursor = _row(tab, "THREE")
+    assert u3k.run_command("agent.revert_hunk")
+    want = OLD.replace("line 25\n", "TWENTYFIVE\n")  # the other hunk stays
+    assert pump(lambda: f.read_text(encoding="utf-8") == want, 15)
+    assert pump(lambda: tab.controller.busy is False, 15)
+    assert find_open_view(u3k, f) is None  # nothing opened behind the diff
+    # the diff follows the file: one hunk left
+    assert pump(
+        lambda: (
+            tab.controller.doc is not None
+            and not any(r.text == "THREE" for r in tab.controller.doc.rows)
+            and any(r.text == "TWENTYFIVE" for r in tab.controller.doc.rows)
+        ),
+        15,
+    )
+    # the second hunk: the file is the checkpoint's again and leaves the list
+    tab.controller.cursor = _row(tab, "TWENTYFIVE")
+    assert u3k.run_command("agent.revert_hunk")
+    assert pump(lambda: f.read_text(encoding="utf-8") == OLD, 15)
+    assert pump(lambda: rv.model.rows == [], 15)
+
+
+def test_revert_hunk_of_an_open_file_changes_its_tab_only(u3k: Any, tmp_path: Path) -> None:
+    _rv, tab, f = _agent_diff(u3k, tmp_path)
+    opened: list[Any] = []
+    u3k.open_file(f, then=opened.append, focus=False, select=False)
+    assert pump(lambda: bool(opened), 15)
+    view = opened[0]
+    tab.controller.cursor = _row(tab, "THREE")
+    tab.controller.apply_selection("undo")  # the command needs the diff tab in front
+    want = OLD.replace("line 25\n", "TWENTYFIVE\n")
+    assert pump(lambda: view.get_text() == want, 15)
+    assert view.dirty and f.read_text(encoding="utf-8") == NEW  # not saved
+    view.Undo()
+    assert view.get_text() == NEW  # one undo step
+    assert pump(lambda: tab.controller.busy is False, 15)

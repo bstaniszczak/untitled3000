@@ -127,8 +127,11 @@ content cannot be shown as text exactly (accept the whole file instead).
   `history.max_file_kb`, the history failed) or a deleted file cannot go to a recycle bin
   (network drives, WSL), those files are left alone and you are asked once for all of them
   whether to revert them anyway, for good;
-- in a diff tab, *Revert hunk* / *Revert lines* put back just those lines, into the file's
-  tab (a file that is not open is opened first), nothing saved.
+- in a diff tab, *Revert hunk* / *Revert lines* put back just those lines, by the same
+  rule as a whole file: a file **open in a tab** changes in its tab (one undo step, nothing
+  saved — save it to make the revert final); a file that is **not open** is written on
+  disk at once, with the text it replaces kept in the local history (no copy possible →
+  you are asked first). The status bar says which of the two happened.
 
 The editor asks before a revert when Claude Code is still working on the last prompt (its
 next edit could undo yours), and when the content to restore comes from the local history

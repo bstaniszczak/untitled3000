@@ -19,7 +19,8 @@ Revert (file / all): every file goes through ``revert_plan`` (``work.plan_revert
 history pre-images that may be stale (``stale_risk``) are asked about once and planned
 again; files the agent created ("delete") are asked about once; a file open in a tab is
 changed through its buffer (one undo step, not saved), any other file is written / deleted
-on disk with the replaced content kept in the local history. While Claude Code is still
+on disk with the replaced content kept in the local history (the same rule for *Revert hunk
+/ lines* of a diff tab: ``ui/diffview/agent.py``). While Claude Code is still
 working on a prompt the editor sent, a revert asks first. Results go to the status bar,
 failures to the pane (one line per file, no dialog per file).
 """
@@ -409,6 +410,7 @@ class AgentReview:
 
         source.buffer_provider = provider
         source.confirm = self._ask_async
+        source.history = self.app.history_recorder.history
         source.on_changed = lambda: self.app.dispatcher.post(
             lambda: self.request_refresh() if self.frame else None
         )

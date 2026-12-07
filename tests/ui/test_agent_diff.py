@@ -198,14 +198,131 @@ def test_accept_rows_stores_a_baseline_and_leaves_the_file(tmp_path: Path) -> No
     assert (tmp_path / "f.txt").read_bytes() == NEW.encode() and changed == [1]
 
 
-def test_revert_rows_puts_the_rows_back_into_the_buffer(tmp_path: Path) -> None:
+class History:
+    """The local history as far as a revert on disk needs it."""
+
+    def __init__(self, *, keeps: bool = True) -> None:
+        self.keeps = keeps
+        self.kept: list[tuple[Path, bytes, str]] = []
+
+    async def snapshot(self, path: Path, data: bytes, reason: str) -> Any:
+        if not self.keeps:
+            return None
+        self.kept.append((path, data, reason))
+        return object()
+
+    async def timeline(self, path: Path) -> list[Any]:
+        return []
+
+    async def read(self, snapshot_id: str) -> bytes | None:
+        return None
+
+
+def _open_in_a_tab(src: AgentDiff, text: str = NEW) -> None:
+    src.buffer_provider = lambda: (text, TextFormat())
+    src.sync_buffer()
+
+
+def test_revert_rows_of_an_open_file_puts_the_rows_back_into_its_buffer(tmp_path: Path) -> None:
     src, _store = _source(tmp_path, OLD.encode(), NEW.encode())
+    _open_in_a_tab(src)
+    src.history = History()
     loaded = _run(src.load(encoding=None, fallback="utf-8"))
     doc = from_texts(loaded.old_text, loaded.new_text)
     edit = _run(src.apply_rows("undo", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
     assert edit.text == NEW.replace("B", "b") and edit.base == NEW
     assert "Undo reverts it" in edit.message
     assert (tmp_path / "f.txt").read_bytes() == NEW.encode()  # nothing written
+    assert src.history.kept == []
+
+
+def test_revert_rows_of_a_file_that_is_not_open_writes_the_file(tmp_path: Path) -> None:
+    """Marcin, 2026-12-07: *Revert hunk* on a file Claude Code changed, not open in a tab,
+    left the file as it was. The file itself is written now, like *Revert File*."""
+    src, _store = _source(tmp_path, OLD.encode(), NEW.encode())
+    history = History()
+    src.history = history
+    changed: list[int] = []
+    src.on_changed = lambda: changed.append(1)
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    edit = _run(src.apply_rows("undo", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
+    path = tmp_path / "f.txt"
+    assert path.read_bytes() == NEW.replace("B", "b").encode()  # only the first hunk
+    assert edit.text is None and edit.base is None  # nothing for a buffer: no tab is opened
+    assert "file written" in edit.message and "local history" in edit.message
+    assert history.kept == [(path, NEW.encode(), "revert")] and changed == [1]
+    # the second hunk, on the reloaded diff: the file is the checkpoint's again
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    _run(src.apply_rows("undo", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
+    assert path.read_bytes() == OLD.encode()
+
+
+def test_revert_rows_on_disk_keeps_the_files_line_endings(tmp_path: Path) -> None:
+    old, new = OLD.replace("\n", "\r\n"), NEW.replace("\n", "\r\n")
+    src, _store = _source(tmp_path, old.encode(), new.encode())
+    src.history = History()
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    every = change_rows_in(doc, range(len(doc.rows)))
+    _run(src.apply_rows("undo", doc, loaded, every))
+    assert (tmp_path / "f.txt").read_bytes() == old.encode()
+
+
+def test_revert_rows_on_disk_without_a_backup_asks_first(tmp_path: Path) -> None:
+    src, _store = _source(tmp_path, OLD.encode(), NEW.encode())
+    src.history = History(keeps=False)  # history off / the file too large for it
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    rows = change_rows_in(doc, hunk_rows(doc, 0))
+    path = tmp_path / "f.txt"
+    with pytest.raises(ValueError, match="Not reverted"):
+        _run(src.apply_rows("undo", doc, loaded, rows))  # no way to ask: "no"
+    assert path.read_bytes() == NEW.encode()
+    asked: list[str] = []
+
+    async def yes(question: str) -> bool:
+        asked.append(question)
+        return True
+
+    src.confirm = yes
+    edit = _run(src.apply_rows("undo", doc, loaded, rows))
+    assert len(asked) == 1 and "cannot be backed up" in asked[0]
+    assert path.read_bytes() == NEW.replace("B", "b").encode()
+    assert "no backup was kept" in edit.message
+
+
+def test_revert_rows_on_disk_refuses_a_file_changed_since_the_plan(tmp_path: Path) -> None:
+    src, _store = _source(tmp_path, OLD.encode(), NEW.encode())
+    path = tmp_path / "f.txt"
+    src.history = History()
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    rows = change_rows_in(doc, hunk_rows(doc, 0))
+    real_fresh = src._fresh
+
+    async def fresh(now: bytes | None) -> Any:  # the agent writes again right after the plan
+        change = await real_fresh(now)
+        path.write_bytes(NEW.encode() + b"more\n")
+        return change
+
+    src._fresh = fresh  # type: ignore[method-assign]
+    with pytest.raises(ValueError, match="changed"):
+        _run(src.apply_rows("undo", doc, loaded, rows))
+    assert path.read_bytes() == NEW.encode() + b"more\n"  # not overwritten
+
+
+def test_revert_rows_on_disk_refuses_a_file_that_does_not_round_trip(tmp_path: Path) -> None:
+    tail = b"\xc3 broken\n"  # not valid UTF-8: decoded with a replacement character
+    src, _store = _source(tmp_path, OLD.encode() + tail, NEW.encode() + tail)
+    src.fallback = "utf-8"
+    src.history = History()
+    loaded = _run(src.load(encoding=None, fallback="utf-8"))
+    doc = from_texts(loaded.old_text, loaded.new_text)
+    with pytest.raises(ValueError, match="revert the whole file"):
+        _run(src.apply_rows("undo", doc, loaded, change_rows_in(doc, hunk_rows(doc, 0))))
+    assert (tmp_path / "f.txt").read_bytes() == NEW.encode() + tail
 
 
 @pytest.mark.parametrize("plan", ["none", "delete"])
@@ -231,9 +348,11 @@ def test_revert_rows_with_stale_risk_asks_and_plans_again(tmp_path: Path) -> Non
         return True
 
     src.confirm = yes
+    src.history = History()
     n = len(store.currents)
     edit = _run(src.apply_rows("undo", doc, loaded, rows))
-    assert edit.text == NEW.replace("B", "b") and len(asked) == 1
+    assert edit.text is None and len(asked) == 1  # not open in a tab: written
+    assert (tmp_path / "f.txt").read_bytes() == NEW.replace("B", "b").encode()
     assert len(store.currents) - n == 2  # planned again after the answer
 
 
