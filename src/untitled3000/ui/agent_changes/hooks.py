@@ -19,7 +19,10 @@ come back through the Dispatcher):
 * **Claude Code hooks** — ``ClaudeBridgeService.on_hook`` (``core/claude_hooks.py``, HTTP
   hooks of the ``claude`` the editor started): ``UserPromptSubmit`` — also a prompt typed
   straight into Claude Code — → a ``prompt`` checkpoint before Claude Code works on it (its
-  answer waits for the checkpoint); ``Stop`` → the turn end. The prompt the editor's gate
+  answer waits for the checkpoint); ``Stop`` → the turn end; ``PreToolUse`` / ``PostToolUse``
+  of the file-writing tools → the file's content before the write is kept
+  (``capture_before_write``: exact, whatever git or the ignore rules say — also for a
+  subagent's call) and the file is noted and the pane refreshed. The prompt the editor's gate
   already took a checkpoint for is not taken twice (the gate's marks per terminal, matched
   by :func:`~untitled3000.core.agent_review.prompt_key` within :data:`GATE_MATCH_S`; no
   match → a checkpoint). Once a terminal's ``claude`` sent a hook event its ``Stop`` is the
@@ -42,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import time
 from collections import deque
 from collections.abc import Callable, Iterable
@@ -57,6 +61,7 @@ from untitled3000.core.agent_review import (
 )
 from untitled3000.core.agent_scan import needs_scan
 from untitled3000.core.async_bridge import run_async
+from untitled3000.core.claude_hooks import HELD
 from untitled3000.core.paths import path_key
 from untitled3000.core.watch import Rescan
 from untitled3000.ui.agent_changes import work
@@ -119,6 +124,9 @@ class AgentHooks:
         self._deferred: dict[str, Any] = {}
         #: root key -> terminal ids with a connected Claude Code session last time
         self._served_before: dict[str, set[str]] = {}
+        #: terminal id -> the session tag of its checkpoints (``Checkpoint.session``): one
+        #: per ``claude`` process of the terminal, from its first prompt until it ends
+        self._sessions: dict[str, str] = {}
         self._targets_sub: Any = None
 
     # -- set-up -------------------------------------------------------------------------------
@@ -184,6 +192,19 @@ class AgentHooks:
         ended or the terminal closed (also without ever connecting)."""
         if new is None and old is not None:
             self._forget_hooks([old.terminal_id])
+            self._sessions.pop(old.terminal_id, None)  # the next claude there: a new session
+
+    def session_of(self, terminal_id: str) -> str:
+        """The session tag of ``terminal_id``'s checkpoints: the same from the first prompt
+        of its ``claude`` until that process ends (its target leaves the registry) — not
+        Claude Code's own session id, which ``/clear`` replaces: the review is about the
+        files, and a tag that changed mid-work would hide the earlier changes from the
+        default list."""
+        tag = self._sessions.get(terminal_id)
+        if tag is None:
+            safe = "".join(c for c in terminal_id if c.isalnum() or c in "._-")[:32] or "t"
+            tag = self._sessions[terminal_id] = f"{safe}-{secrets.token_hex(4)}"
+        return tag
 
     def _forget_hooks(self, terminal_ids: Iterable[str] | None = None) -> None:
         """Drop the hook state of ``terminal_ids`` (None: of every terminal)."""
@@ -275,10 +296,12 @@ class AgentHooks:
         label: str = "",
         then: Callable[[Checkpoint | None], None] | None = None,
         scan: work.Scan | None = None,
+        session: str = "",
     ) -> None:
         """Take a checkpoint on the runtime; ``then(cp or None)`` on the GUI thread.
         ``scan`` (an unwatched project): look for changed files first and note them against
-        the checkpoint that is the newest until then (:func:`work.checkpoint_after_scan`)."""
+        the checkpoint that is the newest until then (:func:`work.checkpoint_after_scan`).
+        ``session``: the agent session it belongs to (:meth:`session_of`)."""
         svc = self.app.agent_changes
 
         def done(cp: Checkpoint | None) -> None:
@@ -304,7 +327,7 @@ class AgentHooks:
             run_async(
                 self.app.runtime,
                 self.app.dispatcher,
-                svc.new_checkpoint(root, label=label, origin=origin),
+                svc.new_checkpoint(root, label=label, origin=origin, session=session),
                 on_done=done,
                 on_error=failed,
             )
@@ -317,7 +340,9 @@ class AgentHooks:
         run_async(
             self.app.runtime,
             self.app.dispatcher,
-            work.checkpoint_after_scan(svc, root, scan, label=label, origin=origin),
+            work.checkpoint_after_scan(
+                svc, root, scan, label=label, origin=origin, session=session
+            ),
             on_done=scanned,
             on_error=failed,
         )
@@ -330,6 +355,7 @@ class AgentHooks:
             proceed()
             return
         self._mark_gate(_terminal_id, text)  # its prompt hook is not a new prompt
+        log.info("agent changes: the editor sends a prompt to %s: checkpoint first", _terminal_id)
         timer = self.app.dispatcher.call_later(GATE_TIMEOUT_S, proceed)
 
         def then(_cp: Checkpoint | None) -> None:
@@ -337,7 +363,9 @@ class AgentHooks:
             proceed()
 
         try:
-            self.new_checkpoint(root, "prompt", prompt_label(text), then)
+            self.new_checkpoint(
+                root, "prompt", prompt_label(text), then, session=self.session_of(_terminal_id)
+            )
         except Exception:
             timer.cancel()  # the manager types the prompt itself
             raise
@@ -368,8 +396,10 @@ class AgentHooks:
         deferred :data:`STOP_GRACE_S` s — a Stop or a prompt hook meanwhile cancels it."""
         if root is None or not self.enabled() or self.closed:
             return
+        session = self.session_of(terminal_id)
         if terminal_id not in self._hooked or not self.cli_hooks_on():
-            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
+            log.info("agent changes: %s looks idle (no hooks): turn end", terminal_id)
+            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root), session=session)
             return
         if terminal_id not in self._turn_open or terminal_id in self._deferred:
             log.debug("agent changes: turn end of %s came from its Stop hook", terminal_id)
@@ -381,7 +411,8 @@ class AgentHooks:
             if self.closed or not self.enabled() or terminal_id not in self._turn_open:
                 return
             self._turn_open.discard(terminal_id)  # no Stop came (an interrupt?): end it here
-            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
+            log.info("agent changes: %s looks idle and sent no Stop: turn end", terminal_id)
+            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root), session=session)
 
         self._deferred[terminal_id] = self.app.dispatcher.call_later(STOP_GRACE_S, fire)
 
@@ -396,21 +427,38 @@ class AgentHooks:
         """A Claude Code hook of ``terminal_id``'s ``claude`` (``core/claude_hooks.py``):
         ``prompt`` → a ``prompt`` checkpoint (in an unwatched project after a scan), then
         ``done()`` — unless it is the prompt the editor's gate took one for; ``stop`` →
-        ``done()`` at once, then the turn end."""
+        ``done()`` at once, then the turn end; ``pre_tool`` → the content of the file about
+        to be written is kept, then ``done()``; ``post_tool`` → ``done()`` at once, the file
+        is noted and the pane refreshed."""
         if self.closed or not self.enabled() or not self.cli_hooks_on():
             done()
             return
         self._hooked[terminal_id] = root
         self._cancel_deferred(terminal_id)  # the hook decides this turn's end
+        if event.kind in ("pre_tool", "post_tool"):
+            self._tool_event(terminal_id, root, event, done)
+            return
+        session = self.session_of(terminal_id)
         if event.kind == "stop":
             done()
             self._turn_open.discard(terminal_id)
-            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root))
+            log.info(
+                "agent changes: Stop hook of %s: turn end%s",
+                terminal_id,
+                f" ({event.background} background tasks still run)" if event.background else "",
+            )
+            self.new_checkpoint(root, "turn_end", scan=self.unwatched_scan(root), session=session)
             return
         self._turn_open.add(terminal_id)
         if self._take_gate(terminal_id, event.prompt):
+            log.info(
+                "agent changes: prompt hook of %s: the editor's own prompt (its checkpoint"
+                " is taken)",
+                terminal_id,
+            )
             done()  # the editor's prompt: its checkpoint was taken by the gate
             return
+        log.info("agent changes: prompt hook of %s: checkpoint first", terminal_id)
         try:
             self.new_checkpoint(
                 root,
@@ -418,6 +466,54 @@ class AgentHooks:
                 prompt_label(event.prompt),
                 lambda _cp: done(),
                 scan=self.unwatched_scan(root),
+                session=session,
+            )
+        except Exception:
+            done()
+            raise
+
+    def _tool_event(
+        self, terminal_id: str, root: Path, event: HookEvent, done: Callable[[], None]
+    ) -> None:
+        """A file-writing tool of ``terminal_id``'s ``claude`` (or of a subagent of it):
+        ``event.path`` is the file, an editor path inside the project. Before the call its
+        content is kept as the file's content at the newest checkpoint and the file noted
+        (:meth:`AgentChanges.capture_before_write`; ``done()`` once that is stored, so the
+        write cannot come first); after it the file is noted and the pane refreshed. This
+        is the exact source of "the agent changed this file": no git state, ignore rule,
+        file event or scan is involved."""
+        if not event.path:
+            done()
+            return
+        path = Path(event.path)
+        who = f"{terminal_id}, subagent {event.agent_id}" if event.agent_id else terminal_id
+        store = self.app.agent_changes
+        if event.kind == "post_tool":
+            done()
+            log.info("agent changes: %s wrote %s (%s)", event.tool, path, who)
+            store.note_changed(root, path)
+            self.changed(root, False)
+            return
+        if not event.agent_id:
+            self._turn_open.add(terminal_id)  # the main agent works: its turn is open
+        log.info("agent changes: %s is about to write %s (%s)", event.tool, path, who)
+
+        def failed(exc: BaseException) -> None:
+            log.warning("agent changes: content of %s before the write not kept: %s", path, exc)
+            done()
+
+        try:
+            run_async(
+                self.app.runtime,
+                self.app.dispatcher,
+                store.capture_before_write(
+                    root,
+                    path,
+                    # Claude Code writes once the listener answered: at the latest then
+                    deadline=event.received + HELD["pre_tool"] if event.received else None,
+                ),
+                on_done=lambda _kept: done(),
+                on_error=failed,
             )
         except Exception:
             done()

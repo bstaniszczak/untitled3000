@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -141,14 +142,30 @@ async def scan_and_note(store: AgentChanges, root: Path, scan: Scan) -> ScanOutc
     if not cps:
         return ScanOutcome(None)
     newest = cps[0]
+    started = time.monotonic()
     result = await scan(newest.time_ms)
+    log.info(
+        "agent changes: scan of %s since %s (%s): %d modified files%s, %.1f s",
+        root,
+        newest.id,
+        getattr(result, "how", "") or "nothing ran",
+        len(result.paths),
+        "" if result.complete else f", INCOMPLETE ({getattr(result, 'detail', '')})",
+        time.monotonic() - started,
+    )
     if result.paths:
         store.note_changed(root, *result.paths, checkpoint_id=newest.id)
     return ScanOutcome(newest.id, result.complete, len(result.paths))
 
 
 async def checkpoint_after_scan(
-    store: AgentChanges, root: Path, scan: Scan, *, label: str = "", origin: Origin = "turn_end"
+    store: AgentChanges,
+    root: Path,
+    scan: Scan,
+    *,
+    label: str = "",
+    origin: Origin = "turn_end",
+    session: str = "",
 ) -> tuple[Checkpoint | None, ScanOutcome]:
     """:func:`scan_and_note`, then a new checkpoint: the notes are queued first, so they
     belong to the checkpoint that was the newest (the store applies them in order). When
@@ -162,8 +179,14 @@ async def checkpoint_after_scan(
     if outcome.checkpoint_id is not None:
         cps = await store.checkpoints(root)
         if cps and cps[0].id != outcome.checkpoint_id:
+            log.info(
+                "agent changes: no %s checkpoint: %s was taken during the scan",
+                origin,
+                cps[0].id,
+            )
             return None, outcome
-    return await store.new_checkpoint(root, label=label, origin=origin), outcome
+    cp = await store.new_checkpoint(root, label=label, origin=origin, session=session)
+    return cp, outcome
 
 
 # -- accept ----------------------------------------------------------------------------------

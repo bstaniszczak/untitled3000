@@ -287,6 +287,71 @@ def _hooked_bridge(env: Any, tmp_path: Path, host: Any) -> tuple[Bridge, Any]:
     return bridge, ep
 
 
+def _tool_body(name: str, root: Path, file: Path | str) -> bytes:
+    return json.dumps(
+        {
+            "hook_event_name": name,
+            "cwd": str(root),
+            "session_id": "s",
+            "tool_name": "Write",
+            "tool_input": {"file_path": str(file), "content": "x"},
+        }
+    ).encode()
+
+
+def test_tool_hooks_reach_the_host_with_the_editors_path(
+    env: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    from untitled3000.core import claude_hooks
+
+    host = HookHost()
+    bridge, ep = _hooked_bridge(env, tmp_path, host)
+    assert wait(ep.lock_path.exists)
+    port, tok, root = ep.hooks.port, bridge.hooks_token, bridge.project_root
+    file = root / ".planning" / "notes.md"
+
+    # before the write: the answer waits for done() (the editor reads the file first)
+    host.hold = True
+    result: list[tuple[int, float]] = []
+    th = threading.Thread(
+        target=lambda: result.append(
+            post(port, request("/pre-tool", _tool_body("PreToolUse", root, file), token=tok))
+        )
+    )
+    th.start()
+    assert wait(lambda: len(host.hooks) == 1)
+    tid, got_root, ev, done = host.hooks[0]
+    assert (tid, got_root, ev.kind, ev.tool) == ("t1", root, "pre_tool", "Write")
+    assert Path(ev.path) == file
+    assert not result  # still waiting
+    done()
+    th.join(5)
+    assert result and result[0][0] == 200
+
+    # ... but never long: an editor that does not answer does not hold the tool call
+    monkeypatch.setitem(claude_hooks.HELD, "pre_tool", 0.3)
+    code, took = post(port, request("/pre-tool", _tool_body("PreToolUse", root, file), token=tok))
+    assert code == 200 and took < 3
+
+    # after the write: answered at once; a relative path counts from the hook's cwd
+    code, took = post(
+        port, request("/post-tool", _tool_body("PostToolUse", root, "src/a.py"), token=tok)
+    )
+    assert code == 200 and took < 3
+    assert host.hooks[-1][2].kind == "post_tool"
+    assert Path(host.hooks[-1][2].path) == root / "src" / "a.py"
+    assert len(host.hooks) == 3
+
+    # a file outside the project, or a call naming none: answered, not delivered
+    outside = _tool_body("PreToolUse", root, tmp_path / "elsewhere" / "x.py")
+    assert post(port, request("/pre-tool", outside, token=tok))[0] == 200
+    nameless = json.loads(_tool_body("PostToolUse", root, "x"))
+    nameless["tool_input"] = {}
+    assert post(port, request("/post-tool", json.dumps(nameless).encode(), token=tok))[0] == 200
+    assert len(host.hooks) == 3
+    env[1].run(lambda: bridge.stop()).result(10)
+
+
 def test_a_listener_that_cannot_start_closes_its_port(
     env: Any, tmp_path: Path, monkeypatch: Any
 ) -> None:
