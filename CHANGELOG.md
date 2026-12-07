@@ -47,6 +47,14 @@ minor versions may still change settings, commands and the plugin API.
   tab (one undo step, not saved); a file that is not open is written at once, the replaced
   text kept in the local history (no copy possible: one question first). Reverts and
   failed hunk operations are written to the log.
+- **Agent changes: *Revert file / all* reverts a tab with unsaved edits too.** A file whose
+  tab had unsaved edits — a hunk just reverted there, your own typing — was left alone,
+  with the reason only in its row: after *Revert hunk* in an open file, *Revert all* read
+  as "does nothing". The revert now goes into that tab like into any other open file (one
+  undo step, not saved; Undo brings the unsaved text back). When the tab already has the
+  checkpoint's text, the row and the status bar say that only saving the tab is missing.
+  When the one file of a revert is not reverted, the status bar shows the reason itself;
+  every revert from the list is written to the log.
 - **Restore one hunk or some lines from local history.** A history diff tab now has
   *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
   right-click menu): the old text goes back into the file's tab, one undo step, nothing

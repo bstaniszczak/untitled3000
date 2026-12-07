@@ -530,15 +530,16 @@ class AgentReview:
             return
         self.revert([change])
 
-    def _buffer_of(self, change: Change) -> tuple[str, Any] | None:
+    def _target(self, change: Change) -> work.Target:
+        """``change`` with the text of its open tab, when it has one."""
         from untitled3000.ui.history.actions import find_open_view
 
         if change.kind == "deleted":
-            return None  # the disk is what is replaced (a tab may still show the old text)
+            return work.Target(change)  # the disk is replaced (a tab may show the old text)
         view = find_open_view(self.frame, Path(change.path))
         if view is None or view.buffer.preview_only is not None:
-            return None
-        return view.get_text(), view.buffer.fmt
+            return work.Target(change)
+        return work.Target(change, (view.get_text(), view.buffer.fmt), bool(view.dirty))
 
     def revert(self, changes: list[Change]) -> None:
         from untitled3000.ui import dialogs
@@ -552,16 +553,17 @@ class AgentReview:
             self.frame, ar.WORKING_QUESTION, action="Revert"
         ):
             return
-        targets = [work.Target(c, self._buffer_of(c)) for c in changes]
+        targets = [self._target(c) for c in changes]
         self.model.busy = "Reverting…"
         self.push()
         self._plan(targets, [], asked=False)
 
     def _plan(self, targets: list[work.Target], kept: list[work.Planned], *, asked: bool) -> None:
+        listed = self.changeset.checkpoint if self.changeset is not None else None
         run_async(
             self.app.runtime,
             self.app.dispatcher,
-            work.plan_reverts(self.store, targets),
+            work.plan_reverts(self.store, targets, listed),
             on_done=lambda planned: self._planned(kept + planned, asked) if self.frame else None,
             on_error=self._abort,
         )
@@ -703,8 +705,18 @@ class AgentReview:
             return
         for path, why in failures.items():
             self.model.failures[path_key(path)] = why
+        log.info(
+            "agent changes: revert: %d reverted (%d in open tabs), %d deleted, %d skipped, "
+            "%d not reverted%s",
+            written,
+            in_tabs,
+            deleted,
+            skipped,
+            len(failures),
+            "".join(f"; {path}: {why}" for path, why in failures.items()),
+        )
         self.frame.set_status_message(
-            ar.revert_summary(written, deleted, skipped, len(failures), in_tabs=in_tabs), 8
+            ar.revert_status(written, deleted, skipped, failures, in_tabs=in_tabs), 8
         )
         self.refresh_now()
         self._refresh_diffs()

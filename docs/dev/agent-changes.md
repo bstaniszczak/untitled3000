@@ -709,8 +709,12 @@ differ) and of the pane (`ui.agent_changes.review`: rows, start, chosen or defau
 
 Whole files (`work.py`): **accept** reads the file and accepts it only when its digest is the
 listed `current_digest`. **Revert** = `plan_reverts` (an open tab's text encoded with its
-format, else the file, then `revert_plan`), then on the GUI: `stale_risk` files asked once
-and planned again, `delete` files asked once, `none` → the reason in the pane; `write` into
+format, else the file, then `revert_plan`; a tab with unsaved edits does not hold what the
+change was listed with, so `_plan_for_tab` lists the file again with the tab's text as its
+content — `changes(checkpoint, current=…)`, as the diff tab does — and plans that change;
+no change left = `TAB_AT_CHECKPOINT`), then on the GUI: `stale_risk` files asked once
+and planned again, `delete` files asked once, `none` → the reason in the pane (and in the
+status bar when that file is all there was: `revert_status`); `write` into
 an open tab = `replace_all_text` after checking the tab still has the planned text; other
 files = `apply_on_disk` (the file must still be the planned bytes; the replaced bytes go to
 the local history as `revert`; write atomically / delete to the recycle bin where there is
@@ -743,7 +747,10 @@ Rules of the UI:
   Accept stores into the checkpoint the changes were listed against (`accept_target`).
 * **Revert into an open tab** keeps the tab's line endings (`text_for_buffer`); an agent's
   LF ↔ CRLF conversion is undone exactly only by reverting the closed file. Read-only tabs
-  and tabs with unsaved edits are refused with a reason.
+  are refused with a reason. A tab with unsaved edits is reverted from what it shows (one
+  undo step: the unsaved text is not lost); a **saved** tab whose text is not what was
+  listed means the file changed meanwhile (`REASON_STALE`: refresh). Every revert from
+  the list is logged (`agent changes: revert: …`, with the reasons of the files left).
 
 Known limits (not done yet): the default list is per session, not per turn, and holds the
 user's own edits made between turns when only the watcher / scan / `git status` saw them

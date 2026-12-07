@@ -396,6 +396,10 @@ WORKING_QUESTION = (
 
 
 DIRTY_TAB = "the open tab has unsaved edits: save or discard them first"
+#: a revert of a file whose tab (with unsaved edits) already shows the checkpoint's text
+TAB_AT_CHECKPOINT = (
+    "its open tab already has the checkpoint's text, not saved: save the tab to write it"
+)
 
 
 def none_reason(reason: str, *, dirty_tab: bool) -> str:
@@ -425,6 +429,19 @@ def revert_summary(
     if failed:
         parts.append(f"{failed} failed (see the Agent changes pane)")
     return "Agent changes: " + (", ".join(parts) if parts else "nothing to revert")
+
+
+def revert_status(
+    written: int, deleted: int, skipped: int, failures: Mapping[str, str], *, in_tabs: int = 0
+) -> str:
+    """The status bar's text after a revert: :func:`revert_summary`, or — when one file is
+    all there was and it was not reverted — that file's reason itself (it is otherwise only
+    in its row of the list, and the revert looks as if it had done nothing)."""
+    if len(failures) == 1 and not (written or deleted or skipped):
+        ((path, why),) = failures.items()
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        return f"Agent changes: {name} not reverted: {why}"
+    return revert_summary(written, deleted, skipped, len(failures), in_tabs=in_tabs)
 
 
 def default_checkpoint(checkpoints: Sequence[Checkpoint]) -> Checkpoint | None:

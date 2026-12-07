@@ -115,10 +115,15 @@ content cannot be shown as text exactly (accept the whole file instead).
 **Revert** puts the file back the way it was at the checkpoint:
 
 - a file **open in a tab** changes in the tab — one undo step, not saved (Save writes it,
-  Undo takes it back), like restoring from local history;
+  Undo takes it back), like restoring from local history. The file stays on the list until
+  the tab is saved: the list shows what is on disk;
+- a tab with **unsaved edits** — a hunk you just reverted there, your own typing — is
+  reverted the same way: its text is replaced by the checkpoint's, and Undo brings the
+  unsaved text back. When the tab already has the checkpoint's text (you reverted all its
+  hunks there), nothing is left to change: the file's row and the status bar say that
+  only saving the tab is missing;
 - a revert into an open tab keeps the tab's line endings: when the agent only changed
   line endings (LF ↔ CRLF), close the tab and revert the file to get the exact bytes back;
-  a tab with unsaved edits is not reverted into (save or discard them first);
 - a file that is **not open** is written on disk; the text it replaces is kept in the
   local history first (*Local History: Show File History* finds it as *Before discard*);
 - a file the agent **created** is deleted to the recycle bin after one question for all

@@ -174,6 +174,85 @@ def test_plan_reverts_uses_the_buffer_else_the_disk(tmp_path: Path) -> None:
     assert [p.plan.action for p in planned] == ["write", "none"]
 
 
+class TabStore(Store):
+    """A store that plans as the real one: ``none`` (stale) unless the bytes about to be
+    replaced are what the change was listed with. ``fresh``: the file listed again."""
+
+    def __init__(self, fresh: Change | None) -> None:
+        super().__init__()
+        self.fresh = fresh
+        self.listed_with: list[Any] = []
+
+    async def revert_plan(self, change: Change, current: bytes | None) -> RevertPlan:
+        self.planned_with.append(current)
+        if change.current_digest != (None if current is None else _sha(current)):
+            return RevertPlan("none", reason=REASON_STALE)
+        return RevertPlan("write", b"before")
+
+    async def changes(self, cp: Any, **kw: Any) -> ChangeSet:
+        self.listed_with.append(kw.get("current"))
+        return ChangeSet(cp, changes=(self.fresh,) if self.fresh is not None else ())
+
+
+def test_a_tab_with_unsaved_edits_is_planned_with_its_own_text(tmp_path: Path) -> None:
+    """Marcin, 2026-12-07: a hunk reverted in the file's tab (not saved), then *Revert all*
+    "did nothing" — the change was listed with the disk's bytes, the tab held other text,
+    and the plan was ``none``. The tab is what a revert replaces: the file is listed again
+    with the tab's text."""
+    a = tmp_path / "a.txt"
+    listed = _change(a, digest=_sha(b"agent"))
+    fresh = _change(a, digest=_sha(b"mine"))
+    store = TabStore(fresh)
+    target = work.Target(listed, ("mine", TextFormat()), dirty=True)
+    (p,) = asyncio.run(work.plan_reverts(store, [target], CP))  # type: ignore[arg-type]
+    assert p.plan == RevertPlan("write", b"before") and p.target.change is fresh
+    assert p.target.buffer == ("mine", TextFormat()) and p.current == b"mine"
+    assert store.listed_with == [{a: b"mine"}]
+
+
+def test_a_tab_that_already_has_the_checkpoints_text_says_so(tmp_path: Path) -> None:
+    a = tmp_path / "a.txt"
+    store = TabStore(None)  # listed with the tab's text: no change left
+    target = work.Target(_change(a, digest=_sha(b"agent")), ("before", TextFormat()), dirty=True)
+    (p,) = asyncio.run(work.plan_reverts(store, [target], CP))  # type: ignore[arg-type]
+    assert p.plan == RevertPlan("none", reason=ar.TAB_AT_CHECKPOINT)
+
+
+def test_only_a_tab_with_unsaved_edits_is_planned_again(tmp_path: Path) -> None:
+    a = tmp_path / "a.txt"
+    a.write_bytes(b"changed again")
+    listed = _change(a, digest=_sha(b"agent"))
+    store = TabStore(_change(a, digest=_sha(b"x")))
+    targets = [
+        work.Target(listed, ("x", TextFormat())),  # a saved tab: the file changed meanwhile
+        work.Target(listed),  # not open
+    ]
+    planned = asyncio.run(work.plan_reverts(store, targets, CP))  # type: ignore[arg-type]
+    assert [p.plan.reason for p in planned] == [REASON_STALE, REASON_STALE]
+    # no checkpoint to list since (or another one than the change's): the plan stays
+    dirty = work.Target(listed, ("x", TextFormat()), dirty=True)
+    for cp in (None, CP2):
+        (p,) = asyncio.run(work.plan_reverts(store, [dirty], cp))  # type: ignore[arg-type]
+        assert p.plan.reason == REASON_STALE
+    assert store.listed_with == []
+
+
+def test_revert_status_names_the_reason_of_a_single_file() -> None:
+    why = {r"\\wsl.localhost\Ubuntu\home\me\p\views\api.py": ar.TAB_AT_CHECKPOINT}
+    assert ar.revert_status(0, 0, 0, why) == (
+        f"Agent changes: api.py not reverted: {ar.TAB_AT_CHECKPOINT}"
+    )
+    assert ar.revert_status(0, 0, 0, {"/p/a.py": "locked"}) == (
+        "Agent changes: a.py not reverted: locked"
+    )
+    # more than one file, or something was done: the counts (the reasons are in the rows)
+    assert ar.revert_status(1, 0, 0, {"/p/a.py": "locked"}) == ar.revert_summary(1, 0, 0, 1)
+    assert ar.revert_status(0, 0, 0, {"/p/a.py": "x", "/p/b.py": "y"}) == (
+        ar.revert_summary(0, 0, 0, 2)
+    )
+    assert ar.revert_status(2, 0, 0, {}, in_tabs=1) == ar.revert_summary(2, 0, 0, 0, in_tabs=1)
+
+
 class History:
     """A fake local history: ``keeps`` False = off / too big (nothing kept)."""
 

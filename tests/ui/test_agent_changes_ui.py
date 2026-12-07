@@ -175,3 +175,34 @@ def test_revert_hunk_of_an_open_file_changes_its_tab_only(u3k: Any, tmp_path: Pa
     view.Undo()
     assert view.get_text() == NEW  # one undo step
     assert pump(lambda: tab.controller.busy is False, 15)
+
+
+def test_revert_all_after_a_hunk_was_reverted_in_the_open_tab(u3k: Any, tmp_path: Path) -> None:
+    """Marcin, 2026-12-07: "Revert all does nothing" — the file's tab had an unsaved hunk
+    revert, and a tab with unsaved edits was refused. The revert goes into that tab (one
+    undo step, not saved); once the tab has the checkpoint's text the row says so."""
+    from untitled3000.core import agent_review as ar
+
+    rv, tab, f = _agent_diff(u3k, tmp_path)
+    opened: list[Any] = []
+    u3k.open_file(f, then=opened.append, focus=False, select=False)
+    assert pump(lambda: bool(opened), 15)
+    view = opened[0]
+    tab.controller.cursor = _row(tab, "THREE")
+    tab.controller.apply_selection("undo")
+    assert pump(lambda: view.get_text() == OLD.replace("line 25\n", "TWENTYFIVE\n"), 15)
+    assert pump(lambda: tab.controller.busy is False, 15)
+    assert view.dirty
+    rv.run_action("revert_all")
+    assert pump(lambda: view.get_text() == OLD, 15)
+    assert pump(lambda: rv.model.busy == "", 15)
+    assert view.dirty and f.read_text(encoding="utf-8") == NEW  # in the tab, not saved
+    assert rv.model.failures == {}
+    view.Undo()
+    assert view.get_text() == OLD.replace("line 25\n", "TWENTYFIVE\n")  # one undo step
+    view.Redo()
+    # again: nothing is left to change in the tab — only saving it is missing
+    assert pump(lambda: [r.rel for r in rv.model.rows] == ["a.py"], 15)
+    rv.run_action("revert_all")
+    assert pump(lambda: list(rv.model.failures.values()) == [ar.TAB_AT_CHECKPOINT], 15)
+    assert pump(lambda: rv.model.busy == "", 15)
