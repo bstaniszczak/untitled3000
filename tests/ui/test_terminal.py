@@ -56,6 +56,9 @@ def _settings(frame: Any, extra: dict[str, Any] | None = None) -> None:
     }
     if extra:
         data["terminal"].update(extra)
+    # the stand-in for Claude Code is Python: it refuses the ``--settings`` argument a real
+    # Claude Code terminal gets for the agent changes hooks (in front of the profile's own)
+    data["agent_changes"] = {"cli_hooks": False}
     frame.app.settings.set_layer("user", parse_settings_object(data))
 
 
