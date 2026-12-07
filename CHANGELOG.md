@@ -114,6 +114,29 @@ minor versions may still change settings, commands and the plugin API.
   had in time vouches for nothing (never the outer one). **Checkpoint file format**: still
   `version` 1, with a new optional `nested_git` list (written only when there are nested
   repositories); a build that does not know it ignores it and reads `git` as before.
+- **Agent changes: the list was empty, or missed files, after Claude Code's turn.** Three
+  causes. (1) The pane listed "since the newest prompt", and Claude Code reports prompts
+  nobody typed — a background subagent handing its result back, a finished background task
+  — as submitted prompts too: the checkpoint taken for one, a minute after the real edit,
+  became the start of the list, which was then empty; any follow-up prompt did the same to
+  the turn before it. The list now starts at the **first prompt of the current Claude Code
+  session** (one Claude Code running in a terminal) and keeps everything changed since, turn
+  after turn, until you accept or revert it; a checkpoint you take yourself moves the start;
+  a new Claude Code starts a new list. (2) Files hidden by `.gitignore` or the project's
+  `exclude` list — plans and notes an agent writes — were never listed, and in a WSL /
+  network project the list only caught up when a turn ended. Claude Code now tells the
+  editor which files its file tools write (below): those are listed whatever the ignore
+  rules say, as soon as they are written, with their exact content before the write —
+  also files written by a subagent after the turn "ended", and files outside any git
+  repository (no more "the content before the change is unknown" for them). (3) Half of the
+  **Since** entries were end-of-turn checkpoints, after which the agent changed nothing by
+  definition, so picking them showed "No files changed": they are no longer offered (they
+  are still kept), injected prompts are named *(a subagent reported back)* / *(a background
+  task finished)* instead of showing their markup, the entry the list starts from is marked
+  *start of this Claude Code session*, and picking an entry shows *Loading…* instead of the
+  previous entry's rows. Known limit: changes made by a shell command Claude Code runs, or
+  by a Claude Code without hooks, are still found by the file watcher / the search, which
+  leave ignored files out and cannot tell the agent's changes from yours.
 - **Local history of projects on WSL / network paths.** Listing a file's local history
   took several seconds (every time) for a project opened through a WSL or network path
   (`\\wsl.localhost\...`, `\\server\share\...`), and such projects got an empty `index.db`
@@ -128,6 +151,19 @@ minor versions may still change settings, commands and the plugin API.
   highlighted viewport grabs it where you pressed; pressing outside centres it on the pointer.
 
 ### Changed
+- **Agent changes: Claude Code reports the files it writes.** The Claude Code the editor
+  starts now also gets `PreToolUse` and `PostToolUse` HTTP hooks for its file tools (`Edit`,
+  `Write`, `MultiEdit`, `NotebookEdit`; same `--settings` document, same
+  `agent_changes.cli_hooks` setting, nothing written to Claude Code's settings files).
+  Before such a tool writes, the editor reads the file (Claude Code waits for the answer, at
+  most 3 s; the answer never carries a permission decision); after it the pane refreshes.
+  **Setting default**: `agent_changes.keep_checkpoints` is now `100` (was `20`): the list
+  covers a whole session, a turn takes two checkpoints, and changes of turns older than
+  the kept checkpoints leave the list. **Checkpoint file format**: still `version` 1, with a
+  new optional `session` string (the Claude Code session a checkpoint belongs to; written
+  only by the hooks); a build that does not know it ignores it, and a checkpoint without
+  it is its own start. The editor's log now has a line for every checkpoint, hook event,
+  noted file and listing of the pane (`agent changes: …`).
 - **Code Review pane shows what it loads.** While a pull / merge request loads (details,
   discussion, changed files) the first column of its row shows a spinner in place of the
   symbol, following the row that is actually loading; while the list loads (first load,

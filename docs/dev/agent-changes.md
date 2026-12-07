@@ -12,9 +12,12 @@ Claude Code hooks, the diff source, the "Agent changes" pane and the commands (u
 
 ## The model
 
-* **Checkpoint** `(id, time_ms, project_root, label, origin)`; `origin` is `prompt` (the
-  editor handed a prompt to an agent), `manual` (the user asked for one) or `turn_end` (the
-  agent finished a turn). Ids are `cp-<time ms>-<12 hex>`: unique, sortable, a safe file name.
+* **Checkpoint** `(id, time_ms, project_root, label, origin, session)`; `origin` is
+  `prompt` (the editor handed a prompt to an agent), `manual` (the user asked for one) or
+  `turn_end` (the agent finished a turn). Ids are `cp-<time ms>-<12 hex>`: unique, sortable,
+  a safe file name. `session` is an opaque tag (`valid_session`: 1–80 of `A-Za-z0-9._:-`;
+  `""` = none) shared by the checkpoints of one agent session — the store only keeps it;
+  the UI uses it to pick the default start of the list (below).
 * **The chain.** A project's checkpoints form one sequence, oldest first. Every change is
   noted against the *newest* checkpoint, so a file without a record in checkpoint N did not
   change while N was the newest: **its content at N is the earliest record at or after N**
@@ -255,6 +258,7 @@ a new `version`, or with an optional field an older build may ignore):
 {"format": "u3k-agent-checkpoint", "version": 1,
  "id": "cp-1764800000000-0123456789ab", "time_ms": 1764800000000,
  "root": "C:\\work\\proj", "label": "", "origin": "prompt",
+ "session": "t1-0a1b2c3d",                                    (optional, 0.8.1)
  "git": {"repo_root": "C:\\work\\proj", "head": "<40 or 64 hex>|null",
          "dirty": ["src/a.py", "build/"], "complete": true} | null,
  "nested_git": [{"repo_root": "C:\\work\\proj\\parcels", "head": …, "dirty": […],
@@ -325,8 +329,10 @@ svc = AgentChanges(history, local_state=app.local_state, git_runner=runner,
                    keep=lambda: core.agent_changes.keep_from(settings.get))
 # or AgentChanges.from_settings(settings, history, local_state=..., git_runner=...)
 
-await svc.new_checkpoint(project_root, *, label="", origin="manual") -> Checkpoint
+await svc.new_checkpoint(project_root, *, label="", origin="manual",
+                         session="") -> Checkpoint
 svc.note_changed(project_root, *paths) -> None             # any thread, returns at once
+await svc.capture_before_write(project_root, path, *, deadline=None) -> bool
 await svc.record_pre_image(project_root, path, data: bytes | None, kind="source",
                            *, as_of_ms=None, encoding_info=None) -> bool
 await svc.changes(cp, *, until: Checkpoint | None = None,
@@ -347,8 +353,17 @@ target_checkpoint_id)`; `kind` ∈ `added | modified | deleted`; `revertible` (a
 `RevertPlan(action: "write" | "delete" | "none", data, reason, stale_risk)`; the pure part
 is `core.agent_changes.plan_revert(change, current_digest)`.
 
-`note_changed` and `record_pre_image` take the **project root**, not a checkpoint: both
-always apply to the project's newest checkpoint (the chain needs that). No public call
+`capture_before_write` is for an agent that announces a write before making it (Claude
+Code's `PreToolUse` hook): it reads the file (`_read_capped`: the file-size limit, regular
+files only, no link leading out of the project), records it as a `source` pre-image of the
+newest checkpoint — absent = the agent creates the file — and notes the file. `deadline`
+(`time.monotonic()`) is when the agent stops waiting: content read after it may already be
+the new one, so it is not recorded (it would make the change invisible: content before ==
+content now) and the file is only noted. A file noted before (changed earlier while this
+checkpoint was the newest) keeps what it has.
+
+`note_changed`, `record_pre_image` and `capture_before_write` take the **project root**, not
+a checkpoint: they always apply to the project's newest checkpoint (the chain needs that). No public call
 raises for an I/O problem (logged; `False` / `None` / an empty result); a wrong `origin` or
 `kind` raises `ValueError`.
 
@@ -365,7 +380,7 @@ history on its own threads. `note_changed` only queues. At exit call `wait_idle(
 
 | | |
 |---|---|
-| `agent_changes.keep_checkpoints` (setting, default `20`, 1…1000) | checkpoints kept per project; older ones are dropped after every new checkpoint (their files deleted; their local-history versions stay and age out by `history.*`) |
+| `agent_changes.keep_checkpoints` (setting, default `100`, 1…1000) | checkpoints kept per project; older ones are dropped after every new checkpoint (their files deleted; their local-history versions stay and age out by `history.*`). A turn takes two checkpoints and the pane's default list starts at the session's first prompt: once that one is pruned the list starts at the oldest prompt of the session still kept, and the changes of the pruned turns are gone from it (the records of a dropped checkpoint are not merged into its neighbour) — hence 100 (about 50 turns), not the 20 of the first version |
 | `MAX_FILES` = 1000 | files one checkpoint tracks; more → `ChangeSet.truncated` |
 | exclusion | outside the project, the project folder itself, `.untitled/local/`, any `.git` folder, `history.exclude` (local history's list and matcher, relative to the project) |
 | capture | 200 files / 32 MiB per checkpoint, each ≤ `history.max_file_kb` |
@@ -412,7 +427,7 @@ messages) is `core/agent_review.py`.
 
 Each is a few lines calling the store on the runtime; none blocks the GUI thread.
 `agent_changes.enabled` false turns all of them off; `agent_changes.cli_hooks` false only
-the Claude Code hooks (last two rows).
+the Claude Code hooks (the last four rows).
 
 | Hook | Wired at | Store call |
 |---|---|---|
@@ -422,6 +437,29 @@ the Claude Code hooks (last two rows).
 | turn end | `TerminalManager.on_turn_end(listener)`: armed when the editor pressed Enter after its prompt (not with `claude.auto_submit` off), checked every 0.25 s with `services/terminal/prompt.TurnWatch` | `new_checkpoint(root, origin="turn_end")` — in a project without tree events after the scan below; for a terminal whose `claude` sends hook events: dropped after its `Stop`, else deferred `STOP_GRACE_S` (see below) |
 | hook: prompt | `ClaudeBridgeService.on_hook(terminal_id, root, event, done)` for Claude Code's `UserPromptSubmit` HTTP hook ([claude-bridge.md](claude-bridge.md#claude-code-hooks)) — every prompt, also one typed straight into Claude Code | `new_checkpoint(root, label=prompt_label(prompt), origin="prompt")` (after the scan below in a project without tree events), then `done()` sends the hook's `200` — Claude Code waits for it (at most `PROMPT_ANSWER_CAP_S` = 8 s). Skipped (`done()` at once) when it is the editor's own prompt — see below |
 | hook: stop | the same, Claude Code's `Stop` HTTP hook | `done()` at once, then as *turn end* |
+| hook: pre-tool | the same, `PreToolUse` of the file-writing tools (`core.claude_hooks.WRITE_TOOLS`: `Edit`, `Write`, `MultiEdit`, `NotebookEdit`); the bridge has mapped the tool's file to an editor path inside the project (`tool_file`) | `capture_before_write(root, path, deadline=received + PRE_TOOL_ANSWER_CAP_S)`, then `done()` — Claude Code writes only after the answer (at most 3 s) |
+| hook: post-tool | the same, `PostToolUse` (the tool succeeded) | `done()` at once, `note_changed(root, path)`, the pane refreshes (debounced) |
+
+**Tool hooks are the exact source.** For a Claude Code with hooks, "the agent changed this
+file" comes from the agent itself: every `Edit` / `Write` / `NotebookEdit` call — of the
+main agent or of a subagent (`agent_id` in the payload), during a turn or after its `Stop`
+(a background subagent) — names its file before and after the write. No git state, ignore
+rule, file event or scan is involved, so a file `.gitignore` hides (the agent's own plans
+and notes) is listed like any other, in a WSL project at once, and with its real content
+before the write (no "old content unknown" for a file outside git). What the tools do not
+cover — a shell command the agent runs (`sed -i`, a formatter, `git mv`), a Claude Code
+without hook events — is still found by the watcher / the scan / `git status` below, with
+their limits (ignored files left out; no attribution).
+
+**Sessions** (`AgentHooks.session_of`). Every checkpoint the hooks take carries the
+session tag of its terminal: `<terminal id>-<8 hex>`, made at the terminal's first
+checkpoint and dropped when its target leaves the registry (the `claude` process ended or
+the terminal closed) — so one tag per `claude` process; the gate, the prompt hook, `Stop`
+and the heuristic turn end all pass it. It is deliberately **not** Claude Code's own
+`session_id`, which `/clear` and `/resume` replace: the review is about the files, and a
+tag changing mid-work would drop the earlier changes from the default list. The tag is not
+persisted outside the checkpoints: after a restart of the editor the next prompt starts a
+new session (the old list stays reachable in the chooser).
 
 **The turn end is a heuristic**: over when Claude Code printed something since the submit,
 at least `MIN_TURN_S` (2 s) passed and the idle heuristic (`IdleTracker.state`: quiet
@@ -470,7 +508,8 @@ hook made Claude Code continue) adds a second `turn_end` — harmless (an empty 
 
 ### Projects without file events (the scan)
 
-The watcher row above is the only source of "this file changed" besides openDiff. A
+Besides openDiff and Claude Code's tool hooks (which cover its file tools only), the
+watcher row above is the only source of "this file changed". A
 project whose tree watch is not native — `core.watch` backend `"none"`: a WSL folder
 (`\\wsl.localhost\…`), another network share, `files.watch.force_polling`, a native watch that
 could not be created; `ProjectIndex.tree_watched` False once `watch_started` — gets no event
@@ -579,14 +618,46 @@ step in the tab, not saved (a file that is not open is opened first). The ids ar
 `PaneSpec("agent_changes", "Agent changes", "bottom", (700, 260), visible=False)`; a web page
 (`data/webview/diff/agent_changes.html` / `.js` / `.css`, reusing `diff.css` and the Edit
 Preview pane's `edit_preview.css`). `AgentReview` keeps an `agent_review.PaneModel`
-(checkpoints, chosen checkpoint — by default `default_checkpoint`: the newest `prompt` /
-`manual` one, so after a turn the list shows that turn's changes rather than the empty
-range of its `turn_end` checkpoint; `work.list_rows` uses the same — rows, notes, failures,
-busy) and sends
+(checkpoints, chosen checkpoint, rows, notes, failures, busy) and sends
 `model.wire()`; page messages are validated by `parse_command` (paths must be listed rows,
 actions from `ACTIONS`). Refresh: debounced (0.4 s), on the runtime (`work.list_rows`:
 `checkpoints`, `changes`, +/- counts for the first 200 files ≤ 2 MiB), nothing while the
-pane is hidden (it refreshes when shown).
+pane is hidden (it refreshes when shown). A new checkpoint, a turn end and every
+`PostToolUse` ask for a refresh, so the list follows the agent without *Refresh*.
+
+**The default start** (`agent_review.default_checkpoint`; `work.list_rows` uses the same):
+the **first prompt of the newest agent session** — the oldest `prompt` checkpoint carrying
+the session tag of the newest one — so the list is cumulative for one conversation. It was
+"the newest `prompt` / `manual` checkpoint" before, which is wrong by design: Claude Code
+fires `UserPromptSubmit` for prompts nobody typed (a background subagent handing back, a
+finished background task — no payload field tells them apart) and for prompts that change
+nothing, and each emptied the list (the failure of 2026-12-07: the hand-back's checkpoint
+came one minute after the edit). Rules: a `manual` checkpoint newer than every prompt is
+the start; one taken inside the newest session replaces that session's first prompt; one
+older than the session does not count; a prompt without a tag (an older build's) is its
+own start; only `turn_end` checkpoints → the newest. The cost is deliberate: the list may
+hold files of earlier turns the user has seen — accept takes them off — but never loses a
+turn's changes (**more shown, never less**).
+
+**The chooser** (`agent_review.chooser`): `prompt` and `manual` checkpoints only — a
+`turn_end` checkpoint stays in the store (the chain, the captures and the scan need it)
+but "since the end of a turn" holds nothing the agent did, and half the entries being empty
+by nature read as "the feature shows nothing". One is offered only when nothing else
+exists or it is the chosen one. The default start's entry is marked (`SESSION_START`) when
+it is not simply the newest prompt; labels of injected prompts come from
+`INJECTED_PROMPTS` (`prompt_label`). Picking an entry clears the rows and shows
+"Loading…" until its listing arrived (the previous checkpoint's rows were shown until then).
+
+**Logging** (INFO, logger names under `untitled3000`, every line starts `agent changes:`;
+enough to reconstruct a report from `untitled3000.log` alone): each hook event and gate
+(`ui.agent_changes.hooks`: prompt hook / the editor's own prompt / Stop with the number of
+background tasks / a tool about to write and having written a file, with the subagent id /
+heuristic turn ends), each checkpoint (`services.agent_changes.service`: id, origin,
+session, files captured, repositories with git facts and how many incomplete, seconds),
+each batch of noted files (count, checkpoint, the first 8 paths; separately the ones `git
+status` named), each scan (`ui.agent_changes.work`: method, files, complete or why not,
+seconds), each listing of the store (since which checkpoint, how many of the tracked files
+differ) and of the pane (`ui.agent_changes.review`: rows, start, chosen or default).
 
 Whole files (`work.py`): **accept** reads the file and accepts it only when its digest is the
 listed `current_digest`. **Revert** = `plan_reverts` (an open tab's text encoded with its
@@ -626,7 +697,14 @@ Rules of the UI:
   LF ↔ CRLF conversion is undone exactly only by reverting the closed file. Read-only tabs
   and tabs with unsaved edits are refused with a reason.
 
-Known limits (not done yet): the `buffer` pre-image before a reload replaces a clean buffer
+Known limits (not done yet): the default list is per session, not per turn, and holds the
+user's own edits made between turns when only the watcher / scan / `git status` saw them
+(no attribution there; tool-hook files are the agent's by construction, but the list does
+not mark which is which); every checkpoint captures the files of the previous one, so a
+long session's captures grow with the files touched; `Stop` fires while background
+subagents still run (their writes are noted against the `turn_end` checkpoint — listed,
+since the default start is older); a tool hook whose answer was not held long enough
+(`PRE_TOOL_ANSWER_CAP_S`) leaves the file noted without its content before; the `buffer` pre-image before a reload replaces a clean buffer
 (see "Feed it" above); a range between two checkpoints in the pane; the diff tab lists the
 whole checkpoint again on every load (`changes(cp, current=…)` hashes every tracked file —
 slow with about 1000 files); a deleted folder whose files get no per-file events is caught
@@ -648,6 +726,13 @@ services built as `ui/app.py` builds them (`LocalState`, `LocalHistory.from_sett
 restart), the scan, `work.list_rows` / `plan_reverts` / `apply_all`, against a project
 folder that is no repository holding four (`.gitignore`, `* text=auto`, `.pyc` piles, a
 file dirty before the prompt) — two turns, byte-exact pre-images, revert of everything.
+The **session scenarios** drive the real `AgentHooks` over that store (fakes only for the
+terminal, the bridge and the index; the hook events are the ones the bridge delivers) and
+assert what the pane lists by default: `session_scenario` — a planning turn, the edit, a
+subagent's hand-back reported as a prompt, a prompt changing nothing (the 2026-12-07
+failure: the list was empty after the hand-back); `tool_session_scenario` — the same with
+tool hooks: files `.gitignore` hides, a file written twice, one changed by a shell command
+(the scan), one written by a subagent after `Stop`, then a restart and a new session.
 Opt-in on Windows: `U3K_TEST_WSL_DISTRO=Ubuntu-22.04 uv run pytest
 tests/services/agent_changes/test_e2e_wsl.py` (the project is created under the
 distribution's `/tmp/u3k-e2e-<random>` and removed afterwards; git inside the distribution,

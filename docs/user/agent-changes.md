@@ -17,7 +17,10 @@ this checkpoint". One is taken:
   seconds or fails, the prompt is sent anyway);
 - **before every prompt you type straight into Claude Code** in the editor's terminal:
   Claude Code waits until the checkpoint is stored (at most 8 seconds) before it works on
-  the prompt. A prompt the editor sends gets one checkpoint, not two;
+  the prompt. A prompt the editor sends gets one checkpoint, not two. Claude Code also
+  reports prompts nobody typed — a background subagent handing its result back, a
+  background task that finished — and they get a checkpoint as well, named *(a subagent
+  reported back)* / *(a background task finished)*;
 - **when Claude Code finishes a turn** — Claude Code itself tells the editor. Without that
   signal (see below) the editor guesses it for a prompt it sent: Claude Code back at its
   empty prompt, nothing printed for a moment. That guess comes from what the terminal shows,
@@ -26,20 +29,27 @@ this checkpoint". One is taken:
 - **when you ask**: *Agent: New Checkpoint* (Claude menu → *New Checkpoint*, or the pane's
   button).
 
-How the editor learns about prompts you type and about the end of a turn: when it starts
-Claude Code in its terminal, it passes two Claude Code **hooks** on the command line
-(`--settings`): Claude Code then tells the editor, over a local connection with a secret
-only that session knows, when a prompt is submitted and when a turn ends. **Nothing is
-written to Claude Code's settings files** (neither yours nor the project's), and a Claude
-Code you start elsewhere is not affected. This needs a Claude Code version with HTTP hooks;
-Claude Code may also hold hooks back until you trust the folder (its first-run question).
-Without them — an older Claude Code, an untrusted folder, a terminal profile that passes its
-own `--settings` (the editor then leaves it alone), or `agent_changes.cli_hooks` set to
-`false` — everything works as before: checkpoints only before the prompts the editor sends
-(take one yourself with *Agent: New Checkpoint* before typing a prompt), and the guessed
-turn end. The setting applies to Claude Code terminals started after the change.
+How the editor learns about prompts you type, about the end of a turn and about the files
+Claude Code writes: when it starts Claude Code in its terminal, it passes Claude Code
+**hooks** on the command line (`--settings`): Claude Code then tells the editor, over a
+local connection with a secret only that session knows, when a prompt is submitted, when a
+turn ends, and **every time one of its file tools (Edit, Write, NotebookEdit) is about to
+write a file and has written it** — also when a subagent does. Before the write the editor
+reads the file (Claude Code waits for that, at most 3 seconds), so it knows exactly what
+the file held; after it the file appears in the pane. **Nothing is written to Claude
+Code's settings files** (neither yours nor the project's), and a Claude Code you start
+elsewhere is not affected. This needs a Claude Code version with HTTP hooks; Claude Code
+may also hold hooks back until you trust the folder (its first-run question). Without them
+— an older Claude Code, an untrusted folder, a terminal profile that passes its own
+`--settings` (the editor then leaves it alone), or `agent_changes.cli_hooks` set to `false`
+— checkpoints are taken only before the prompts the editor sends (take one yourself with
+*Agent: New Checkpoint* before typing a prompt), the turn end is guessed, and changed files
+are found the slower ways described under Limits. The setting applies to Claude Code
+terminals started after the change.
 
-The newest 20 checkpoints per project are kept (`agent_changes.keep_checkpoints`). The
+The newest 100 checkpoints per project are kept (`agent_changes.keep_checkpoints`); a
+turn takes two, so a Claude Code session of more than about 50 turns loses its oldest
+turns from the list (accept or revert what you reviewed before that). The
 setting `agent_changes.enabled` (default `true`) turns the automatic checkpoints and the
 file watching off; the pane and your own checkpoints keep working.
 
@@ -47,10 +57,23 @@ file watching off; the pane and your own checkpoints keep working.
 
 *Agent: Show Changes* (Claude menu → *Agent Changes*, View menu → *Agent Changes*) shows the
 pane at the bottom. On top: **Since** — the checkpoint the list starts from, newest first
-(time, why it was taken, the start of the prompt); until you pick one it is the last
-"before a prompt" (or manual) checkpoint, so after Claude Code's turn the list shows what
-that turn changed. Each row: the file, *added* / *modified*
-/ *deleted*, lines added / removed, and — when a revert is not possible — why.
+(time, why it was taken, the start of the prompt).
+
+Until you pick one, the list starts at **the first prompt of the current Claude Code
+session** (one session = one Claude Code running in a terminal, from its first prompt until
+it exits; the entry is marked *start of this Claude Code session*). So the list holds
+everything Claude Code changed in this conversation and grows turn by turn: a follow-up
+prompt, a "thanks", or a subagent reporting back never empties it. To shorten it, **accept**
+what you have reviewed (accepted files leave the list), pick a later prompt in **Since** to
+see only what changed from there on, or take a checkpoint yourself (*New checkpoint*): the
+list then starts there. A new Claude Code (another terminal, or after a restart) starts a
+new list with its first prompt; the earlier ones stay in **Since**. The checkpoints taken
+at the end of a turn are not offered in **Since** (nothing the agent did lies after one).
+
+The list updates by itself while Claude Code works: a file appears when one of Claude
+Code's file tools has written it, and the whole list is refreshed when the turn ends. Each
+row: the file, *added* / *modified* / *deleted*, lines added / removed, and — when a revert
+is not possible — why.
 
 - **Enter** or a **double click** opens the file's diff tab (`DIFF: name (agent 14:02)`).
 - The buttons and the right-click menu: **Accept file**, **Revert file**, **Accept all**,
@@ -94,11 +117,16 @@ status bar.
 
 ## Limits
 
-- **Who changed what.** Besides what Claude Code proposes in its diff tabs, the editor sees
-  changes through the file watcher while Claude Code of the project is connected. The
-  watcher cannot tell Claude Code's writes from those of other tools (a build, a formatter,
-  git): everything that changed is listed. Ignored files (the project's `exclude` list and
-  `.gitignore`) are left out.
+- **Who changed what.** Files written by Claude Code's own file tools (Edit, Write,
+  NotebookEdit — also in a subagent) are known exactly, with their content before the
+  write; they are listed even when `.gitignore` or the project's `exclude` list hides them
+  (plans and notes the agent writes, for example). Everything else — a shell command
+  Claude Code runs (`sed`, a formatter, `git mv`), a Claude Code without hooks — is found
+  through the file watcher while Claude Code of the project is connected, or, in a WSL /
+  network project, by a search (below). Neither can tell Claude Code's writes from those
+  of other tools (a build, a formatter, git) or from **your own edits**: everything that
+  changed since the checkpoint is listed, and ignored files are left out there. Accept
+  what is not the agent's to take it off the list.
 - **Revert goes back to the checkpoint**, including the edits *you* made to that file after
   it. Use the hunk / line revert in the diff tab to keep yours.
 - **Local history off** (`history.enabled` false): the content before a change is kept in
@@ -116,20 +144,29 @@ status bar.
   is compared with the commit of the innermost repository holding it. A repository deeper
   than that, or one created in the last minute, is not looked into: its files behave as in
   a folder without git (inside a submodule found that way: no revert).
-- **WSL projects and network shares** send no file events. There the editor looks for
-  files modified since the newest checkpoint instead: when Claude Code finishes a turn,
-  before a prompt typed into Claude Code (with hooks) and whenever the pane refreshes (so the list does not update by itself while Claude Code
-  works — press **Refresh**). In WSL the search runs inside the distribution (`find`);
+- **WSL projects and network shares** send no file events. For changes not made by
+  Claude Code's file tools the editor looks for files modified since the newest checkpoint
+  instead: when Claude Code finishes a turn, before a prompt typed into Claude Code (with
+  hooks) and whenever the pane refreshes (so a file changed by a shell command shows up
+  when the turn ends, or on **Refresh**). In WSL the search runs inside the distribution (`find`);
   elsewhere it walks the folder, at most 5 seconds and 100 000 entries — when a search
   stops early, a note says the list may be incomplete. Deleted files are not found this
   way; inside a git repository they show up once the turn ends (the turn-end checkpoint's
   `git status` lists them — not after the agent committed). Git cannot tell who changed a
-  file: edits **you** made between the end of a turn and the next prompt, or while the
-  editor was closed, are listed too when you pick that older checkpoint (the default list,
-  since the last prompt, starts after them). A file in no git repository (neither the
+  file: edits **you** made between the end of a turn and the next prompt are listed too
+  (the default list covers the whole session). A file in no git repository (neither the
   project folder nor a repository inside it) has no git content to compare with: a changed file is listed, but without the old side
   of the diff and without revert, unless the local history has a version of it from before
-  the checkpoint — or it was already changed in an earlier turn.
+  the checkpoint — or it was already changed in an earlier turn. Files written by Claude
+  Code's file tools do not have this limit (their old content is read before the write).
+- **A turn that "ends" while a subagent still works.** Claude Code reports the end of a
+  turn although a background subagent goes on; what that subagent writes afterwards is
+  still listed (its file tools report to the editor too), and its hand-back shows up as a
+  prompt of its own in **Since**.
+- **Troubleshooting.** The editor's log (*Help: Open Log File*) has a line for
+  every checkpoint (why it was taken, how many files it captured), every hook event, every
+  file noted as changed and every listing of the pane (since which checkpoint, how many
+  files) — search it for `agent changes:`.
 
 ## This or Claude Code's rewind?
 
