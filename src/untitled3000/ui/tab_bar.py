@@ -41,7 +41,7 @@ def _mix(a: wx.Colour, b: wx.Colour, t: float) -> wx.Colour:
 
 @dataclass
 class TabColours:
-    """The Markdown Edit / Preview tab colours (``page._Tabs.apply_theme``)."""
+    """The Markdown Edit / Preview tab colours (``ui.bottom_tabs.BottomTabs.apply_theme``)."""
 
     bar: wx.Colour
     active: wx.Colour  # the editor's background: the active tab continues the editor
