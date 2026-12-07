@@ -636,7 +636,11 @@ Refresh: debounced (0.4 s), on the runtime
 (`work.list_rows`: `checkpoints`, `changes`, +/- counts for the first 200 files ≤ 2 MiB),
 nothing while no place of the list is on screen (it refreshes when one is shown). A new
 checkpoint, a turn end and every `PostToolUse` ask for a refresh, so the list follows the
-agent without *Refresh*.
+agent without *Refresh*. It follows the user too: a saved tab whose file is listed
+(`AgentReview.file_saved`, the bus's `BufferSaved` — a revert made in a tab reaches the disk
+with no other signal in a project without file events or while no Claude Code is
+connected), and a hunk / lines operation of an agent diff tab (`AgentDiff.on_changed`,
+without the delay: a *Revert file* right after it must not be planned with the old list).
 
 **Two places, one model.** A window has two `AgentChangesPane`s (`AgentReview.views()`),
 each with a page of its own (built the first time its place is shown) fed the same state:

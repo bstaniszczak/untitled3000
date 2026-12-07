@@ -116,7 +116,7 @@ content cannot be shown as text exactly (accept the whole file instead).
 
 - a file **open in a tab** changes in the tab — one undo step, not saved (Save writes it,
   Undo takes it back), like restoring from local history. The file stays on the list until
-  the tab is saved: the list shows what is on disk;
+  the tab is saved (the list shows what is on disk) and leaves it when you save;
 - a tab with **unsaved edits** — a hunk you just reverted there, your own typing — is
   reverted the same way: its text is replaced by the checkpoint's, and Undo brings the
   unsaved text back. When the tab already has the checkpoint's text (you reverted all its

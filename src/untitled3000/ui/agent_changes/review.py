@@ -41,6 +41,7 @@ from untitled3000.ui.agent_changes.pane import PANE, AgentChangesPane
 
 if TYPE_CHECKING:
     from untitled3000.core.agent_changes import Change, ChangeSet
+    from untitled3000.core.events import BufferSaved
     from untitled3000.ui.agent_changes.hooks import AgentHooks
     from untitled3000.ui.diffview.agent import AgentDiff
     from untitled3000.ui.main_frame import MainFrame
@@ -197,6 +198,13 @@ class AgentReview:
         if self._dirty or (listed and self._unscanned):
             self._dirty = False
             self.refresh_now()
+
+    def file_saved(self, ev: BufferSaved) -> None:
+        """A tab was saved. When its file is listed, list again: a revert made in the tab is
+        on disk now, and nothing else says so in a project that sends no file events (WSL,
+        a network share) or while no Claude Code is connected."""
+        if self.frame and path_key(ev.path) in self.by_key:
+            self.request_refresh()
 
     def _retire_pane(self) -> None:
         """Hide the pane of its own while the Terminal pane shows a Claude Code terminal
@@ -431,8 +439,9 @@ class AgentReview:
         source.buffer_provider = provider
         source.confirm = self._ask_async
         source.history = self.app.history_recorder.history
+        # at once: a revert from the list right after a hunk's must not meet the old list
         source.on_changed = lambda: self.app.dispatcher.post(
-            lambda: self.request_refresh() if self.frame else None
+            lambda: self.request_refresh(0) if self.frame else None
         )
         source.sync_buffer()
         for tab in diffview.tabs(frame):

@@ -68,6 +68,10 @@ def install(frame: MainFrame) -> None:
 
     ext.add_workspace_hook(WorkspaceHook(shown=shown))
     ext.on_theme(rv.apply_theme)
+    from untitled3000.core.events import BufferSaved
+
+    saved = frame.app.bus.on(BufferSaved, rv.file_saved, owner="window")
+    ext.on_close(saved.dispose)
     ext.on_close(hooks.close)
     hooks.on_attention = rv.attention
 

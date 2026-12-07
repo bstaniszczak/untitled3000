@@ -58,6 +58,12 @@ minor versions may still change settings, commands and the plugin API.
 - **Agent changes: a click on a file enables *Accept file* and *Revert file*.** The two
   buttons under the list stayed disabled after a row was clicked, until something else
   refreshed the list.
+- **Agent changes: the list follows a save and a hunk revert at once.** Saving a tab whose
+  file is listed makes the list again: a file reverted in its tab leaves the list when it
+  is saved — before, in a WSL / network project (no file events) or without a connected
+  Claude Code, it stayed until *Refresh*. After *Revert hunk / lines* the list is made
+  again immediately, so a *Revert file* right after it is no longer refused with "the file
+  changed since the list was made".
 - **Restore one hunk or some lines from local history.** A history diff tab now has
   *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
   right-click menu): the old text goes back into the file's tab, one undo step, nothing
