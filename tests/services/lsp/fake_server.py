@@ -15,7 +15,9 @@ tests compare two implementations. Config keys (all optional):
 * ``pull``: diagnostics only on request (``textDocument/diagnostic``, ``resultId`` = the
   document version; ``previousResultId`` equal to it → ``unchanged``), never published;
   ``fake.refresh`` sends ``workspace/diagnostic/refresh``. Every pull is counted in
-  ``fake.state`` (``pulls``).
+  ``fake.state`` (``pulls``). ``pull_cancel``: the first N pulls are answered with
+  ServerCancelled (``retriggerRequest``: true); ``inter_file``: announce
+  ``interFileDependencies``.
 * ``switch_source_header``: answer clangd's ``textDocument/switchSourceHeader`` (``x.cpp`` /
   ``x.c`` → ``x.h``, anything else → null); without it the method is unknown.
 
@@ -218,7 +220,10 @@ def capabilities(client_caps: dict[str, Any]) -> dict[str, Any]:
         },
     }
     if CONFIG.get("pull"):
-        caps["diagnosticProvider"] = {"interFileDependencies": False, "workspaceDiagnostics": False}
+        caps["diagnosticProvider"] = {
+            "interFileDependencies": bool(CONFIG.get("inter_file")),
+            "workspaceDiagnostics": False,
+        }
     if want != "none" and want in offered:
         ENCODING = want
         caps["positionEncoding"] = want
@@ -495,7 +500,13 @@ def handle(msg: dict[str, Any]) -> None:
         doc = DOCS[params["textDocument"]["uri"]]
         doc["pulls"] = doc.get("pulls", 0) + 1
         result_id = str(doc["version"])
-        if params.get("previousResultId") == result_id:
+        if CONFIG.get("pull_cancel", 0) > 0:
+            CONFIG["pull_cancel"] -= 1
+            respond(
+                rid,
+                error={"code": -32802, "message": "busy", "data": {"retriggerRequest": True}},
+            )
+        elif params.get("previousResultId") == result_id:
             respond(rid, {"kind": "unchanged", "resultId": result_id})
         else:
             respond(rid, {"kind": "full", "resultId": result_id, "items": diagnostics_of(doc)})

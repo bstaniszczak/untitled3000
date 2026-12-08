@@ -512,9 +512,20 @@ def test_default_settings_define_the_web_and_php_servers() -> None:
     assert started_for("json") == []  # off: the editor checks its own settings files
     assert specs["typescript"].command == ("tsc", "--lsp", "--stdio")
     assert not specs["phpactor"].enabled and not specs["typescript-language-server"].enabled
+    assert specs["phpactor"].trusted_only and specs["typescript-language-server"].trusted_only
+    assert not specs["intelephense"].trusted_only and not specs["twiggy"].trusted_only
     for name in ("intelephense", "phpactor", "twiggy", "typescript", "css", "html", "json"):
         assert specs[name].install, name
     assert specs["basedpyright"].install == ""
+
+
+def test_syntax_lsp_language_ids() -> None:
+    from untitled3000.core.syntax import get_syntax
+
+    assert get_syntax("typescript").lsp_language_id("C:/p/App.TSX") == "typescriptreact"
+    assert get_syntax("typescript").lsp_language_id("app.ts") == "typescript"
+    assert get_syntax("php").lsp_language_id("x.php") == "php"
+    assert wire_language_id("plugin-syntax", "file:///p/a.c") == "plugin-syntax"
 
 
 def test_wire_language_ids() -> None:
@@ -560,8 +571,14 @@ def test_twiggy_runs_no_project_php_in_an_untrusted_folder(tmp_path: Path) -> No
     untrusted = effective_settings(spec, tmp_path, trusted=False)
     assert untrusted["twiggy"] == {"framework": "ignore", "phpExecutable": "php"}
     assert spec.settings["twiggy"]["framework"] == "symfony"  # the spec is not changed
-    bare = ServerSpec("tw", ("tw",), ("twig",))
+    bare = ServerSpec("tw", ("/opt/bin/twiggy-language-server.cmd",), ("twig",))
     assert effective_settings(bare, tmp_path)["twiggy"] == {"framework": "ignore"}
+    # recognised by its program, which only a trusted folder can change — a project that
+    # points it at other files (languages) does not get it past the rule
+    moved = ServerSpec("twiggy", spec.command, ("html",), settings=spec.settings)
+    assert effective_settings(moved, tmp_path)["twiggy"]["framework"] == "ignore"
+    other = ServerSpec("x", ("other-server",), ("twig",), settings={"twiggy": {"a": 1}})
+    assert effective_settings(other, tmp_path) == {"twiggy": {"a": 1}}
 
 
 def test_missing_message_names_the_servers_own_install_command() -> None:
@@ -569,8 +586,24 @@ def test_missing_message_names_the_servers_own_install_command() -> None:
 
     msg = missing_message("css", "vscode-css-language-server", "npm install -g x")
     assert "install it: npm install -g x" in msg and "uv tool" not in msg
-    assert "node_modules/.bin" in msg
+    assert "node_modules/.bin" in msg and "vendor/bin" in msg and "virtual environment" in msg
     assert "uv tool install ruff" in missing_message("ruff", "ruff")
+    # what was searched: a folder that is not trusted has none of its own folders searched
+    untrusted = missing_message("ruff", "ruff", trusted=False)
+    assert "node_modules" not in untrusted and "virtual environment" not in untrusted
+
+
+def test_the_shipped_trusted_only_servers_and_scope_of_the_new_keys() -> None:
+    from untitled3000.core.settings_scope import is_machine_key
+
+    for key in (
+        "lsp.servers.phpactor.install",
+        "lsp.servers.phpactor.trusted_only",
+        "lsp.servers.twiggy.settings.twiggy.phpExecutable",
+        "lsp.servers.twiggy.settings.twiggy.symfonyConsolePath",
+    ):
+        assert is_machine_key(key), key
+    assert not is_machine_key("lsp.servers.twiggy.settings.twiggy.framework")
 
 
 # -- clangd -----------------------------------------------------------------------------------

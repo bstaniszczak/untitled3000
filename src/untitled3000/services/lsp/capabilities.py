@@ -219,11 +219,15 @@ def initialize_params(
     can pull."""
     caps = client_capabilities()
     if pull_diagnostics:
-        caps["textDocument"]["diagnostic"] = {  # type: ignore[typeddict-unknown-key]
+        caps.setdefault("textDocument", {})["diagnostic"] = {
             "dynamicRegistration": False,
             "relatedDocumentSupport": False,
+            "relatedInformation": True,
+            "tagSupport": {"valueSet": [T.DiagnosticTag.Unnecessary, T.DiagnosticTag.Deprecated]},
+            "codeDescriptionSupport": True,
+            "dataSupport": True,
         }
-        caps["workspace"]["diagnostics"] = {"refreshSupport": True}  # type: ignore[typeddict-unknown-key]
+        caps.setdefault("workspace", {})["diagnostics"] = {"refreshSupport": True}
     params: T.InitializeParams = {
         "processId": os.getpid() if process_id is None else process_id,
         "clientInfo": {"name": "Untitled 3000", "version": __version__},

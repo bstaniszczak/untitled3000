@@ -47,6 +47,11 @@ MACHINE_SCOPE: tuple[str, ...] = (
     "lsp.servers.*.command",  # a language server's command line
     "lsp.servers.*.env",  # its environment
     "lsp.servers.*.settings.python.pythonPath",  # basedpyright runs this interpreter
+    "lsp.servers.*.settings.twiggy.phpExecutable",  # twiggy runs this PHP …
+    "lsp.servers.*.settings.twiggy.symfonyConsolePath",  # … on this script
+    "lsp.servers.*.settings.twiggy.vanillaTwigEnvironmentPath",  # … or this one
+    "lsp.servers.*.trusted_only",  # a folder must not let a server run its code
+    "lsp.servers.*.install",  # shown as the editor's advice: a command to run
     "lsp.clangd.path",  # clangd
     "lsp.clangd.args",  # clangd's arguments
     "lsp.clangd.query_driver",  # compilers clangd may run

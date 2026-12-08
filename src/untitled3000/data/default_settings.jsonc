@@ -170,11 +170,8 @@
         "initialization_options": null, // passed to clangd as initializationOptions (lsp.clangd.fallback_flags is added here)
         "env": {}, // extra environment variables for clangd
       },
-      // --- PHP, Twig, JavaScript / TypeScript, CSS / SCSS / Less, HTML, JSON ---
-      // Node based servers: install Node.js first (https://nodejs.org). A project's own copy
-      // (node_modules/.bin, vendor/bin) wins over one on PATH, in a trusted folder.
       "intelephense": {
-        "command": ["intelephense", "--stdio"], // PHP language server (completion, diagnostics, go to definition, references, rename; some features need a licence); looked up in node_modules/.bin, then on PATH
+        "command": ["intelephense", "--stdio"], // PHP language server (completion, diagnostics, hover, go to definition, references, formatting; rename and a few more need a licence); runs on Node.js; looked up in a trusted project's node_modules/.bin, then on PATH
         "languages": ["php"], // syntaxes this server is started for
         "enabled": true, // false = never start intelephense (e.g. when you use phpactor instead)
         "install": "npm install -g intelephense", // shown when the server is not found
@@ -193,6 +190,7 @@
         "command": ["phpactor", "language-server"], // free PHP language server, an alternative to intelephense: turn it on here and intelephense off; looked up in vendor/bin, then on PATH. Note: phpactor loads the project's Composer autoloader
         "languages": ["php"], // syntaxes this server is started for
         "enabled": false, // true = start phpactor (set lsp.servers.intelephense.enabled to false)
+        "trusted_only": true, // phpactor runs code of the project (its Composer autoloader): never started in a folder that is not trusted
         "install": "composer global require phpactor/phpactor, or the phpactor.phar from https://phpactor.readthedocs.io", // shown when the server is not found
         "disabled_features": [], // features not to take from phpactor
         "settings": {}, // phpactor reads its settings from .phpactor.json in the project
@@ -230,6 +228,7 @@
         "command": ["typescript-language-server", "--stdio"], // for projects on TypeScript 6 or older (it drives their tsserver); turn lsp.servers.typescript off when you turn this on
         "languages": ["javascript", "typescript"], // syntaxes this server is started for
         "enabled": false, // true = start it (set lsp.servers.typescript.enabled to false)
+        "trusted_only": true, // it runs the project's own tsserver (node_modules/typescript): never started in a folder that is not trusted
         "install": "npm install -g typescript-language-server typescript@6", // shown when the server is not found
         "disabled_features": [], // features not to take from typescript-language-server
         "settings": {}, // the server's own settings (workspace/configuration)

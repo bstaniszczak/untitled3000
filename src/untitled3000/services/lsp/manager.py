@@ -65,9 +65,11 @@ from untitled3000.services.lsp.events import (
     ShowMessageEvent,
 )
 from untitled3000.services.lsp.mapping import Positions
+from untitled3000.services.lsp.pull import DiagnosticPulls
 from untitled3000.services.lsp.requests import ORIGINS_LIMIT, Requests
 from untitled3000.services.lsp.server_requests import ServerRequests, StaleEditError
 from untitled3000.services.lsp.servers import (
+    PROJECT_BIN_DIRS,
     ServerSpec,
     effective_command,
     effective_settings,
@@ -102,19 +104,30 @@ type Sink = Callable[[LspEvent], None]
 type Triggers = tuple[frozenset[str], frozenset[str]]  # (completion, signature help)
 
 
-def missing_message(name: str, exe: str, install: str = "") -> str:
-    """Why a server did not start and how to fix it (status bar, details tab). ``install``:
-    the server's own way to install it (``lsp.servers.<name>.install``), else uv / pipx."""
-    if install:
-        return (
-            f"{exe} not found (looked in the project's virtual environment, node_modules/.bin, "
-            f"vendor/bin, PATH and the editor's own folder) — install it: {install}, or set "
-            f"lsp.servers.{name}.command"
-        )
+def missing_message(name: str, exe: str, install: str = "", *, trusted: bool = True) -> str:
+    """Why a server did not start and how to fix it (status bar, details tab): the places
+    :func:`~untitled3000.services.lsp.servers.resolve_command` looked in (the project's own
+    folders only when it is ``trusted``), then ``install`` — the server's own way to install
+    it (``lsp.servers.<name>.install``) — else uv / pipx."""
+    project = (
+        f"the project's virtual environment, {', '.join('/'.join(p) for p in PROJECT_BIN_DIRS)}, "
+        if trusted
+        else ""
+    )
+    how = install or (
+        f"e.g. `uv tool install {exe}` or `pipx install {exe}` (or into the project's .venv)"
+    )
     return (
-        f"{exe} not found (looked in the project's virtual environment, PATH and the editor's "
-        f"own folder) — install it, e.g. `uv tool install {exe}` or `pipx install {exe}` (or "
-        f"into the project's .venv), or set lsp.servers.{name}.command"
+        f"{exe} not found (looked in {project}PATH and the editor's own folder) — install "
+        f"it: {how}, or set lsp.servers.{name}.command"
+    )
+
+
+def untrusted_message(name: str) -> str:
+    """Why a ``trusted_only`` server did not start."""
+    return (
+        f"{name} runs code of the project: not started in a folder that is not trusted "
+        "(Project: Trust This Folder starts it)"
     )
 
 
@@ -148,8 +161,20 @@ class LspManager:
         self._servers: dict[str, Server] = {s.name: Server(s) for s in specs}
         self._docs: dict[str, Doc] = {}
         self._pos = Positions(self._docs, self._loop)
+        self._pulls = DiagnosticPulls(
+            loop=self._loop,
+            docs=self._docs,
+            deliver=self._on_diagnostics,
+            spawn=self._spawn,
+            timeout=lambda: self._timeout,
+            dependents_delay=lambda: self._debounce * 3,
+        )
         self._server_requests = ServerRequests(
-            loop=self._loop, emit=self._emit, doc=self._doc, pos=self._pos
+            loop=self._loop,
+            emit=self._emit,
+            doc=self._doc,
+            pos=self._pos,
+            refresh_diagnostics=self._pulls.refresh,
         )
         self._requests = Requests(
             docs=self._docs,
@@ -425,10 +450,11 @@ class LspManager:
     def _submit[R](self, coro: Coroutine[Any, Any, R]) -> concurrent.futures.Future[R]:
         return self._runtime.submit(coro)
 
-    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
+    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
         task = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     def _emit(self, ev: LspEvent) -> None:
         try:
@@ -478,6 +504,12 @@ class LspManager:
             or not srv.spec.enabled
         ):
             return
+        if srv.spec.trusted_only and not self._trusted:
+            srv.gave_up = True  # _set_trusted starts it again
+            log.info("LSP %s: trusted_only, folder not trusted: not started", srv.name)
+            self._set_state(srv, "stopped", untrusted_message(srv.name))
+            self._emit(ShowMessageEvent(srv.name, 2, untrusted_message(srv.name)))
+            return
         command = effective_command(srv.spec, self.root)
         argv = resolve_command(
             command, self.root, search_path=self._search_path, trusted=self._trusted
@@ -485,7 +517,11 @@ class LspManager:
         if argv is None:
             srv.gave_up = True
             self._set_state(
-                srv, "missing", missing_message(srv.name, srv.spec.command[0], srv.spec.install)
+                srv,
+                "missing",
+                missing_message(
+                    srv.name, srv.spec.command[0], srv.spec.install, trusted=self._trusted
+                ),
             )
             return
         settings = self._settings_for(srv.spec)
@@ -494,6 +530,7 @@ class LspManager:
         )
         srv.client = client
         srv.opened = set()
+        self._pulls.forget(srv)
         self._set_state(srv, "starting", " ".join(argv))
         self._spawn(self._start(srv, client))
 
@@ -541,6 +578,7 @@ class LspManager:
     def _handle_crash(self, srv: Server, message: str) -> None:
         srv.client = None
         srv.opened = set()
+        self._pulls.forget(srv)
         self._clear_diagnostics(srv)
         now = time.monotonic()
         srv.crashes.append(now)
@@ -581,6 +619,7 @@ class LspManager:
             srv.restart_handle = None
         client, srv.client = srv.client, None
         srv.opened = set()
+        self._pulls.forget(srv)
         if client is None:
             return
         try:
@@ -644,6 +683,7 @@ class LspManager:
                 srv.restart_handle.cancel()
             old_client = srv.client
             srv.client, srv.restart_handle, srv.opened = None, None, set()
+            self._pulls.forget(srv)
             self._clear_diagnostics(srv)
             if old_client is not None:
                 self._spawn(old_client.stop())
@@ -723,7 +763,7 @@ class LspManager:
         params: T.DidOpenTextDocumentParams = {"textDocument": item}
         client.notify("textDocument/didOpen", params)
         srv.opened.add(doc.key)
-        self._pull_diagnostics(srv, client, doc)
+        self._pulls.pull(srv, client, doc)
 
     def _change_many(
         self, uri: str, edits: list[tuple[int, int, str, str]], stamp: int | None = None
@@ -788,7 +828,7 @@ class LspManager:
             else:
                 content = [{"text": doc.mirror.text}]
             self._send_change(c, doc, content)
-            self._pull_diagnostics(srv, c, doc)
+            self._pulls.pull(srv, c, doc, edited=True)
 
     @staticmethod
     def _send_change(
@@ -817,7 +857,7 @@ class LspManager:
         for srv, c in self._opened_clients(doc):
             if caps_mod.sync_kind(c.capabilities) != T.TextDocumentSyncKind.None_:
                 self._send_change(c, doc, [{"text": text}])
-                self._pull_diagnostics(srv, c, doc)
+                self._pulls.pull(srv, c, doc, edited=True)
 
     def _save(self, uri: str, text: str | None) -> None:
         doc = self._doc(uri)
@@ -849,7 +889,7 @@ class LspManager:
             srv.opened.discard(doc.key)
             srv.raw_diagnostics.pop(doc.key, None)
             srv.diag_origin.pop(doc.key, None)
-            if srv.pull_result_ids.pop(doc.key, None) is not None:
+            if self._pulls.closed(srv, doc.key):
                 # nobody publishes an empty list for a pulled file: clear it here
                 srv.diag_seq[doc.key] = srv.diag_seq.get(doc.key, 0) + 1
                 self._emit(DiagnosticsEvent(doc.uri, srv.name, None, []))
@@ -936,70 +976,10 @@ class LspManager:
 
         self._spawn(convert_and_emit())
 
-    # == pull diagnostics (``lsp.servers.*.pull_diagnostics``) ===============================
-    def _pull_diagnostics(self, srv: Server, client: LanguageClient, doc: Doc) -> None:
-        """Ask ``client`` for the diagnostics of ``doc`` as it is now (after ``didOpen`` /
-        ``didChange``); the answer goes the way of a published list, tagged with the
-        document version it was asked for. An answer for an older version is dropped: the
-        request for the newer one is already on its way."""
-        if not srv.spec.pull_diagnostics or not client.supports("diagnostics"):
-            return
-        provider = client.capabilities.get("diagnosticProvider")
-        if not provider:
-            return
-        version = doc.version
-        params: dict[str, Any] = {"textDocument": {"uri": doc.uri}}
-        if isinstance(provider, dict) and provider.get("identifier"):
-            params["identifier"] = provider["identifier"]
-        previous = srv.pull_result_ids.get(doc.key)
-        if previous:
-            params["previousResultId"] = previous
-
-        async def pull() -> None:
-            try:
-                report = await client.request("textDocument/diagnostic", params)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # server busy / cancelled / crashed: the next edit asks again
-                log.debug("LSP %s: textDocument/diagnostic failed: %s", srv.name, e)
-                return
-            current = self._docs.get(doc.key)
-            if current is not doc or doc.version != version or srv.client is not client:
-                return
-            if not isinstance(report, dict):
-                return
-            result_id = report.get("resultId")
-            if isinstance(result_id, str):
-                srv.pull_result_ids[doc.key] = result_id
-            else:
-                srv.pull_result_ids[doc.key] = ""
-            if report.get("kind") != "full":
-                return  # "unchanged": what we show is still right
-            items = report.get("items")
-            published: T.PublishDiagnosticsParams = {
-                "uri": doc.uri,
-                "diagnostics": list(items) if isinstance(items, list) else [],
-                "version": version,
-            }
-            self._on_diagnostics(srv, client, published)
-
-        self._spawn(pull())
-
-    def _refresh_pulled(self, srv: Server, client: LanguageClient) -> None:
-        """``workspace/diagnostic/refresh``: ask again for every open document."""
-        for key in list(srv.opened):
-            doc = self._docs.get(key)
-            if doc is not None:
-                srv.pull_result_ids.pop(key, None)
-                self._pull_diagnostics(srv, client, doc)
-
     async def on_request(self, client: LanguageClient, method: str, params: Any) -> Any:
         srv = self._server_of(client)
         if srv is None:
             raise ResponseError(ErrorCode.INTERNAL_ERROR, "server was replaced")
-        if method == "workspace/diagnostic/refresh" and srv.spec.pull_diagnostics:
-            self._refresh_pulled(srv, client)
-            return None
         return await self._server_requests.handle(srv, client, method, params)
 
     def _stale(self, edit: Any) -> str | None:

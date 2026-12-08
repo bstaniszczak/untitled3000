@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import dataclasses
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -815,10 +816,9 @@ def test_pull_diagnostics_after_open_and_each_change(
     assert ev.version == 1
     assert [d["range"]["start"] for d in ev.diagnostics] == [p(*ERR1_UTF8), p(2, 0)]
     init = read_log(tmp_path / "fake.jsonl")[0]["params"]["capabilities"]
-    assert init["textDocument"]["diagnostic"] == {
-        "dynamicRegistration": False,
-        "relatedDocumentSupport": False,
-    }
+    assert init["textDocument"]["diagnostic"]["dynamicRegistration"] is False
+    assert init["textDocument"]["diagnostic"]["relatedDocumentSupport"] is False
+    assert init["textDocument"]["diagnostic"]["tagSupport"] == {"valueSet": [1, 2]}
     assert init["workspace"]["diagnostics"] == {"refreshSupport": True}
     m.change(uri, 2, 0, "error", "fine!")  # the third line's error goes
     ev = wait_diags(recorder, uri, n=1)
@@ -856,3 +856,153 @@ def test_pull_diagnostics_only_for_servers_configured_for_it(
     assert "diagnostic" not in log[0]["params"]["capabilities"]["textDocument"]
     assert not [x for x in log if x.get("method") == "textDocument/diagnostic"]
     assert not [e for e in recorder.of(DiagnosticsEvent) if e.diagnostics]
+
+
+def pulls_of(tmp_path: Path, name: str = "fake") -> list[dict[str, Any]]:
+    return [
+        x
+        for x in read_log(tmp_path / f"{name}.jsonl")
+        if x.get("method") == "textDocument/diagnostic"
+    ]
+
+
+def test_pull_refresh_resync_and_old_answers_are_dropped(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(pull=True, pull_diagnostics=True))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    wait_diags(recorder, uri, n=2)
+    # a refresh asks again from scratch ("full", same list); a flush without an edit is not
+    # a new version: asked with the last resultId, the server answers "unchanged"
+    assert m.execute_command("fake.refresh").result(TIMEOUT) == "ok"
+    wait_until(lambda: len(pulls_of(tmp_path)) == 2, TIMEOUT)
+    events = len(recorder.of(DiagnosticsEvent))
+    m.resync(uri, TEXT)  # same text, version 2 → full again with resultId "2"
+    wait_until(lambda: len(pulls_of(tmp_path)) == 3, TIMEOUT)
+    assert m.execute_command("fake.state").result(TIMEOUT)[uri]["version"] == 2
+    wait_until(lambda: len(recorder.of(DiagnosticsEvent)) > events, TIMEOUT)
+    # many quick edits: one pull per flush, only answers for the current version are shown
+    for _ in range(5):
+        m.change(uri, 0, 0, "", "#")
+    final = TEXT.replace("x = 1", "#####x = 1")
+    wait_until(lambda: server_state(m, uri)["text"] == final, TIMEOUT)
+    version = server_state(m, uri)["version"]
+    ev = recorder.wait(DiagnosticsEvent, lambda e: e.uri == uri and e.version == version, TIMEOUT)
+    assert len(ev.diagnostics) == 2
+    shown = [e.version or 0 for e in recorder.of(DiagnosticsEvent) if e.uri == uri]
+    assert shown == sorted(shown)  # never an older version after a newer one
+
+
+def test_pull_retried_when_the_server_cancels_it(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(pull=True, pull_diagnostics=True, pull_cancel=2))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)  # no edit follows: only the retry brings the list
+    ev = wait_diags(recorder, uri, n=2)
+    assert ev.version == 1
+    assert len(pulls_of(tmp_path)) == 3
+
+
+def test_pull_result_ids_do_not_outlive_the_process(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(pull=True, pull_diagnostics=True))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    wait_diags(recorder, uri, n=2)
+    m.execute_command("fake.crash")
+    recorder.wait(ServerStateEvent, lambda e: e.state == "crashed", TIMEOUT)
+    n_running = len([e for e in recorder.of(ServerStateEvent) if e.state == "running"])
+    recorder.wait(
+        ServerStateEvent,
+        lambda e: (
+            e.state == "running"
+            and len([x for x in recorder.of(ServerStateEvent) if x.state == "running"]) > n_running
+        ),
+        TIMEOUT,
+    )
+    # the new process gets the document again (version 1 → its resultId "1" again): asked
+    # without the old process's id, it answers in full and the list comes back
+    last = recorder.of(DiagnosticsEvent)[-1]
+    if last.diagnostics:
+        assert len(last.diagnostics) == 2
+    else:
+        wait_diags(recorder, uri, n=2)
+    assert "previousResultId" not in pulls_of(tmp_path)[-1]["params"]
+
+
+def test_pull_asks_again_for_dependent_documents(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(pull=True, pull_diagnostics=True, inter_file=True))
+    a, b = doc_uri(tmp_path, "a.py"), doc_uri(tmp_path, "b.py")
+    m.open(a, "python", TEXT)
+    m.open(b, "python", TEXT)
+    wait_diags(recorder, b, n=2)
+    pulls_b = len([x for x in pulls_of(tmp_path) if x["params"]["textDocument"]["uri"] == b])
+    m.change(a, 0, 0, "", "#")  # only a changes; b may depend on it
+    wait_until(
+        lambda: (
+            len([x for x in pulls_of(tmp_path) if x["params"]["textDocument"]["uri"] == b])
+            > pulls_b
+        ),
+        TIMEOUT,
+    )
+    # b itself did not change: asked with its resultId, the server answers "unchanged" and
+    # the list shown for b stays as it is
+    last_b = [x for x in pulls_of(tmp_path) if x["params"]["textDocument"]["uri"] == b][-1]
+    assert last_b["params"]["previousResultId"] == "1"
+    events_b = len([e for e in recorder.of(DiagnosticsEvent) if e.uri == b])
+    wait_until(lambda: server_state(m, b)["pulls"] > pulls_b, TIMEOUT)
+    time.sleep(0.3)
+    assert len([e for e in recorder.of(DiagnosticsEvent) if e.uri == b]) == events_b
+
+
+def test_trusted_only_server_waits_for_trust(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    spec = dataclasses.replace(fake_spec(), trusted_only=True)
+    m = make_manager(spec, trusted=False)
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    ev = recorder.wait(ServerStateEvent, lambda e: e.state == "stopped", TIMEOUT)
+    assert "not trusted" in ev.message
+    msg = recorder.wait(ShowMessageEvent, timeout=TIMEOUT)
+    assert "runs code of the project" in msg.message
+    m.open(doc_uri(tmp_path, "b.py"), "python", TEXT)  # asked once, not for every file
+    time.sleep(0.2)
+    assert len(recorder.of(ShowMessageEvent)) == 1
+    m.set_trusted(True)
+    recorder.wait(ServerStateEvent, lambda e: e.state == "running", TIMEOUT)
+    wait_diags(recorder, uri, n=2)
+
+
+def test_diagnostic_refresh_is_answered_for_a_server_that_publishes(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec())
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    wait_diags(recorder, uri, n=2)
+    assert m.execute_command("fake.refresh").result(TIMEOUT) == "ok"  # answered null
+    assert pulls_of(tmp_path) == []

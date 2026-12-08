@@ -30,6 +30,9 @@ minor versions may still change settings, commands and the plugin API.
     `vendor/bin` too (after its `.venv`), so a project's own TypeScript or phpactor wins.
   - A new `lsp.servers.<name>.install` setting: the command shown when the server is not
     found (`npm install -g intelephense` …, instead of `uv tool install`).
+  - A new `lsp.servers.<name>.trusted_only` setting: a server that runs code of the project
+    (phpactor, typescript-language-server) is started only in a trusted folder. twiggy runs
+    `bin/console` only in a trusted folder.
   - **Pull diagnostics**: `lsp.servers.<name>.pull_diagnostics` makes the editor ask the
     server for a file's problems (`textDocument/diagnostic`) after it opens and after each
     pause in typing, for servers that do not publish them (TypeScript 7).

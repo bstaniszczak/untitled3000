@@ -85,7 +85,9 @@ use it instead, turn one off and the other on:
 }
 ```
 
-Phpactor loads the project's Composer autoloader, so it runs code of the project.
+Phpactor loads the project's Composer autoloader, so it runs code of the project: it is
+started only in a [trusted folder](settings.md#trusted-folders) (`"trusted_only": true`;
+elsewhere the status message says why it did not start).
 
 ### Twig
 
@@ -106,7 +108,8 @@ problems only when asked, so the editor asks after each pause in typing
 project uses its own TypeScript version.
 
 A project still on **TypeScript 6 or older** (whose `tsc` has no `--lsp`; the status bar then
-says `typescript crashed`) uses `typescript-language-server` instead:
+says `typescript crashed`) uses `typescript-language-server` instead. It runs the project's
+own tsserver, so like phpactor it starts only in a trusted folder:
 
 ```jsonc
 "lsp": {

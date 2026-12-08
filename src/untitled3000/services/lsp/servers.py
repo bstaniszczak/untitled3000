@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from untitled3000.core import bundled, cpp, programs, toolchain
+from untitled3000.core.syntax import get_syntax
 from untitled3000.services.lsp.capabilities import FEATURES
 
 log = logging.getLogger(__name__)
@@ -83,6 +84,9 @@ class ServerSpec:
     # ask for diagnostics (``textDocument/diagnostic``) instead of waiting for them to be
     # published: for servers that only answer requests (TypeScript 7)
     pull_diagnostics: bool = False
+    # the server runs code of the project (phpactor loads its Composer autoloader,
+    # typescript-language-server its tsserver): never started in a folder that is not trusted
+    trusted_only: bool = False
 
     __hash__ = None  # type: ignore[assignment]  # mappings inside: compare, never hash
 
@@ -98,6 +102,7 @@ class ServerSpec:
             and dict(self.env) == dict(other.env)
             and self.enabled == other.enabled
             and self.pull_diagnostics == other.pull_diagnostics
+            and self.trusted_only == other.trusted_only
         )
 
 
@@ -218,6 +223,13 @@ def is_clangd(spec: ServerSpec) -> bool:
     return bool(spec.command) and Path(spec.command[0]).stem.lower().startswith("clangd")
 
 
+def is_twiggy(spec: ServerSpec) -> bool:
+    """The spec runs twiggy, the Twig language server (``twiggy-language-server``, a full
+    path, ``twiggy-language-server.cmd`` …) — by its program, which only a trusted folder can
+    change, not by its languages."""
+    return bool(spec.command) and Path(spec.command[0]).stem.lower().startswith("twiggy")
+
+
 def _has_flag(argv: Sequence[str], flag: str) -> bool:
     return any(a == flag or a.startswith(flag + "=") for a in argv)
 
@@ -293,25 +305,13 @@ def effective_command(spec: ServerSpec, root: Path) -> tuple[str, ...]:
 
 
 # == language ids on the wire ===================================================================
-# one syntax of ours, several LSP language ids: by the file's extension
-_WIRE_BY_EXTENSION = {
-    ("cpp", ".c"): "c",
-    ("javascript", ".jsx"): "javascriptreact",
-    ("typescript", ".tsx"): "typescriptreact",
-    ("json", ".jsonc"): "jsonc",
-}
-
-
 def wire_language_id(language_id: str, uri: str) -> str:
-    """The ``languageId`` sent in ``didOpen``: our syntax id, except where one syntax of
-    ours is several LSP languages: ``c`` for ``.c`` files (the one C/C++ syntax ``cpp``),
-    ``javascriptreact`` / ``typescriptreact`` for ``.jsx`` / ``.tsx``, ``jsonc`` for
-    ``.jsonc`` (JSON with comments)."""
-    lower = uri.lower()
-    dot = lower.rfind(".")
-    if dot > lower.rfind("/"):
-        return _WIRE_BY_EXTENSION.get((language_id, lower[dot:]), language_id)
-    return language_id
+    """The ``languageId`` sent in ``didOpen``: our syntax id, except where one syntax of ours
+    is several LSP languages, by the file's extension (``SyntaxDef.lsp_ids``: ``c`` for
+    ``.c`` files of the one C/C++ syntax, ``javascriptreact`` / ``typescriptreact`` for
+    ``.jsx`` / ``.tsx``, ``jsonc`` for ``.jsonc``)."""
+    sdef = get_syntax(language_id)
+    return sdef.lsp_language_id(uri) if sdef.id == language_id else language_id
 
 
 def fallback_python(
@@ -346,7 +346,8 @@ def effective_settings(
     trusted: bool = False,
 ) -> dict[str, Any]:
     """Spec settings plus ``python.pythonPath`` for Python servers (see module doc) and
-    ``twiggy.framework: "ignore"`` for Twig servers in a folder that is not trusted, then the
+    ``twiggy.framework: "ignore"`` for twiggy (:func:`is_twiggy`) in a folder that is not
+    trusted, then the
     ``overlays`` (settings the editor adds for this project, e.g. the container packages of
     Docker support) merged in with :func:`merge_overlay`."""
     settings: dict[str, Any] = _deep_copy(spec.settings)
@@ -359,7 +360,7 @@ def effective_settings(
                     section = {}
                     settings["python"] = section
                 section["pythonPath"] = str(py)
-    if "twig" in spec.languages and not trusted:
+    if not trusted and is_twiggy(spec):
         # twiggy runs the project's bin/console (PHP code of the project) to learn its routes
         # and Twig functions: not in a folder that is not trusted
         section = settings.get("twiggy")
@@ -471,6 +472,7 @@ def specs_from_settings(
                 enabled=bool(raw.get("enabled", True)),
                 install=str(raw.get("install") or ""),
                 pull_diagnostics=bool(raw.get("pull_diagnostics", False)),
+                trusted_only=bool(raw.get("trusted_only", False)),
             )
         )
     if clangd is not None:
