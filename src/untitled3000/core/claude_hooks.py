@@ -139,11 +139,15 @@ def has_settings_flag(args: Sequence[str]) -> bool:
 
 
 def hook_argv(args: Sequence[str], host: str, port: int) -> list[str]:
-    """``args`` (a Claude Code profile's arguments) with our ``--settings`` in front —
-    unchanged when they have their own (:func:`has_settings_flag`)."""
+    """``args`` (a Claude Code profile's arguments) followed by our ``--settings`` —
+    unchanged when they have their own (:func:`has_settings_flag`).
+
+    After them, not in front: a profile may start Claude Code through a launcher that takes
+    the program as its first argument (``npx @anthropic-ai/claude-code``); the flag must
+    reach Claude Code, not the launcher."""
     if has_settings_flag(args):
         return list(args)
-    return [SETTINGS_FLAG, hooks_settings_json(host, port), *args]
+    return [*args, SETTINGS_FLAG, hooks_settings_json(host, port)]
 
 
 def _text(d: Mapping[str, Any], key: str, *, required: bool = False) -> str:

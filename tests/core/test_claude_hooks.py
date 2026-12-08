@@ -84,8 +84,11 @@ def test_own_settings_flag_keeps_the_arguments() -> None:
     assert not has_settings_flag(["--setting-sources", "user", "settings"])
     assert hook_argv(["--settings", "mine.json"], "127.0.0.1", 1) == ["--settings", "mine.json"]
     argv = hook_argv(["--resume"], "127.0.0.1", 9)
-    assert argv[0] == "--settings" and argv[2:] == ["--resume"]
-    assert json.loads(argv[1]) == hooks_settings("127.0.0.1", 9)
+    assert argv[:2] == ["--resume", "--settings"] and len(argv) == 3
+    assert json.loads(argv[2]) == hooks_settings("127.0.0.1", 9)
+    # after a launcher's own arguments: the flag is Claude Code's, not the launcher's
+    argv = hook_argv(["@anthropic-ai/claude-code"], "127.0.0.1", 9)
+    assert argv[:2] == ["@anthropic-ai/claude-code", "--settings"]
 
 
 PROMPT_BODY = {
@@ -268,10 +271,10 @@ def test_wsl_claude_gets_the_settings_flag_and_the_token_only_in_wslenv() -> Non
         assert argv[i + 1 :] == (
             "u3k",
             "claude",
-            "--settings",
-            hooks_settings_json("172.29.128.1", 4712),
             "--model",
             "opus",
+            "--settings",
+            hooks_settings_json("172.29.128.1", 4712),
         )
         assert "hook-secret" not in " ".join(argv)  # never on a command line
         assert plan.spec.env[HOOK_TOKEN_ENV] == "hook-secret"
@@ -288,12 +291,28 @@ def test_windows_claude_gets_the_settings_flag_and_the_token_in_its_environment(
     plan = _plan(CLAUDE, root, target, program=r"C:\u\claude.exe")
     assert plan.spec.argv == (
         r"C:\u\claude.exe",
-        "--settings",
-        hooks_settings_json("127.0.0.1", 4800),
         "--model",
         "opus",
+        "--settings",
+        hooks_settings_json("127.0.0.1", 4800),
     )
     assert plan.spec.env[HOOK_TOKEN_ENV] == "tok"
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows paths")
+def test_a_profile_that_starts_claude_through_a_launcher_keeps_its_arguments_first() -> None:
+    root = r"C:\Work\proj"
+    npx = Profile("npx", "Claude (npx)", "claude", ("npx",), args=("@anthropic-ai/claude-code",))
+    target = _plan(npx, root, program=r"C:\n\npx.cmd").target.with_bridge(
+        BridgeEndpoint(4711, "ws", hooks_port=4800, hooks_token="tok"), None
+    )
+    plan = _plan(npx, root, target, program=r"C:\n\npx.cmd")
+    assert plan.spec.argv == (
+        r"C:\n\npx.cmd",
+        "@anthropic-ai/claude-code",
+        "--settings",
+        hooks_settings_json("127.0.0.1", 4800),
+    )
 
 
 @pytest.mark.skipif(not IS_WINDOWS, reason="Windows paths")

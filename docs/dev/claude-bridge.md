@@ -86,8 +86,12 @@ subagent handing back, a finished background task), `Stop` (a turn ended) and `P
 `services/claude_bridge/hook_server.py`.
 
 - **Only the session the editor starts.** `plan_launch` → `claude_hook_args` puts
-  `--settings <inline JSON>` in front of a Claude Code profile's arguments when the target's
-  `BridgeEndpoint.hooks_port` is set. Nothing is written to any `.claude/settings*.json`. The
+  `--settings <inline JSON>` after a Claude Code profile's arguments when the target's
+  `BridgeEndpoint.hooks_port` is set (after, not in front: a profile that starts Claude Code
+  through a launcher — `command: ["npx"]`, `args: ["@anthropic-ai/claude-code"]` — must get
+  the flag behind the launcher's own arguments; a real Claude Code was run only with the
+  flag first, and the two orders are the same for a command line of options).
+  Nothing is written to any `.claude/settings*.json`. The
   JSON (one ASCII line) is `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "http", "url":
   "http://HOST:PORT/prompt", "timeout": 20, "headers": {"Authorization": "Bearer
   $U3K_HOOK_TOKEN"}, "allowedEnvVars": ["U3K_HOOK_TOKEN"]}]}], "Stop": [… /stop …],

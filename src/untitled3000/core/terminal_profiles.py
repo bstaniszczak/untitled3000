@@ -493,7 +493,7 @@ _own_settings_logged: set[str] = set()
 
 def claude_hook_args(profile: Profile, target: ClaudeTarget) -> tuple[list[str], dict[str, str]]:
     """The profile's arguments and the secret variables of the launch: for a Claude Code
-    profile whose bridge endpoint has a hook listener, our ``--settings`` in front
+    profile whose bridge endpoint has a hook listener, our ``--settings`` after them
     (:func:`~untitled3000.core.claude_hooks.hook_argv`) and the listener's token in
     ``U3K_HOOK_TOKEN``. A profile passing its own ``--settings`` keeps it, without ours
     (logged once per profile)."""
