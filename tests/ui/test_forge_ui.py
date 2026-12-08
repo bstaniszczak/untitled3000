@@ -271,6 +271,13 @@ def start(
     return fs
 
 
+def list_texts(pane: Any) -> list[str]:
+    """The pane's rows once none of them shows the loading spinner in place of its
+    symbol (the current change request loads its details as soon as the list is there)."""
+    pump(lambda: not pane._spin_rows, timeout=TIMEOUT)
+    return pane.list_texts()
+
+
 def loaded(frame: Any, r: Repo, **kw: Any) -> Any:
     fs = start(frame, r, **kw)
     assert fs.ok, fs.problem
@@ -663,7 +670,7 @@ def test_pane_lists_filters_and_details(
     u3k.run_command("forge.toggle_pane")
     pane = u3k.review_pane
     assert pump(lambda: pane.built and pane.rows, timeout=TIMEOUT)
-    texts = pane.list_texts()
+    texts = list_texts(pane)
     assert texts[0].startswith("● #7 ") and texts[1].startswith("#8 Another one")
     assert u3k.panes.pane("review").caption == "Pull Requests"
     assert "GitHub · acme/widgets" in pane.header_text()
@@ -962,7 +969,7 @@ def test_review_inbox_github_counter_pane_and_quick_panel(
     u3k.run_command("forge.toggle_pane")
     pane = u3k.review_pane
     assert pump(lambda: pane.built and pane.list_loaded and pane.rows, timeout=TIMEOUT)
-    texts = pane.list_texts()
+    texts = list_texts(pane)
     assert texts[0].startswith("● #7 ") and texts[1].startswith("◆ #8 Another one")
     assert pane.waiting == {8}
     assert pane.list.GetItemFont(1).GetWeight() == pane.list.GetFont().Bold().GetWeight()
@@ -1092,7 +1099,7 @@ def test_pane_filters_waiting_assigned_cache_and_stale_answers(u3k, tmp_path: Pa
     assert pump(lambda: [c.number for c in pane.rows] == [11], timeout=TIMEOUT)
     assert len(list_calls(fake)) == n + 1
     assert "scope=assigned_to_me" in list_calls(fake)[-1]["endpoint"]
-    texts = pane.list_texts()
+    texts = list_texts(pane)
     assert texts[0].startswith("● !3 ") and texts[1].startswith("!11 Assigned one")
     assert not any("!5" in t for t in texts)
     assert pane.note_text() == ""

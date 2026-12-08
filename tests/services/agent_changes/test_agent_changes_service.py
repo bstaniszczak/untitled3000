@@ -1100,6 +1100,8 @@ def test_a_case_variant_in_git_counts_only_on_a_case_insensitive_fs(
     async def go() -> None:
         cp = await e.svc.new_checkpoint(proj)
         write(proj / "Foo.txt", "F2\n")
+        if not (proj / "foo.txt").exists():  # a case-sensitive file system: a file of its own
+            write(proj / "foo.txt", "F2\n")
         e.svc.note_changed(proj, proj / "foo.txt")
         change = by_path(await e.svc.changes(cp))["foo.txt"]
         assert change.pre_image.kind == "git_blob"

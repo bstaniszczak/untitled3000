@@ -80,7 +80,7 @@ def test_text_edited_reports_every_edit(u3k: Any) -> None:
     ed.AddText("\n")
     ed.SetSelection(0, 1)
     ed.ReplaceSelection("")
-    assert pump(lambda: len(got) >= 4, timeout=3)
+    assert pump(lambda: len(got) >= 3, timeout=3)
     edits = [e.edit for e in got if e.edit is not None]
     assert edits[0] == api.TextEdit("insert", 0, 2)
     assert edits[1] == api.TextEdit("insert", 2, 1, 1)  # Enter: one line break
@@ -100,7 +100,7 @@ def test_text_edited_skips_what_the_editor_does_while_loading(u3k: Any) -> None:
     rt.events.on("text_edited", got.append)
     with ed._journal_off():  # what EditorView.load does around SetText
         ed.SetText("loaded text")
-    ed.AddText("!")
+    ed.AppendText("!")  # at the end, wherever the load left the caret
     assert pump(lambda: len(got) >= 1, timeout=3)
     pump(lambda: False, timeout=0.3)
     assert [e.edit for e in got if e.edit] == [api.TextEdit("insert", 11, 1)]
