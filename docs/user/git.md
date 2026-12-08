@@ -108,8 +108,21 @@ review bar and *Viewed* — see [Code review → Comments in the diff](code-revi
 | **Ctrl+K, Ctrl+Shift+S** or `u` | unstage them (a staged diff) |
 | **Ctrl+K, Ctrl+Z** or `x` | discard them (asks first) |
 | **F12** or **Enter** | open the file in the editor at the cursor line |
-| **Escape** | clear the selection |
+| **Ctrl+F** | find in the diff: a find bar at the top right (see below) |
+| **F3** / **Shift+F3** | next / previous match |
+| **Escape** | close the find bar, else clear the selection |
 | **Ctrl+C** | copy the selected text, else the selected lines (without line numbers) |
+
+**Find in the diff**: **Ctrl+F** (*Find: Find…*) opens a find bar inside the diff (a selected
+word becomes the query). It searches the text of both sides, also the lines that are not on
+screen, as plain text (no regex, no replace). The bar shows *3 / 17*; **Enter** / **Shift+Enter**
+(or **F3** / **Shift+F3**, the arrows) go to the next / previous match, the **Aa** button
+makes it case-sensitive, **Escape** closes the bar and gives the focus back to the diff. All
+matches are highlighted, the current one stronger, in the split and the unified layout; the
+cursor line follows the current match. The query stays when the diff refreshes. Lines that
+are not loaded (the *… lines not loaded …* rows of a pull / merge request diff that shows
+only the changed parts) are not searched: load them first. A diff shown as text (see below)
+is an ordinary editor tab with the usual find panel.
 
 Every other editor shortcut (Ctrl+Shift+P, Ctrl+Tab, Ctrl+W …) works in the diff too.
 
@@ -197,7 +210,9 @@ the file share:
   a login shell, so an ssh-agent started from `~/.bashrc` is not seen.
 - Cancelling a fetch / pull / push (or a timeout) stops git inside the distribution too.
 - If git is not installed in the distribution (or `wsl.exe` fails), the editor says so once
-  and uses Git for Windows over `\\wsl.localhost` instead (slower).
+  and uses Git for Windows over `\\wsl.localhost` instead (slower). When WSL itself stopped
+  answering (for example after the computer slept), the distribution's git is tried again
+  after a minute.
 
 `git.wsl_mode`: `"inside"` (default) or `"windows"` (always Git for Windows; then
 `git.trust_wsl_repositories` keeps it from refusing those repositories as "dubious

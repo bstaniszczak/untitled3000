@@ -191,6 +191,19 @@ def right_alt_down() -> bool:
     return False
 
 
+def prefers_reduced_motion() -> bool | None:
+    """Did the user ask the OS for less motion? True / False on Windows (*Animation effects*
+    in the accessibility settings); None = unknown. macOS (``NSWorkspace
+    accessibilityDisplayShouldReduceMotion``) and Linux (the desktop's ``enable-animations``
+    setting) are not queried yet, so callers treat None as "no preference"."""
+    if IS_WINDOWS:
+        from untitled3000.platform import windows
+
+        animations = windows.client_area_animation()
+        return None if animations is None else not animations
+    return None
+
+
 def drive_type(path: str) -> DriveType:
     r"""Kind of storage behind ``path`` (on Windows a drive root like ``C:\`` works best).
 

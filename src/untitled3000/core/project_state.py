@@ -6,6 +6,7 @@ What lives there (ARCHITECTURE §7, docs/dev/sessions.md)::
     .untitled/local/session.json               the project's session (layout, tabs, carets ...)
     .untitled/local/plugin-storage/<p>.json    plugins' per-project storage (trusted folders)
     .untitled/local/history/                   local history of the project's files
+    .untitled/local/agent-changes/             checkpoints of the agent changes review
 
 Hot-exit buffers (``<data>/sessions/<key>/buffers/``), the no-project session, the global
 default layout and the trusted-folders list stay in the user data folder.
@@ -55,6 +56,7 @@ from untitled3000.core.paths import (
     classify_path,
     is_broad_folder,
     is_inside,
+    is_unc_path,
     is_wsl_path,
     normalize_path,
     path_key,
@@ -79,6 +81,7 @@ PLUGIN_STORAGE_DIR = "plugin-storage"
 HISTORY_DIR = "history"  # local history (services/local_history)
 #: the files SQLite uses for the history index (none may be a link / junction)
 HISTORY_DB_FILES = ("index.db", "index.db-wal", "index.db-shm", "index.db-journal")
+AGENT_CHANGES_DIR = "agent-changes"  # agent changes review checkpoints (services/agent_changes)
 KEY_FILE = "project-state.key"
 SIGNATURE_KEY = "signature"
 BUFFERS_KEY = "buffers_key"
@@ -325,6 +328,7 @@ class LocalState:
         self._path_class = path_class
         self._is_redirected = is_redirected
         self._failed: dict[str, str] = {}  # path key of a root -> why its folder failed
+        self._unreadable: set[str] = set()  # roots whose folder failed to be read
         self._redirect_logged: set[str] = set()
         self._lock = threading.Lock()
 
@@ -382,12 +386,15 @@ class LocalState:
             return None
         return local_dir(root) / PLUGIN_STORAGE_DIR / name
 
-    def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
-        """``.untitled/local/history/`` of ``root``, the home of its local history; None: the
-        user data folder (no project, not eligible, a link or junction on the way). For
-        ``writing`` also None once a write into the project failed (:meth:`failed`);
-        reading still looks there, so versions recorded before the failure stay visible.
-        A few ``lstat`` calls (blocking)."""
+    def store_dir(
+        self, root: Path | None, sub: str, *, writing: bool, files: tuple[str, ...] = ()
+    ) -> Path | None:
+        """``.untitled/local/<sub>/`` of ``root``, the home of a store kept in the project
+        (local history, the agent changes review); None: the user data folder (no project,
+        not eligible, a link or junction on the way — ``.untitled``, ``local``, ``<sub>``
+        or one of ``files`` in it). For ``writing`` also None once a write into the
+        project failed (:meth:`failed`); reading still looks there, so what was recorded
+        before the failure stays visible. A few ``lstat`` calls (blocking)."""
         if root is None:
             return None
         if writing:
@@ -395,22 +402,46 @@ class LocalState:
                 return None
         elif not eligible(root, path_class=self._path_class):
             return None
+        if files:
+            if any(self.redirected(root, sub, file=f) for f in files):
+                return None
+        elif self.redirected(root, sub):
+            return None
+        return local_dir(root) / sub
+
+    def unreadable(self, root: Path) -> bool:
+        """Reading ``root``'s folder failed in this process (:meth:`failed` with
+        ``reading=True``): it is not read again."""
+        with self._lock:
+            return path_key(root) in self._unreadable
+
+    def history_dir(self, root: Path | None, *, writing: bool) -> Path | None:
+        """``.untitled/local/history/`` of ``root``, the home of its local history
+        (:meth:`store_dir`). None, for reading too, when ``root`` is a network path (UNC,
+        WSL: SQLite cannot lock files there, every call would wait for the busy timeout;
+        a file left there is never opened) or when the project's store already could not
+        be read in this run (a mapped network drive or anything else the path
+        does not show): its versions are in the user data folder."""
+        if root is None or is_unc_path(root) or self.unreadable(root):
+            return None
         # SQLite opens (and writes) the journal files next to the database too: a link
         # there would let it write outside the store
-        if any(self.redirected(root, HISTORY_DIR, file=f) for f in HISTORY_DB_FILES):
-            return None
-        return local_dir(root) / HISTORY_DIR
+        return self.store_dir(root, HISTORY_DIR, writing=writing, files=HISTORY_DB_FILES)
 
     def ensure(self, root: Path, *sub: str) -> None:
         """Before a write into ``root``'s local folder (``sub``: folders below it); a link
         or junction on the way raises (blocking; ``OSError``)."""
         ensure_local_dir(root, *sub, is_redirected=self._is_redirected)
 
-    def failed(self, root: Path, error: BaseException) -> None:
+    def failed(self, root: Path, error: BaseException, *, reading: bool = False) -> None:
         """A write into ``root``'s folder failed: its state goes to the user data folder for
-        the rest of this run (said once in the log, not in a dialog)."""
+        the rest of this run (said once in the log, not in a dialog). ``reading``: the
+        folder could not be read either (a store that is locked, e.g. on a network drive):
+        :meth:`history_dir` then answers None for reading too."""
         key = path_key(root)
         with self._lock:
+            if reading:
+                self._unreadable.add(key)
             if key in self._failed:
                 return
             self._failed[key] = str(error)

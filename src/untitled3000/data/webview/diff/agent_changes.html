@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!--
+  The Agent changes pane (docs/dev/agent-changes.md, "The UI"): the files changed since a
+  checkpoint as a table. Served by ui.webview.page.WebPage from the diff view's folder (it
+  reuses diff.css and the Edit Preview pane's layout, edit_preview.css), which injects the
+  CSP (no network, no inline scripts, no eval) and the u3k.js bridge at the top of <head>.
+-->
+<meta name="color-scheme" content="dark light">
+<title>Agent changes</title>
+<link rel="stylesheet" href="diff.css">
+<link rel="stylesheet" href="edit_preview.css">
+<link rel="stylesheet" href="agent_changes.css">
+</head>
+<body>
+<header id="bar">
+  <label for="cp" class="muted">Since</label>
+  <select id="cp" title="The checkpoint the list starts from (newest first)"></select>
+  <span id="summary" class="muted"></span>
+</header>
+<div id="notes" class="notice-bar" hidden></div>
+<div id="list" tabindex="0"></div>
+<footer id="foot">
+  <button type="button" data-action="accept_file" title="The selected file leaves the review; the file stays as it is">Accept file</button>
+  <button type="button" data-action="revert_file" title="Put the selected file back the way it was at the checkpoint">Revert file</button>
+  <button type="button" data-action="accept_all">Accept all</button>
+  <button type="button" data-action="revert_all">Revert all</button>
+  <span class="grow"></span>
+  <span id="busy" class="muted"></span>
+  <button type="button" data-action="new_checkpoint" title="Start a new review from the files as they are now">New checkpoint</button>
+  <button type="button" data-action="refresh">Refresh</button>
+</footer>
+<script src="agent_changes.js"></script>
+</body>
+</html>

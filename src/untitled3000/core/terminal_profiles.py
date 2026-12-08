@@ -34,6 +34,7 @@ Windows, ``shell`` elsewhere. Claude Code commands use :func:`claude_profile_id`
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -41,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from untitled3000.core.claude_hooks import HOOK_TOKEN_ENV, has_settings_flag, hook_argv
 from untitled3000.core.claude_target import ClaudeTarget, LaunchSpec, launch_spec, make_target
 from untitled3000.core.paths import wsl_parts
 from untitled3000.platform import IS_MACOS, IS_WINDOWS
@@ -62,6 +64,7 @@ SHELL_FALLBACK = (
     "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi",
 )
 PLATFORMS = ("windows", "linux", "macos")
+log = logging.getLogger(__name__)
 _ID = re.compile(r"^[a-z0-9_]+$")
 
 #: Environment variables a terminal never inherits from the editor: ours, and those that
@@ -463,6 +466,7 @@ def plan_launch(
         return LaunchPlan(profile, target, spec)
     candidates = program_candidates(profile, base_env)
     exe = program or (candidates[0] if candidates else None)
+    args, secret = claude_hook_args(profile, target)
     if target.kind == "wsl":
         if profile.kind == "wsl" and not profile.args:
             argv: list[str] | None = None  # the distribution's login shell
@@ -471,15 +475,43 @@ def plan_launch(
         else:
             if exe is None:
                 raise ValueError(f"profile {profile.id!r} has no command")
-            argv = [exe, *profile.args]
-        spec = launch_spec(target, argv, base_env=env, env=profile.env, env_via=env_via)
+            argv = [exe, *args]
+        spec = launch_spec(
+            target, argv, base_env=env, env=profile.env, env_via=env_via, secret_env=secret
+        )
         return LaunchPlan(profile, target, spec)
     if exe is None:
         exe = "wsl.exe" if profile.kind == "wsl" else None
     if exe is None:
         raise ValueError(f"profile {profile.id!r} has no command")
-    spec = launch_spec(target, [exe, *profile.args], base_env=env, env=profile.env)
+    spec = launch_spec(target, [exe, *args], base_env=env, env=profile.env, secret_env=secret)
     return LaunchPlan(profile, target, spec)
+
+
+_own_settings_logged: set[str] = set()
+
+
+def claude_hook_args(profile: Profile, target: ClaudeTarget) -> tuple[list[str], dict[str, str]]:
+    """The profile's arguments and the secret variables of the launch: for a Claude Code
+    profile whose bridge endpoint has a hook listener, our ``--settings`` after them
+    (:func:`~untitled3000.core.claude_hooks.hook_argv`) and the listener's token in
+    ``U3K_HOOK_TOKEN``. A profile passing its own ``--settings`` keeps it, without ours
+    (logged once per profile)."""
+    args = list(profile.args)
+    ep = target.bridge
+    if profile.kind != "claude" or ep is None or not ep.hooks_port:
+        return args, {}
+    if has_settings_flag(args):
+        if profile.id not in _own_settings_logged:
+            _own_settings_logged.add(profile.id)
+            log.info(
+                "terminal profile %r passes its own --settings: no Claude Code hooks for the "
+                "agent changes review (checkpoints only for prompts the editor sends)",
+                profile.id,
+            )
+        return args, {}
+    argv = hook_argv(args, ep.connect_host, ep.hooks_port, target.terminal_id)
+    return argv, {HOOK_TOKEN_ENV: ep.hooks_token}
 
 
 def plan_target(

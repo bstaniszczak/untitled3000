@@ -1,8 +1,8 @@
 """The plugins' events (``ctx.events.on``) on the host's side (``host.event_hub``): the
 handlers by event name, the editor's bus events turned into plugin events (opened / saved /
-closed / activated files, changed settings), ``text_changed`` / ``caret_moved`` from
-``ui/plugins/view_events.py``, ``trust_changed`` (API 1.4.0) — and the activation of
-``on_syntax:<name>`` plugins when a file of that syntax is opened or activated."""
+closed / activated files, changed settings), ``text_changed`` / ``caret_moved`` /
+``text_edited`` from ``ui/plugins/view_events.py``, ``trust_changed`` (API 1.4.0) — and the
+activation of ``on_syntax:<name>`` plugins when a file of that syntax is opened or activated."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from untitled3000.core.events import (
     BufferSaved,
     SettingsChanged,
 )
+from untitled3000.ui.plugins.view_events import VIEW_EVENTS
 
 if TYPE_CHECKING:
     from untitled3000 import api
@@ -49,10 +50,10 @@ class PluginEvents:
     ) -> Disposable:
         entry = (rt, handler)
         self._handlers.setdefault(name, []).append(entry)
-        # text_changed / caret_moved: the editors are hooked only while someone listens
+        # the view events: the editors are hooked only while someone listens
         listening = (
             self.host.ui.view_events.listen(name)  # type: ignore[arg-type]
-            if name in ("text_changed", "caret_moved")
+            if name in VIEW_EVENTS
             else None
         )
 
@@ -72,6 +73,7 @@ class PluginEvents:
         path: Path | None = None,
         keys: frozenset[str] = frozenset(),
         pos: int | None = None,
+        edit: api.TextEdit | None = None,
     ) -> None:
         handlers = list(self._handlers.get(name, []))
         if not handlers:
@@ -80,7 +82,7 @@ class PluginEvents:
 
         for rt, handler in handlers:
             view = rt.view(ed) if ed is not None and ed else None
-            rt.guard(f"{name} handler", handler, Event(name, view, path, keys, pos))
+            rt.guard(f"{name} handler", handler, Event(name, view, path, keys, pos, edit))
 
     def emit_view_event(self, name: str, ed: EditorView) -> None:
         """``text_changed`` / ``caret_moved`` of ``ed`` (from ``ui/plugins/view_events.py``,
@@ -93,6 +95,11 @@ class PluginEvents:
 
             pos = to_char(ed, ed.GetCurrentPos())
         self.emit(name, ed, ed.buffer.path, pos=pos)
+
+    def emit_edit_event(self, ed: EditorView, edit: api.TextEdit) -> None:
+        """``text_edited`` of ``ed`` (from ``ui/plugins/view_events.py``, one per edit)."""
+        if ed and self._handlers.get("text_edited"):
+            self.emit("text_edited", ed, ed.buffer.path, edit=edit)
 
     def emit_trust_changed(self) -> None:
         """The ``trust_changed`` event (API 1.4.0): a folder was trusted / untrusted."""

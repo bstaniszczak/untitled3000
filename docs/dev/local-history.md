@@ -30,7 +30,18 @@ network shares, drive roots, the home folder, read-only folders). Before a write
 project store cannot be written (`OSError` from `ensure`, or the store's `write_error` after
 a failed `snapshot`: unwritable folder, newer schema, oversized
 index) `LocalState.failed(root)` logs once and *that* snapshot and every later one of the
-project go to the data folder. **The on-disk format is the same in both places** (no
+project go to the data folder. **Network roots** (`paths.is_unc_path` on the root string:
+`\\server\share`, `\\wsl.localhost\...`, `\\wsl$\...`, `\\?\UNC\...`; pure, no file system
+access) never get a project store: `LocalState.history_dir` returns None for reading and
+writing, so nothing is opened, created or waited for (SQLite cannot lock files on SMB / 9P
+shares: every call ended in `database is locked` after the 5 s busy timeout, leaving a
+0-byte `index.db`); an `index.db` already there is never opened or deleted. This is the
+history only: the agent-changes checkpoints (JSON files, `store_dir`) still live in WSL
+projects. A **read** that fails with an SQLite `OperationalError` (not a corrupt index,
+which has its own flow) reaches `LocalState.failed(root, error, reading=True)` through
+`ProjectStore(on_read_error=...)`, and `history_dir` returns None for a root that failed in
+this run, reading included: a mapped network drive costs one timeout per run, not one per
+list. **The on-disk format is the same in both places** (no
 migration, no format change): the project store only has another folder and another store id
 (`<project-id>-p`, so ids of the two places never clash: `LOCAL_SUFFIX`).
 
@@ -39,8 +50,9 @@ that has an index for the file's project (the project's first, the data folder's
 has an `index.db`) and merges: `history_policy.merge_newest_first` sorts by time, newest
 first, and drops an entry of a later place with the same `(time_ms, blob)` as one of an
 earlier place (the same version recorded twice). The project's place is read even after a
-write failure (versions recorded before stay visible) but not when it is a link / junction
-or the project is not eligible; reading never creates a folder. A snapshot id of the project
+write failure that left the store working (e.g. a full disk: versions recorded before stay
+visible) but not after a failure that made it unreadable (`database is locked`, see above),
+a network root, a link / junction or a project that is not eligible; reading never creates a folder. A snapshot id of the project
 place resolves through the open project roots (`<project-id>-p:<row>`), so an id of a project
 that is not open is unknown (`None`). `prune()` / `stats()` cover every data-folder store and
 the project stores of the open projects.
@@ -284,9 +296,10 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
 * Deleted files: `deleted_files(root)`, then `read(entry.id)`; reopen via `entry.encoding_info`.
 * Hooks to call (later): after a successful save (`save`), before an outside-change reload
   (`reload`), before reverting / agent edits (`revert`, `agent`).
-* Agent review: take `snapshot(path, bytes_before, "agent", checkpoint_id=cp)` for every file
-  an action is about to change, then `entries_for_checkpoint(cp)` lists the "before" versions;
-  `latest(path, before=...)` finds the version a given time / snapshot replaced.
+* Agent review ([agent-changes](agent-changes.md)): takes `snapshot(path, bytes_before,
+  "agent", checkpoint_id=cp)` for the files of a checkpoint; `entries_for_checkpoint(cp)`
+  lists those "before" versions; `latest(path, before=...)` finds the version a given time /
+  snapshot replaced.
 
 ## The editor side (recorder, hooks, diff source)
 
@@ -324,9 +337,15 @@ after inserting the row). A crash can therefore only leave *orphan blobs* (and s
   `sync_buffer()` (GUI thread) — `DiffTab.file_saved` and `ui/history/actions.open_diff`
   call it before a refresh; unsaved edits show up on the next save or re-open. Context key
   `history_diff` = `diffview.is_history(frame)`.
-* **Hunk restore is not built.** It needs (a) `DiffController.stage` to hand the source
-  the document's hunk row ranges (today `apply` gets git hunk indexes + an `FileDiff`),
-  and (b) `apply` running on the GUI thread (it runs on the runtime; the buffer is a
-  widget) — i.e. a host op for "apply text to buffer" next to `run(write=True)`.
+* **Hunk / line restore** is the generic *row operation* `restore` of the diff view (see
+  `diffview.md`, "Row operations"): `caps.restore`, `HistoryVersion.apply_rows` builds a
+  `BufferEdit` with `core/hunk_restore.restore_rows` (pure: CRLF-safe, no-EOL last lines,
+  start / end of file, pure additions / deletions), the host applies it on the GUI thread
+  (`ui/diffview/buffer_op.py`, one undo step, the file is opened first when needed, refused
+  when the buffer differs from the diff's new text). Command `history.restore_hunk`
+  (`ui/history/actions.restore_hunk`). Text fallback: the history source's `patch_text`
+  is `hunk_restore.unified_text` of the same document, the text tab carries the source
+  (`diffview.TEXT_SOURCE_ATTR`), and the caret's `@@` index is the document hunk index
+  (header compared).
 * UI: `ui/history/actions.py` (panel, diff, restore, deleted), commands in
   `ui/commands/history_cmds.py`.

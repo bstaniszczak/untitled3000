@@ -106,6 +106,10 @@ class LocalHistory:
     def shutdown(self) -> None:
         self._writer.shutdown(wait=False)
 
+    def limits(self) -> HistoryLimits:
+        """The ``history.*`` limits now (read at every call; settings may change)."""
+        return self._limits()
+
     # ------------------------------------------------------------------ routing
 
     def _store_for_root(self, root: str | os.PathLike[str] | None) -> ProjectStore:
@@ -142,9 +146,16 @@ class LocalHistory:
                 untrusted=True,
                 read_limit=self._foreign_read_limit,
                 on_corrupt=lambda _exc, sid=sid, root=root, d=d: self._corrupt_found(sid, root, d),
+                on_read_error=lambda exc, root=root: self._read_failed(root, exc),
             )
             self._stores[sid] = store
         return store
+
+    def _read_failed(self, root: str, error: BaseException) -> None:
+        """Reading a project's own store failed (e.g. ``database is locked`` on a mapped
+        network drive): it is not tried again in this run, like after a failed write."""
+        if self._local is not None:
+            self._local.failed(Path(root), error, reading=True)
 
     def _corrupt_found(self, sid: str, root: str, directory: Path) -> None:
         """A project's own index is damaged: ask the user, once per project and session."""
@@ -227,7 +238,7 @@ class LocalHistory:
             return None
         store = self._stores.get(pid)
         if store is None:
-            store = self._stores.setdefault(pid, ProjectStore(self.base_dir / pid))
+            store = self._stores.setdefault(pid, ProjectStore(self.base_dir / pid, store_id=pid))
         return store
 
     def _all_stores(self) -> list[ProjectStore]:
@@ -236,7 +247,10 @@ class LocalHistory:
             names = [d.name for d in self.base_dir.iterdir() if (d / "index.db").exists()]
         except OSError:
             names = []
-        out = [self._stores.setdefault(n, ProjectStore(self.base_dir / n)) for n in sorted(names)]
+        out = [
+            self._stores.setdefault(n, ProjectStore(self.base_dir / n, store_id=n))
+            for n in sorted(names)
+        ]
         try:
             roots = {str(policy.display_path(r)) for r in self._roots()}
         except Exception:

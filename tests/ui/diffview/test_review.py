@@ -141,6 +141,11 @@ class Host:
     def style(self, syntax: str, old: Any, new: Any, done: Callable[[StyleResult | None], None]):
         done(None)
 
+    def apply_buffer(
+        self, edit: Any, on_done: Callable[[], None], on_error: Callable[[BaseException], None]
+    ) -> None:
+        on_error(RuntimeError("no buffer in this test"))
+
     def title_changed(self) -> None: ...
 
     # ReviewHost

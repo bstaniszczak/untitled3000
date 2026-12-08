@@ -98,6 +98,81 @@ def test_restore_version_is_one_undo_step(u3k: Any, tmp_path: Path) -> None:
     assert view.get_text() == "changed\n"  # one undo step
 
 
+def _history_diff(u3k: Any, f: Path, entry: Any) -> Any:
+    from untitled3000.ui import diffview
+    from untitled3000.ui.history import actions
+
+    actions.open_diff(u3k, f, entry)
+    assert pump(lambda: diffview.active_tab(u3k) is not None)
+    tab = diffview.active_tab(u3k)
+    assert tab is not None
+    assert pump(lambda: tab.controller.doc is not None and tab.controller.inits > 0)
+    return tab
+
+
+def test_restore_hunk_command_is_one_undo_step(u3k: Any, tmp_path: Path) -> None:
+    root = _project(u3k, tmp_path)
+    f = root / "a.py"
+    old = "".join(f"line {i}\n" for i in range(1, 31))
+    f.write_text(old, encoding="utf-8")
+    view = _open(u3k, f)
+    view.replace_all_text(old.replace("line 3\n", "THREE\n").replace("line 25\n", "TWENTYFIVE\n"))
+    assert u3k.save_view(view)
+    assert pump(lambda: len(_timeline(u3k, f)) == 2, timeout=5)
+    tab = _history_diff(u3k, f, _timeline(u3k, f)[-1])
+    assert u3k.context_keys()["history_diff"] is True
+    assert tab.controller.caps["restore"] is True
+    row = next(i for i, r in enumerate(tab.controller.doc.rows) if r.text == "THREE")
+    tab.controller.cursor = row
+    assert u3k.run_command("history.restore_hunk")
+    assert pump(lambda: "line 3\n" in view.get_text(), timeout=5)
+    assert view.get_text() == old.replace("line 25\n", "TWENTYFIVE\n")  # the other hunk stays
+    assert view.dirty
+    view.Undo()
+    assert "THREE" in view.get_text() and "TWENTYFIVE" in view.get_text()  # one undo step
+    assert pump(lambda: tab.controller.busy is False)
+
+
+def test_restore_hunk_opens_a_file_that_is_not_open(u3k: Any, tmp_path: Path) -> None:
+    root = _project(u3k, tmp_path)
+    f = root / "b.py"
+    f.write_text("one\ntwo\n", encoding="utf-8")
+    view = _open(u3k, f)
+    view.replace_all_text("ONE\ntwo\n")
+    assert u3k.save_view(view)
+    assert pump(lambda: len(_timeline(u3k, f)) == 2, timeout=5)
+    oldest = _timeline(u3k, f)[-1]
+    u3k.docs.close_view(view)
+    tab = _history_diff(u3k, f, oldest)
+    tab.controller.apply_rows("restore", hunk=0)
+    assert pump(lambda: u3k.find_view(normalize_path(f)) is not None, timeout=5)
+    reopened = u3k.find_view(normalize_path(f))
+    assert pump(lambda: reopened.get_text() == "one\ntwo\n", timeout=5)
+    assert reopened.dirty
+
+
+def test_restore_hunk_from_the_text_fallback(u3k: Any, tmp_path: Path) -> None:
+    from untitled3000.core.settings import parse_settings_object
+
+    u3k.app.settings.set_layer("user", parse_settings_object({"diff": {"web_view": False}}))
+    root = _project(u3k, tmp_path)
+    f = root / "c.py"
+    f.write_text("a\nb\nc\n", encoding="utf-8")
+    view = _open(u3k, f)
+    view.replace_all_text("a\nB\nc\n")
+    assert u3k.save_view(view)
+    assert pump(lambda: len(_timeline(u3k, f)) == 2, timeout=5)
+    from untitled3000.ui.history import actions
+
+    actions.open_diff(u3k, f, _timeline(u3k, f)[-1])
+    assert pump(lambda: u3k.active_view() is not None and u3k.context_keys()["history_diff"])
+    text_view = u3k.active_view()
+    lines = text_view.get_text().splitlines()
+    text_view.GotoLine(next(i for i, x in enumerate(lines) if x.startswith("-b")))
+    assert u3k.run_command("history.restore_hunk")
+    assert pump(lambda: view.get_text() == "a\nb\nc\n", timeout=5)
+
+
 def test_restore_deleted_file_opens_an_unsaved_tab(u3k: Any, tmp_path: Path) -> None:
     root = _project(u3k, tmp_path)
     f = root / "gone.py"

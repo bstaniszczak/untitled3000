@@ -30,8 +30,9 @@ from untitled3000.core.gitdiff import FileDiff, build_patch, parse_diff
 from untitled3000.core.textfile import decode_bytes, looks_binary
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Collection
+    from collections.abc import Awaitable, Callable, Collection, Sequence
 
+    from untitled3000.core.diffdoc import DiffDocument
     from untitled3000.services.git import GitRepo
 
 #: ``git diff`` options of every source (like ``GitRepo.diff``: parseable, no renames).
@@ -59,6 +60,9 @@ CAP_NAMES = (
     "viewed",
     "applySuggestion",
     "openInEditor",
+    "restore",
+    "keep",  # agent review: accept rows (state only)
+    "undo",  # agent review: revert rows to the checkpoint (buffer)
 )
 
 
@@ -129,6 +133,44 @@ class DiffSource(Protocol):
     ) -> str:
         """Stage / unstage / discard ``selection`` of ``fd`` (None: the whole file);
         returns the status message. Raises ``ValueError`` for what the source cannot do."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class BufferEdit:
+    """A change a source wants made to a file's *editor buffer* (not to the disk): the
+    whole new ``text``. ``base`` is the text of the buffer (or file) the edit was computed
+    from — the host refuses it when the buffer has changed since (None: no check).
+    ``message`` is what the status bar says after it was applied."""
+
+    path: Path
+    #: the whole new text; None: a *state-only* result — the source changed its own state
+    #: (accept an agent's change: nothing to put in the buffer) and the host neither opens
+    #: the file nor checks ``base``, it only syncs the source and reloads the diff
+    text: str | None
+    base: str | None
+    message: str
+
+
+class RowSource(DiffSource, Protocol):
+    """A :class:`DiffSource` whose hunks / rows can be taken over into the file's buffer
+    (``caps["restore"]``): local history restores, the agent review accepts / reverts
+    (``docs/dev/diffview.md``, "Row operations"). The controller hands it the document the
+    page shows and its load; it answers with a :class:`BufferEdit` and the host applies that
+    on the GUI thread, as one undo step. The controller finds the methods by name (a source
+    that has ``apply_rows`` and ``caps["restore"]`` takes part), this class documents them."""
+
+    async def apply_rows(
+        self, op: str, doc: DiffDocument, loaded: Loaded, rows: Sequence[int]
+    ) -> BufferEdit:
+        """``op`` (a key of ``core.diffview.ROW_OPS``) on the document rows ``rows`` (ascending;
+        a hunk is its whole row range, context rows included — only ``+`` / ``-`` rows
+        matter). Raises ``ValueError`` (a readable message) for what it cannot do."""
+        ...
+
+    def sync_buffer(self) -> None:
+        """Take the buffer's current text for the next load (GUI thread). The controller
+        calls it before it reloads after an edit (and after a refused one)."""
         ...
 
 

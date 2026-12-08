@@ -86,6 +86,8 @@
     version: null, // the shown init's version: every message carries it (rows refer to it)
     submit: null, // the review submit panel {verdict, body, req, err}
     stats: { initMs: 0, paintMs: 0, inits: 0 },
+    // find (Ctrl+F): the query survives a reload / layout switch; `list` = DiffModel.findMatches
+    find: { open: false, active: false, query: "", cs: false, list: [], by: {}, cur: -1, curRow: -1, truncated: false, timer: 0 },
   };
 
   var ro =
@@ -150,6 +152,9 @@
         break;
       case "reveal":
         reveal(msg.side, msg.line);
+        break;
+      case "find":
+        onFind(msg.action);
         break;
       case "compose":
         selectionComment(); // diff.comment_selection: like the c key
@@ -274,6 +279,10 @@
     rebuild(true);
     if (pos) restorePosition(pos, true);
     else scroller.scrollTop = 0;
+    if (S.find.active) {
+      findRefresh(false); // a new document: start from the cursor, not from the old row
+      findMarks();
+    }
     if (S.cursor >= S.L.n) S.cursor = S.L.n - 1;
     update();
     decorate();
@@ -619,6 +628,7 @@
     S.rendered[ci] = el;
     fillComposers(el);
     decorateIn(el);
+    highlightIn(el);
     if (ro) ro.observe(el);
   }
 
@@ -808,20 +818,25 @@
     return composerHtml(b.composer);
   }
 
-  function actButton(action, label, extra, cls) {
-    return '<button type="button" class="act' + (cls ? " " + cls : "") + '" data-a="' + action + '"' + (extra || "") + ">" + esc(label) + "</button>";
+  function actButton(action, label, extra, cls, title) {
+    return '<button type="button" class="act' + (cls ? " " + cls : "") + '" data-a="' + action + '"' + (extra || "") + (title ? ' title="' + esc(title) + '"' : "") + ">" + esc(label) + "</button>";
   }
 
   function hunkHtml(i) {
     var h = S.hunks[i] || {};
     var caps = S.caps;
     var acts = "";
+    var at = ' data-h="' + i + '"';
     if (h.stage) {
-      var at = ' data-h="' + i + '"';
       if (caps.stage) acts += actButton("stage-hunk", "Stage hunk", at);
       if (caps.unstage) acts += actButton("unstage-hunk", "Unstage hunk", at);
       if (caps.discard) acts += actButton("discard-hunk", "Discard hunk", at, "danger");
     }
+    // a row operation (the source takes the hunk over into the buffer): every hunk qualifies
+    if (caps.restore) acts += actButton("restore-hunk", "Restore hunk", at, "", "Put this hunk back into the file the way the old version had it");
+    // the agent review (row operations keep / undo)
+    if (caps.keep) acts += actButton("keep-hunk", "Accept hunk", at, "", "Accept this change: it leaves the review, the file stays as it is");
+    if (caps.undo) acts += actButton("undo-hunk", "Revert hunk", at, "danger", "Put this hunk back the way it was at the checkpoint (in the editor, not saved)");
     return (
       '<div class="blk hunk" data-h="' + i + '"><span class="hh">' + esc(h.header || "") + "</span>" +
       (acts ? '<span class="acts">' + acts + "</span>" : "") + "</div>"
@@ -1411,7 +1426,9 @@
   function renderHead() {
     var h = "";
     var f = S.file;
-    if (f.binary) {
+    if (typeof f.unavailable === "string" && f.unavailable) {
+      h += '<div class="notice">' + esc(f.unavailable) + "</div>";
+    } else if (f.binary) {
       var sizes = "";
       if (f.oldSize != null || f.newSize != null) {
         sizes = " (" + (f.oldSize != null ? fmtSize(f.oldSize) : "\u2014") + " \u2192 " + (f.newSize != null ? fmtSize(f.newSize) : "\u2014") + ")";
@@ -1487,7 +1504,8 @@
   function syncHbars() {
     var split = S.L && S.L.mode === "split";
     var sides = split ? [".side.l .code", ".side.r .code"] : [".ln.uni .code"];
-    var cols = split ? [S.cols.left, S.cols.right] : [S.cols.all];
+    var sc = S.cols || { all: 0, left: 0, right: 0 }; // a resize can come before the first measure
+    var cols = split ? [sc.left, sc.right] : [sc.all];
     var any = false;
     for (var i = 0; i < 2; i++) {
       var bar = hbars[i];
@@ -1545,6 +1563,7 @@
     resetSx();
     renderLayoutButtons();
     rebuild(true);
+    findRefresh(true);
     S.sel = null;
     restorePosition(pos, false);
     update();
@@ -1646,6 +1665,29 @@
     return false;
   }
 
+  /** A + / - row among the selected rows (what a row operation acts on). */
+  function changeIn(rows) {
+    if (!rows) return false;
+    for (var r = rows[0]; r <= rows[1]; r++) {
+      if (S.rows[r] && M.isChange(S.rows[r])) return true;
+    }
+    return false;
+  }
+
+  /** A row operation (caps[op], e.g. "restore"): the selection's lines, else the hunk at the cursor. */
+  function rowAction(op) {
+    if (S.busy || !S.caps[op]) return;
+    var rows = selRows();
+    if (rows) {
+      if (changeIn(rows)) request({ op: op, rows: rowList(rows) });
+      else status("No changed lines selected");
+      return;
+    }
+    var h = hunkAtCursor();
+    if (h >= 0) request({ op: op, hunk: h });
+    else status("No hunk at the cursor");
+  }
+
   function hunkAtCursor() {
     var r = cursorRow();
     if (r < 0) return -1;
@@ -1710,6 +1752,9 @@
       if (S.caps.unstage) h += actButton("sel-unstage", "Unstage lines");
       if (S.caps.discard) h += actButton("sel-discard", "Discard lines", "", "danger");
     }
+    if (S.caps.restore && changeIn(rows)) h += actButton("sel-restore", "Restore lines");
+    if (S.caps.keep && changeIn(rows)) h += actButton("sel-keep", "Accept lines");
+    if (S.caps.undo && changeIn(rows)) h += actButton("sel-undo", "Revert lines", "", "danger");
     h += '<button type="button" data-a="sel-copy">Copy</button>';
     selbar.innerHTML = h;
     selbar.hidden = false;
@@ -2010,6 +2055,20 @@
       case "discard-hunk":
         if (!S.busy) request({ op: a.split("-")[0], hunk: +el.getAttribute("data-h") });
         return;
+      case "restore-hunk":
+        if (!S.busy) request({ op: "restore", hunk: +el.getAttribute("data-h") });
+        return;
+      case "sel-restore":
+        rowAction("restore");
+        return;
+      case "keep-hunk":
+      case "undo-hunk":
+        if (!S.busy) request({ op: a.split("-")[0], hunk: +el.getAttribute("data-h") });
+        return;
+      case "sel-keep":
+      case "sel-undo":
+        rowAction(a.slice(4));
+        return;
       case "gap-down":
       case "gap-up":
       case "gap-all":
@@ -2232,6 +2291,336 @@
     post({ op: "copy", text: text });
   });
 
+  // -- find (Ctrl+F) -----------------------------------------------------------------------------------
+  // The page is virtualised, so the engine's own find cannot see most of it: the search runs
+  // over the rows of the model (DiffModel.findMatches: linear, no DOM); the matches of the
+  // rendered chunks are wrapped in <mark class="fm"> when a chunk is rendered (highlightIn).
+  // Rows that are not loaded (gap rows of a patch-only document) hold no text: not searched.
+  var FIND_LIMIT = 100000;
+  var findBar = $("find");
+  var findInput = $("find-q");
+  var findCount = $("find-n");
+  var findCase = $("find-case");
+
+  function placeFind() {
+    findBar.style.top = Math.round(scroller.getBoundingClientRect().top + 6) + "px";
+  }
+
+  function findCounter() {
+    var F = S.find;
+    var text = "";
+    if (F.query) {
+      text = F.list.length ? F.cur + 1 + " / " + F.list.length + (F.truncated ? "+" : "") : "No results";
+    }
+    findCount.textContent = text;
+    findInput.classList.toggle("nomatch", !!F.query && !F.list.length);
+  }
+
+  function clearMarks() {
+    var marks = vbox.querySelectorAll("mark.fm");
+    for (var i = 0; i < marks.length; i++) {
+      var p = marks[i].parentNode;
+      p.replaceChild(document.createTextNode(marks[i].textContent), marks[i]);
+      p.normalize();
+    }
+  }
+
+  /** The matches of the query again (after a new query, document or layout). */
+  function findCompute() {
+    var F = S.find;
+    var r = S.L && F.query ? M.findMatches(S.L, F.query, F.cs, FIND_LIMIT) : { list: [], truncated: false };
+    F.list = r.list;
+    F.truncated = r.truncated;
+    F.by = {};
+    for (var i = 0; i < F.list.length; i++) {
+      var line = F.list[i][0];
+      (F.by[line] || (F.by[line] = [])).push(i);
+    }
+  }
+
+  /** Where a search starts: the current match, else the cursor, else the top of the view. */
+  function findStartLine(useRow) {
+    var F = S.find;
+    if (useRow && F.curRow >= 0 && S.L) {
+      var l = S.L.lineOf(F.curRow, null);
+      if (l >= 0) return l;
+    }
+    if (S.cursor >= 0) return S.cursor;
+    return S.heights ? Math.max(0, topLine().line) : 0;
+  }
+
+  /** After a reload / layout switch: search again, keep the place; no scrolling and no marks
+   *  here (the chunks are rendered afterwards and highlight themselves). */
+  function findRefresh(useRow) {
+    var F = S.find;
+    if (!F.query || !F.active) return;
+    findCompute();
+    F.cur = M.matchFrom(F.list, findStartLine(useRow));
+    F.curRow = F.cur >= 0 ? F.list[F.cur][1] : -1;
+    findCounter();
+  }
+
+  function highlightIn(el) {
+    var F = S.find;
+    if (!F.list.length) return;
+    var lines = el.querySelectorAll(".ln");
+    for (var i = 0; i < lines.length; i++) {
+      var idx = F.by[+lines[i].getAttribute("data-l")];
+      if (!idx) continue;
+      var txs = lines[i].querySelectorAll(".tx");
+      for (var j = 0; j < txs.length; j++) {
+        var sd = S.L.mode === "split" ? txs[j].closest(".side") : null;
+        var side = sd ? sd.getAttribute("data-side") : "";
+        var mine = idx.filter(function (k) {
+          var s = F.list[k][3];
+          return s === "" || s === "both" || s === side;
+        });
+        if (mine.length) markRanges(txs[j], mine);
+      }
+    }
+  }
+
+  /** Wrap the matches `ids` (indexes into S.find.list, in text order) of one code element. */
+  function markRanges(tx, ids) {
+    var F = S.find;
+    var len = F.query.length;
+    var walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    var pos = 0;
+    var mi = 0;
+    nodes.forEach(function (node) {
+      var t = node.nodeValue;
+      var a = pos;
+      var b = pos + t.length;
+      pos = b;
+      while (mi < ids.length && F.list[ids[mi]][2] + len <= a) mi++;
+      var frag = null;
+      var at = 0;
+      var j = mi;
+      while (j < ids.length && F.list[ids[j]][2] < b) {
+        var start = F.list[ids[j]][2];
+        var s = Math.max(start, a) - a;
+        var e = Math.min(start + len, b) - a;
+        frag = frag || document.createDocumentFragment();
+        if (s > at) frag.appendChild(document.createTextNode(t.slice(at, s)));
+        var mark = document.createElement("mark");
+        mark.className = ids[j] === F.cur ? "fm cur" : "fm";
+        mark.setAttribute("data-m", String(ids[j]));
+        mark.textContent = t.slice(s, e);
+        frag.appendChild(mark);
+        at = e;
+        if (start + len > b) break; // goes on in the next text node
+        j++;
+      }
+      if (frag) {
+        if (at < t.length) frag.appendChild(document.createTextNode(t.slice(at)));
+        node.parentNode.replaceChild(frag, node);
+      }
+    });
+  }
+
+  function findMarks() {
+    clearMarks();
+    Object.keys(S.rendered).forEach(function (k) {
+      highlightIn(S.rendered[k]);
+    });
+  }
+
+  function markCurrent() {
+    var F = S.find;
+    var old = vbox.querySelectorAll("mark.fm.cur");
+    for (var i = 0; i < old.length; i++) old[i].classList.remove("cur");
+    if (F.cur < 0) return;
+    var now = vbox.querySelectorAll('mark.fm[data-m="' + F.cur + '"]');
+    for (var j = 0; j < now.length; j++) now[j].classList.add("cur");
+  }
+
+  /** Make match `i` the current one: marks, counter, scrolled into view, the cursor on its line. */
+  function findGoto(i, reveal, explicit) {
+    var F = S.find;
+    F.cur = i;
+    F.curRow = i >= 0 ? F.list[i][1] : -1;
+    markCurrent();
+    findCounter();
+    if (i < 0 || !reveal || !S.L) return;
+    var m = F.list[i];
+    var y = vbox.offsetTop + lineTop(m[0]);
+    // keep the match out of the find bar (top right) and out of the edges
+    var top = S.H + (S.find.open ? findBar.offsetHeight + 8 : 0);
+    if (y < scroller.scrollTop + top || y + 3 * S.H > scroller.scrollTop + scroller.clientHeight) scrollToLine(m[0], "center");
+    setCursor(m[0], m[3] === "old" || m[3] === "new" ? m[3] : undefined);
+    if (explicit) S.sel = null; // typing keeps the selected lines, a step does not
+    decorate();
+    sendCursor();
+    sendSelection();
+  }
+
+  /** Search for the typed query and go to the first match from the current place. */
+  function runFind(reveal, explicit) {
+    var F = S.find;
+    clearTimeout(F.timer);
+    F.timer = 0;
+    F.query = findInput.value;
+    F.active = true;
+    findCompute();
+    findMarks();
+    findGoto(M.matchFrom(F.list, findStartLine(true)), reveal, explicit);
+  }
+
+  function findStep(dir) {
+    var F = S.find;
+    if (!F.query && !findInput.value) {
+      openFind();
+      return;
+    }
+    if (F.timer || !F.active || !F.list.length) runFind(true, true);
+    else findGoto((F.cur + dir + F.list.length) % F.list.length, true, true);
+  }
+
+  /** A selection end as (line, side, column): it outlives the marks and the find input. */
+  function selPoint(node, offset) {
+    var el = node && node.nodeType === 1 ? node : node ? node.parentNode : null;
+    var ln = el && el.closest ? el.closest(".ln") : null;
+    if (!ln || !vbox.contains(ln)) return null;
+    var tx = el.closest(".tx");
+    var sd = el.closest(".side");
+    var c = -1; // not in the text: the start of the line
+    if (tx) {
+      var pre = document.createRange();
+      pre.selectNodeContents(tx);
+      pre.setEnd(node, offset);
+      c = pre.toString().length;
+    }
+    return { l: +ln.getAttribute("data-l"), side: sd ? sd.getAttribute("data-side") : null, c: c };
+  }
+
+  function domPoint(p) {
+    var ln = lineEl(p.l);
+    var scope = ln && p.side ? ln.querySelector('.side[data-side="' + p.side + '"]') : ln;
+    var tx = scope ? scope.querySelector(".tx") : null;
+    if (!tx) return null;
+    if (p.c < 0) return [tx, 0];
+    var w = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT, null);
+    var left = p.c;
+    for (var n = w.nextNode(); n; n = w.nextNode()) {
+      if (left <= n.nodeValue.length) return [n, left];
+      left -= n.nodeValue.length;
+    }
+    return [tx, tx.childNodes.length];
+  }
+
+  /** The text selected with the mouse: focusing the find input takes it away. */
+  function saveTextSelection() {
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    var r = sel.getRangeAt(0);
+    var a = selPoint(r.startContainer, r.startOffset);
+    var b = selPoint(r.endContainer, r.endOffset);
+    return a && b ? { a: a, b: b } : null;
+  }
+
+  function restoreTextSelection(saved) {
+    var a = saved ? domPoint(saved.a) : null;
+    var b = saved ? domPoint(saved.b) : null;
+    if (!a || !b) return; // a row is not rendered any more
+    try {
+      var r = document.createRange();
+      r.setStart(a[0], a[1]);
+      r.setEnd(b[0], b[1]);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    } catch (_e) {
+      /* the document changed under the saved points */
+    }
+  }
+
+  function openFind() {
+    var F = S.find;
+    if (!F.open) F.saved = saveTextSelection();
+    var sel = window.getSelection ? String(window.getSelection()) : "";
+    if (sel && sel.length <= 200 && sel.indexOf("\n") < 0 && !typing(document.activeElement)) findInput.value = sel;
+    else if (!findInput.value) findInput.value = F.query;
+    F.open = true;
+    findBar.hidden = false;
+    placeFind();
+    findInput.focus();
+    findInput.select();
+    if (findInput.value) runFind(true);
+    else findCounter();
+  }
+
+  function closeFind() {
+    var F = S.find;
+    clearTimeout(F.timer);
+    F.timer = 0;
+    F.open = false;
+    F.active = false;
+    F.query = findInput.value;
+    F.list = [];
+    F.by = {};
+    F.cur = -1;
+    findBar.hidden = true;
+    clearMarks();
+    scroller.focus();
+    restoreTextSelection(F.saved); // what was selected when the bar opened
+    F.saved = null;
+  }
+
+  // a click in the diff while the bar is open: the old selection is not wanted any more
+  vbox.addEventListener(
+    "mousedown",
+    function () {
+      S.find.saved = null;
+    },
+    true
+  );
+
+  /** `find` from the host: Ctrl+F (show), F3 / Shift+F3 (next / prev), close. */
+  function onFind(action) {
+    if (!S.loaded) return;
+    if (action === "show") openFind();
+    else if (action === "next") findStep(1);
+    else if (action === "prev") findStep(-1);
+    else if (action === "close") closeFind();
+  }
+
+  findInput.addEventListener("input", function () {
+    var F = S.find;
+    clearTimeout(F.timer);
+    F.timer = setTimeout(function () {
+      runFind(true);
+    }, 150);
+  });
+  findInput.addEventListener("keydown", function (e) {
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      findStep(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeFind();
+    }
+  });
+  findCase.addEventListener("click", function () {
+    S.find.cs = !S.find.cs;
+    findCase.classList.toggle("on", S.find.cs);
+    findCase.setAttribute("aria-pressed", S.find.cs ? "true" : "false");
+    runFind(true);
+    findInput.focus();
+  });
+  $("find-prev").addEventListener("click", function () {
+    findStep(-1);
+  });
+  $("find-next").addEventListener("click", function () {
+    findStep(1);
+  });
+  $("find-close").addEventListener("click", closeFind);
+  window.addEventListener("resize", function () {
+    if (S.find.open) placeFind();
+  });
+
   // -- keyboard --------------------------------------------------------------------------------------
   function typing(t) {
     return !!(t && t.closest && t.closest("textarea, input, select, [contenteditable]"));
@@ -2291,7 +2680,8 @@
         moveCursor(S.L.n - 1, e.shiftKey);
         break;
       case "Escape":
-        if (S.sel) setSel(null);
+        if (S.find.open || S.find.active) closeFind();
+        else if (S.sel) setSel(null);
         else if (S.submit) {
           S.submit = null;
           renderReview();
@@ -2403,6 +2793,7 @@
         initMs: S.stats.initMs,
         paintMs: S.stats.paintMs,
         inits: S.stats.inits,
+        find: { open: S.find.open, matches: S.find.list.length, cur: S.find.cur, marks: vbox.querySelectorAll("mark.fm").length },
       };
     },
   };

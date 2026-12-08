@@ -22,6 +22,7 @@
 20. [Docker: the Docker pane, logs, shells, tests, debugging in containers and container packages for code intelligence](docker.md)
 21. [Project configuration: every key of `.untitled/project.json`](project-json.md)
 22. [Local history: versions of your files, compare and restore](local-history.md)
+23. [Agent changes: review, accept or revert what Claude Code changed](agent-changes.md)
 
 Reference (generated): [commands](reference/commands.md) ·
 [default key bindings](reference/keybindings.md) · [settings](reference/settings.md)

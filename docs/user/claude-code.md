@@ -188,6 +188,14 @@ If Claude Code stops (or the terminal closes) while a diff is open, its tab clos
 **Close All Diff Tabs** closes every diff tab of the window (open proposals count as
 rejected).
 
+## Reviewing what Claude Code changed
+
+The editor takes a checkpoint before every prompt it sends to Claude Code and lists the
+files changed since then in the **Agent changes** tab of the Claude Code terminal (next
+to its *Console*, at the bottom of the Terminal pane; *Claude ▸ Agent Changes*): a diff
+per file, accept or revert a file, all files or one hunk. See
+[Agent changes](agent-changes.md).
+
 ## Projects inside WSL
 
 For a project in a WSL distribution the editor runs on Windows and Claude Code inside the

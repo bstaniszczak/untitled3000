@@ -171,6 +171,24 @@ class WxView(api.View):
         row = ed.VisibleFromDocLine(clamp_line(_int("line", line), count)) + _int("n", n)
         return clamp_line(ed.DocLineFromVisible(max(row, 0)), count)
 
+    def point_of(self, pos: int) -> api.ViewPoint | None:
+        ed = self.editor
+        pos = _int("pos", pos)
+        if pos < 0 or not ed.IsShownOnScreen():
+            return None
+        byte = to_byte(ed, pos)
+        if byte == ed.GetLength() and pos != ed.CountCharacters(0, byte):
+            return None  # past the end of the text
+        if not ed.GetLineVisible(ed.LineFromPosition(byte)):
+            return None  # inside a closed fold
+        point = ed.PointFromPosition(byte)
+        height = ed.TextHeight(ed.LineFromPosition(byte))
+        size = ed.GetClientSize()
+        left = ed.GetMarginLeft() + sum(ed.GetMarginWidth(i) for i in range(ed.GetMarginCount()))
+        if point.y < 0 or point.y + height > size.height or point.x < left or point.x >= size.width:
+            return None  # scrolled out of the view
+        return api.ViewPoint(point.x, point.y, height)
+
     def begin_undo_group(self) -> Disposable:
         ed = self.editor
         if self._rt.stopped:

@@ -7,6 +7,20 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 
 *Kind*: `application` (works without a window), `window` (needs a window), `text` (needs an editor; one undo step).
 
+## `agent.*`
+
+| Command id | Title (palette) | Default keys | Args | Kind | Description |
+|---|---|---|---|---|---|
+| `agent.accept_all` | Agent: Accept All Changes |  |  | window | Accept every file the Agent changes pane lists: the review is empty afterwards (the files stay as they are). |
+| `agent.accept_file` | Agent: Accept File |  |  | window | Accept the agent's change of the selected file (or of the active agent diff tab): it leaves the review, the file stays as it is. |
+| `agent.accept_hunk` | Agent: Accept Hunk |  |  | window | In an agent diff tab: accept the selected lines, else the hunk at the cursor — they leave the review, the file is not changed. |
+| `agent.new_checkpoint` | Agent: New Checkpoint |  |  | window | Take a checkpoint of the project now: the Agent changes pane then lists what changes from here on. One is also taken by itself before every prompt the editor sends to Claude Code (setting `agent_changes.enabled`). |
+| `agent.open_diff` | Agent: Open Diff of File |  |  | window | Open the selected file of the Agent changes pane as a diff tab: its content at the checkpoint against its current text, with Accept / Revert per hunk. |
+| `agent.revert_all` | Agent: Revert All Changes… |  |  | window | Revert every file the Agent changes pane lists to the checkpoint (see `agent.revert_file`); files created by the agent are deleted after one question. |
+| `agent.revert_file` | Agent: Revert File… |  |  | window | Put the selected file (or the file of the active agent diff tab) back the way it was at the checkpoint — including your own later edits of it. An open file changes in its tab (Undo reverts it, Save writes it); a file that is not open is written (a file the agent created is deleted, after a question); the replaced content goes to the local history. |
+| `agent.revert_hunk` | Agent: Revert Hunk |  |  | window | In an agent diff tab: put the selected lines, else the hunk at the cursor, back the way they were at the checkpoint — in the file's tab when it is open (one undo step, not saved), else in the file on disk at once (the replaced text is kept in the local history). |
+| `agent.show_changes` | Agent: Show Changes |  |  | window | Show and focus the Agent changes list (the files an AI agent changed since a checkpoint): the *Agent changes* tab of the project's Claude Code terminal (Terminal pane, next to *Console*; back to the console when the list already has the focus), or — in a project without a Claude Code terminal — the Agent changes pane (hidden again when it has the focus). |
+
 ## `app.*`
 
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
@@ -212,11 +226,11 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `find.find_under` | Find: Find Next Under Caret | `Ctrl+F3` |  | text | Ctrl+F3: search for the word under the caret / the selection. |
 | `find.find_under_prev` | Find: Find Previous Under Caret | `Ctrl+Shift+F3` |  | text | Ctrl+Shift+F3: like Find Next Under Caret, but backwards. |
 | `find.in_files` | Find: Find in Files… | `Ctrl+Shift+F` | `where`: str | None = `None` | window | Search the project (or the folders / globs typed in Where); results in a pane. |
-| `find.next` | Find: Find Next | `F3` |  | window | F3: go to the next match of the find panel's query. |
+| `find.next` | Find: Find Next | `F3` |  | window | F3: go to the next match of the find panel's query (a diff tab: of the find bar's). |
 | `find.next_result` | Find: Next Result (Find in Files) | `F4` |  | window | F4: open the next Find in Files result. |
-| `find.prev` | Find: Find Previous | `Shift+F3` |  | window | Shift+F3: go to the previous match of the find panel's query. |
+| `find.prev` | Find: Find Previous | `Shift+F3` |  | window | Shift+F3: go to the previous match of the find panel's query (a diff tab: of the find bar's). |
 | `find.prev_result` | Find: Previous Result (Find in Files) | `Shift+F4` |  | window | Shift+F4: open the previous Find in Files result. |
-| `find.show` | Find: Find… | `Ctrl+F` | `replace`: bool = `False` | window | Open the find panel (with the selection as the query). |
+| `find.show` | Find: Find… | `Ctrl+F` | `replace`: bool = `False` | window | Open the find panel (with the selection as the query). In a diff tab: the find bar of the diff page (top right; plain text, both sides, case toggle; Enter / Shift+Enter step, Esc closes). |
 | `find.show_replace` | Find: Replace… | `Ctrl+H` |  | window | Open the find panel with the replace field. |
 
 ## `forge.*`
@@ -305,6 +319,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | Command id | Title (palette) | Default keys | Args | Kind | Description |
 |---|---|---|---|---|---|
 | `history.restore_deleted` | Local History: Restore Deleted File… |  |  | window | List the files of the project that have local history but are gone from disk (with when they were last seen); the one you choose opens as an unsaved tab bound to its old path — Save writes it back. |
+| `history.restore_hunk` | Local History: Restore Hunk |  |  | window | Put the selected lines of the active local history diff — or, without a selection, the hunk at the cursor — back into the file's tab the way the stored version had them: one undo step, nothing is written to disk until you save. The diff page offers the same as *Restore hunk* / *Restore lines* buttons. Without the diff view (text diff tab) the hunk the caret is in is restored. The file is opened first when it is not open. |
 | `history.restore_version` | Local History: Restore This Version |  |  | window | Replace the text of the file's tab with the version shown in the active local history diff — one undo step; nothing is written to disk until you save. The file is opened first when it is not open. |
 | `history.show_file` | Local History: Show File History |  | `path`: str | None = `None` | window | List the saved versions of the file (the active tab's, the tab or tree item the menu was opened on; `path`), newest first, with when, why and how big. Enter compares the version with the file's current text in a diff tab; Ctrl+Enter restores it into the tab. Versions are kept on every save, before a reload after an outside change and before a Git discard (settings `history.*`). |
 

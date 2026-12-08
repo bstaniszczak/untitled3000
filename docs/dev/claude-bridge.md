@@ -75,6 +75,110 @@ locks of one project are listed by a hand-started `claude`'s `/ide`; a terminal'
 `claude` picks its port (`CLAUDE_CODE_SSE_PORT`). Bind addresses come from
 `choose_transport` — never `0.0.0.0` / `::` (`_listen` refuses them too).
 
+## Claude Code hooks
+
+For the agent changes review ([agent-changes.md](agent-changes.md#the-hooks-uiagent_changeshookspy))
+the editor also gets Claude Code's **HTTP hooks** `UserPromptSubmit` (every prompt, also one
+typed straight into the CLI — and the ones Claude Code injects itself: a background
+subagent handing back, a finished background task), `Stop` (a turn ended) and `PreToolUse`
+/ `PostToolUse` of the file-writing tools (`WRITE_TOOLS`: `Edit`, `Write`, `MultiEdit`,
+`NotebookEdit`). Pure part: `core/claude_hooks.py`; listener:
+`services/claude_bridge/hook_server.py`.
+
+- **Only the session the editor starts.** `plan_launch` → `claude_hook_args` puts
+  `--settings <inline JSON>` after a Claude Code profile's arguments when the target's
+  `BridgeEndpoint.hooks_port` is set (after, not in front: a profile that starts Claude Code
+  through a launcher — `command: ["npx"]`, `args: ["@anthropic-ai/claude-code"]` — must get
+  the flag behind the launcher's own arguments; a real Claude Code was run only with the
+  flag first, and the two orders are the same for a command line of options).
+  Every hook URL ends with the terminal's id (`/prompt/t3`; `claude_hooks.hooks_settings(…,
+  terminal)`, read back by `split_hook_path` → `HookEvent.terminal`): one listener serves
+  all Claude Code terminals of a project and a hook's payload does not say which of them
+  sent it, so `Bridge._deliver_hook` takes the terminal from the path (a path without an id,
+  or the id of a terminal the endpoint no longer serves: the endpoint's first terminal).
+  Nothing is written to any `.claude/settings*.json`. The
+  JSON (one ASCII line) is `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "http", "url":
+  "http://HOST:PORT/prompt/t3", "timeout": 20, "headers": {"Authorization": "Bearer
+  $U3K_HOOK_TOKEN"}, "allowedEnvVars": ["U3K_HOOK_TOKEN"]}]}], "Stop": [… /stop …],
+  "PreToolUse": [{"matcher": "Edit", "hooks": [… /pre-tool, "timeout": 5 …]}, {"matcher":
+  "Write", …}, …], "PostToolUse": [… /post-tool …]}}` — about 2 kB. One matcher group per
+  tool, each an exact name: the list form `Edit|Write` would put a `|` on the command line
+  the document travels on (a `claude.cmd` shim goes through `cmd.exe`).
+- **Token transport.** `U3K_HOOK_TOKEN` (the bridge's `hooks_token`, a second
+  `secrets.token_hex(16)`, never the WebSocket token: it is in the environment of `claude`
+  and of everything it starts) goes through `launch_spec(secret_env=…)`: the environment
+  block natively, `WSLENV` for WSL whatever `claude.env_via` says — never on a command line,
+  never in a file. Claude Code interpolates it into the header itself.
+- **Inline JSON, not a file**, because it is proven: the opt-in real-WSL test
+  (`tests/services/claude_bridge/test_e2e_wsl_hooks.py`) runs the exact launch
+  (`plan_launch` → `windows_command` → `CreateProcess` → `wsl.exe` → login shell) with a
+  stand-in for `claude` and gets the JSON byte-identical and the token through `WSLENV`
+  (both `env_via` modes); `tests/services/terminal/test_terminal_pty.py` does the same
+  through a `claude.cmd` npm shim (`cmd.exe` quoting). No file means nothing to clean up.
+- **A profile with its own `--settings`** (or `--settings=…`) keeps it and gets no hooks
+  (logged once per profile): how Claude Code merges two `--settings` flags is unknown.
+- **The listener.** `Bridge.open_endpoint(…, hooks=True)` (the service passes
+  `agent_changes.enabled and agent_changes.cli_hooks` — so the settings apply to terminals
+  started afterwards) binds a second socket on the endpoint's `bind_host` (loopback
+  natively, the WSL gateway address for NAT-mode WSL; the URL uses `connect_host`), started
+  and closed with the endpoint. A listener that fails to start closes its socket and is dropped: the port is already in the launch, and a refused connection is a fast, non-blocking hook error where an open port nobody accepts on would hold every prompt for the 20 s hook timeout. Asyncio streams, one request per connection: `POST` to
+  `/prompt`, `/stop`, `/pre-tool` or `/post-tool` only (`404` / `405`), `Authorization` compared with
+  `secrets.compare_digest` (`401`), `Content-Length` (or chunked) required (`411`), caps
+  16 KiB header / 1 MiB body (`413`) / 10 s to send the request / 16 connections. The answer
+  is always `200` with **no body** (also for a body it cannot parse): Claude Code waits for
+  the answer before it works on the prompt and a body like `{"decision": "block"}` blocks it.
+  Nothing raises into the loop.
+- **Routing.** Endpoints are per terminal, so the endpoint names the terminal; the payload's
+  `cwd` (a Linux path for WSL) is mapped with the endpoint's `PathMapper` and must lie in
+  the project (`hook_root`), else the event is ignored (a WARNING with both paths, once per endpoint). The event is posted to the GUI
+  thread → `ClaudeBridgeService.hook_event` → `on_hook(terminal_id, root, event, done)` (set
+  by `AgentHooks` while the review is on). A `prompt`'s `200` is sent when `done()` is called
+  or after `PROMPT_ANSWER_CAP_S` (8 s, well below the hook's 20 s timeout); a `pre_tool`'s
+  likewise within `PRE_TOOL_ANSWER_CAP_S` (3 s; the hook's own timeout is 5 s — a tool call
+  never waits long for the editor); `stop` and `post_tool` are answered at once
+  (`core.claude_hooks.HELD`). `HookEvent.received` is the listener's `time.monotonic()` at
+  arrival, so the host knows when a held answer goes out at the latest. *Claude: Restart
+  Bridge* rebinds the hook port with the same token (the running `claude` keeps its URL).
+- **Tool events.** `parse_hook` takes `tool_name` and the file from `tool_input`
+  (`file_path`, for `NotebookEdit` `notebook_path`), `agent_id` when a subagent made the
+  call. `Bridge._deliver_hook` maps the file with the endpoint's `PathMapper` (a relative
+  path against the payload's `cwd`) — `tool_file` — and delivers the event only for a file
+  inside the project, with `event.path` already the editor's path; a call naming no file or
+  one outside the project is answered and dropped. The answer is always an empty `200`: no
+  permission decision, the tool goes through Claude Code's normal permission flow.
+- **Verified** (Claude Code 2.1.337 inside WSL, by hand): the document above given as a
+  file path; the POST reaching a listener on the Windows side at the WSL gateway address;
+  `$U3K_HOOK_TOKEN` interpolated from the `claude` process environment; the payload keys
+  (`UserPromptSubmit`: `cwd`, `hook_event_name`, `permission_mode`, `prompt`, `prompt_id`,
+  `session_id`, `transcript_path`; `Stop`: also `background_tasks`, `effort`,
+  `last_assistant_message`, `session_crons`, `stop_hook_active`); Claude Code waiting for
+  the answer (a 3 s delay delayed the turn) and a `block` body blocking the prompt.
+- **Verified, tool hooks** (Claude Code 2.1.337 inside WSL, 2026-12-07: one headless run
+  with the document of `hooks_settings_json` given inline, against a stand-in listener that
+  held every `PreToolUse` answer for 1.5 s): the inline JSON with the four events and one
+  matcher group per tool is accepted; `PreToolUse` and `PostToolUse` arrive for `Write` and
+  `Edit` with `tool_name`, `tool_use_id`, `tool_input.file_path` (absolute; `Write`:
+  `content`, `Edit`: `old_string` / `new_string` / `replace_all`), plus `cwd`, `effort`,
+  `permission_mode`, `prompt_id`, `session_id`, `transcript_path`; **the write waits for the
+  `PreToolUse` answer** (the file was unchanged — or still absent — after the hold, and
+  changed when `PostToolUse` arrived); a subagent's `Write` sends both with `agent_id` and
+  `agent_type`; the token is interpolated for every event. `PostToolUse` also carries
+  `duration_ms` and `tool_response` (`filePath`, `originalFile` — the text before the
+  write —, `structuredPatch`, `userModified`, …): unused so far; `originalFile` could
+  back up a `PreToolUse` capture that came too late (it is decoded text, not bytes). A
+  foreground subagent's result does **not** fire `UserPromptSubmit` (a background one's
+  hand-back does).
+- **Not verified, tool hooks**: `NotebookEdit`'s `notebook_path`; `PreToolUse` relative to
+  an interactive permission prompt (the run used `acceptEdits`); a timeout / connection
+  error being non-blocking for a tool call (documented). If a version sends none of these
+  events, nothing breaks: the review falls back to the watcher / scan / `git status`.
+- **Not verified**: Claude Code reading the *inline* JSON form (documented; the argv
+  transport itself is proven, see above); a connection failure / non-2xx / timeout being a
+  non-blocking error (documented); hooks held back in an untrusted folder (documented —
+  then no events arrive and the review falls back to the gate + `TurnWatch`); old Claude
+  Code versions meeting an unknown hook type; two `--settings` flags; whether `Stop` fires
+  after an Esc interrupt.
+
 ## The protocol (`protocol.py`)
 
 Followed: coder/claudecode.nvim `PROTOCOL.md` and its `lua/claudecode/tools/*.lua` at

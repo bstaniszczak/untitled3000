@@ -193,6 +193,10 @@ place, `--self-test`, what is OS-specific and where; releases: changelog, tags,
 Local history (the store in the project / data folder: layout, schema, API, limits; the
 editor's hooks and the history diff): [local-history](local-history.md).
 
+Agent changes review (checkpoints before an AI agent changes files, pre-images through local
+history, git facts, the review model, accept / revert, the signed checkpoint files; the UI
+follows): [agent-changes](agent-changes.md).
+
 Settings, themes and syntaxes (adding a setting, a theme, a syntax; the settings import):
 [settings-themes](settings-themes.md).
 

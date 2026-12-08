@@ -2,15 +2,37 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from untitled3000.core import selection
 from untitled3000.core.commands import CommandContext, CommandSet, has_view
 
 commands = CommandSet(owner="builtin")
 
 
-@commands.command("find.show", title="Find: Find…", is_enabled=has_view)
+def _diff_tab(ctx: CommandContext) -> Any:  # ui.diffview.tab.DiffTab | None
+    from untitled3000.ui import diffview
+
+    if ctx.window is None:  # is_enabled must never raise
+        return None
+    return diffview.active_tab(ctx.window)
+
+
+def _can_find(ctx: CommandContext) -> bool:
+    """An editor view, or a diff tab (its page has its own find bar)."""
+    return has_view(ctx) or _diff_tab(ctx) is not None
+
+
+@commands.command("find.show", title="Find: Find…", is_enabled=_can_find)
 def show(ctx: CommandContext, replace: bool = False) -> None:
-    """Open the find panel (with the selection as the query)."""
+    """Open the find panel (with the selection as the query). In a diff tab: the find bar of
+    the diff page (top right; plain text, both sides, case toggle; Enter / Shift+Enter step,
+    Esc closes)."""
+    tab = _diff_tab(ctx)
+    if tab is not None:
+        tab.focus_page()
+        tab.controller.find("show")
+        return
     ctx.window.dock_find_panel()  # in the window the user works in
     ctx.window.find_panel.open(replace=replace)
 
@@ -54,15 +76,24 @@ def toggle_find_results(ctx: CommandContext) -> None:
     ctx.window.panes.toggle("find_results")
 
 
-@commands.command("find.next", title="Find: Find Next", is_enabled=has_view)
+@commands.command("find.next", title="Find: Find Next", is_enabled=_can_find)
 def find_next(ctx: CommandContext) -> None:
-    """F3: go to the next match of the find panel's query."""
+    """F3: go to the next match of the find panel's query (a diff tab: of the find bar's)."""
+    tab = _diff_tab(ctx)
+    if tab is not None:
+        tab.controller.find("next")
+        return
     ctx.window.find_panel.find_next(forward=True)
 
 
-@commands.command("find.prev", title="Find: Find Previous", is_enabled=has_view)
+@commands.command("find.prev", title="Find: Find Previous", is_enabled=_can_find)
 def find_prev(ctx: CommandContext) -> None:
-    """Shift+F3: go to the previous match of the find panel's query."""
+    """Shift+F3: go to the previous match of the find panel's query (a diff tab: of the find
+    bar's)."""
+    tab = _diff_tab(ctx)
+    if tab is not None:
+        tab.controller.find("prev")
+        return
     ctx.window.find_panel.find_next(forward=False)
 
 

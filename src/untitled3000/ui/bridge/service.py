@@ -32,6 +32,7 @@ from untitled3000.core.claude_target import ClaudeTarget, TargetRegistry
 from untitled3000.core.paths import path_key
 
 if TYPE_CHECKING:
+    from untitled3000.core.claude_hooks import HookEvent
     from untitled3000.services.claude_bridge.placement import Placer
     from untitled3000.services.claude_bridge.server import (
         Bridge,
@@ -46,6 +47,8 @@ if TYPE_CHECKING:
     from untitled3000.ui.main_frame import MainFrame
 
 log = logging.getLogger(__name__)
+
+CLI_HOOKS_SETTING = "agent_changes.cli_hooks"
 
 STATUS_FIELD = "claude"
 SELECTION_POLL = 0.15  # seconds between selection checks while a client is connected
@@ -105,6 +108,17 @@ class ClaudeBridgeService:
         self._active_sub = registry.on_active_change(self._active_changed)
         self._waiting: dict[str, list[Callable[[], None]]] = {}  # terminal id → proceed()
         self._hooked = False
+        #: ``fn(project_root, path, old_bytes, as_of_ms)`` when Claude Code proposes a change
+        #: with ``openDiff``, before it is shown (so before Claude Code can write the file):
+        #: the file's bytes then (None = it does not exist). GUI thread; the agent changes
+        #: review records them as the file's pre-image.
+        self.open_diff_listeners: list[Callable[[Path, Path, bytes | None, int], None]] = []
+        #: ``fn(project_root)`` when a Claude Code client of that project connected or left
+        self.client_listeners: list[Callable[[Path], None]] = []
+        #: ``fn(terminal_id, project_root, event, done)``: a Claude Code hook event of a
+        #: terminal's ``claude`` (``core/claude_hooks.py``); ``done()`` (once) answers it.
+        #: Set by the agent changes review while it is enabled.
+        self.on_hook: Callable[[str, Path, HookEvent, Callable[[], None]], None] | None = None
         # after every subsystem is installed: the terminal may come after us
         frame.app.dispatcher.post(self.hook_terminal)
 
@@ -230,7 +244,7 @@ class ClaudeBridgeService:
         # which terminal it is — selections and at-mentions go to the active one only
         placement = dataclasses.replace(placement, key=f"{placement.key}/{target.terminal_id}")
         try:
-            ep = bridge.open_endpoint(placement, target)
+            ep = bridge.open_endpoint(placement, target, hooks=self.cli_hooks_wanted())
         except OSError as e:
             self._placement_failed(target, e)
             return
@@ -275,7 +289,33 @@ class ClaudeBridgeService:
             on_done=done,
         )
 
-    def _new_bridge(self, root: Path, *, token: str | None = None) -> Bridge:
+    def cli_hooks_wanted(self) -> bool:
+        """New Claude Code terminals get the hooks of the agent changes review
+        (``agent_changes.enabled`` and ``agent_changes.cli_hooks``)."""
+        settings = self.frame.app.settings
+        return bool(settings.get("agent_changes.enabled", True)) and bool(
+            settings.get(CLI_HOOKS_SETTING, True)
+        )
+
+    def hook_event(
+        self,
+        bridge: Bridge,
+        terminal_id: str,
+        root: Path,
+        event: HookEvent,
+        done: Callable[[], None],
+    ) -> None:
+        """BridgeHost: a Claude Code hook event (GUI thread) → :attr:`on_hook`; ``done()``
+        lets the listener answer the request."""
+        handler = self.on_hook
+        if self._closed or handler is None:
+            done()
+            return
+        handler(terminal_id, root, event, done)
+
+    def _new_bridge(
+        self, root: Path, *, token: str | None = None, hooks_token: str | None = None
+    ) -> Bridge:
         from untitled3000 import __version__
         from untitled3000.platform import pid_alive
         from untitled3000.services.claude_bridge.server import Bridge
@@ -289,6 +329,7 @@ class ClaudeBridgeService:
             editor_pid=os.getpid(),
             server_version=__version__,
             token=token,
+            hooks_token=hooks_token,
             alive=pid_alive,
         )
 
@@ -326,6 +367,11 @@ class ClaudeBridgeService:
         self._flush_mentions(bridge)
         self._update_status()
         self._sync_timer()
+        for fn in list(self.client_listeners):
+            try:
+                fn(bridge.project_root)
+            except Exception:
+                log.exception("client listener failed")
 
     def client_gone(self, bridge: Bridge, client: ClientInfo) -> None:
         if self._diffs is not None:
@@ -619,22 +665,34 @@ class ClaudeBridgeService:
         from untitled3000.core.async_bridge import run_async
 
         key = self.bridge_key(bridge)
-        old = {k: (ep.placement, ep.port, set(ep.targets)) for k, ep in bridge.endpoints.items()}
+        old = {
+            k: (ep.placement, ep.port, set(ep.targets), ep.hooks.port if ep.hooks else None)
+            for k, ep in bridge.endpoints.items()
+        }
         app = self.frame.app
 
         def reopen(_: Any) -> None:
             if self._closed or self.bridges.get(key) is not bridge:
                 return
-            fresh = self._new_bridge(bridge.project_root, token=bridge.token)
+            # the running claude processes keep their hook URL and token
+            fresh = self._new_bridge(
+                bridge.project_root, token=bridge.token, hooks_token=bridge.hooks_token
+            )
             self.bridges[key] = fresh
             if self._diffs is not None:
                 self._diffs.bridge_stopped(bridge)
-            for placement, port, tids in old.values():
+            for placement, port, tids, hooks_port in old.values():
                 targets = [t for tid in tids if (t := self.registry.get(tid)) is not None]
                 if not targets:
                     continue
                 try:
-                    ep = fresh.open_endpoint(placement, targets[0], port=port)
+                    ep = fresh.open_endpoint(
+                        placement,
+                        targets[0],
+                        port=port,
+                        hooks=hooks_port is not None,
+                        hooks_port=hooks_port or 0,
+                    )
                 except OSError as e:
                     self._placement_failed(targets[0], e)
                     continue

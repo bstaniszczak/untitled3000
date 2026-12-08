@@ -52,6 +52,7 @@ from untitled3000.core.wsl import (
     WSL_EXE_ENV,
     WslMode,
     decode_wsl_output,
+    git_share_env,
     git_trust_env,
     is_service_error,
     wsl_command,
@@ -67,6 +68,7 @@ DEFAULT_TIMEOUT = 120.0  # s, local commands (status on a huge repo can be slow 
 NETWORK_TIMEOUT = 900.0  # s, fetch / pull / push / commit (hooks, signing prompts)
 LOCK_RETRIES = (0.1, 0.25, 0.5)  # s between attempts when another git holds a lock
 CONFIG_TTL = 2.0  # s an untrusted repository's configuration listing is reused
+FALLBACK_RETRY_S = 60.0  # s before git inside WSL is tried again after WSL itself failed
 
 # Variables that point git at a different repository / index: a hook or a terminal could
 # have left them in our environment.
@@ -208,8 +210,10 @@ class GitRunner:
     ``wsl_env`` holds the variables passed to it (``env`` has Windows values and is not
     passed). When git is missing in the distribution or ``wsl.exe`` fails, that distribution
     falls back to Git for Windows over the file share, announced once through
-    ``on_notice`` (called on the loop thread) and the log. ``wsl`` replaces the shared
-    probe cache (tests).
+    ``on_notice`` (called on the loop thread) and the log. A fallback caused by a failure
+    of WSL itself while a command ran (the service did not answer, e.g. after the computer
+    slept) is tried again after :data:`FALLBACK_RETRY_S` seconds; a distribution without
+    a usable git stays on Git for Windows. ``wsl`` replaces the shared probe cache (tests).
 
     Trust (``trust``, called on the loop thread with a command's cwd): a command in a folder
     that is not trusted lists the repository's configuration first (``git config --list
@@ -240,6 +244,8 @@ class GitRunner:
         self._wsl_env = dict(wsl_env or {})
         self.wsl = wsl if wsl is not None else wsl_service.PROGRAMS
         self._fallback: dict[str, str] = {}  # distro (casefolded) → why Windows git is used
+        self._retry_at: dict[str, float] = {}  # distro → time.monotonic() of the next try
+        self._noticed: set[str] = set()  # distros whose fallback was announced
         self.on_notice = on_notice
         self.trust = trust
         # cwd key -> (time.monotonic(), entries or None) of an untrusted repository
@@ -269,6 +275,8 @@ class GitRunner:
         if mode != self.wsl_mode:
             self.wsl_mode = mode
             self._fallback.clear()
+            self._retry_at.clear()
+            self._noticed.clear()
             self.wsl.forget()
 
     # ------------------------------------------------------------------ WSL
@@ -283,8 +291,12 @@ class GitRunner:
         if parts is None:
             return None
         distro, linux_cwd = parts
-        if distro.casefold() in self._fallback:
-            return None
+        key = distro.casefold()
+        if key in self._fallback:
+            retry_at = self._retry_at.get(key)
+            if retry_at is None or time.monotonic() < retry_at:
+                return None
+            del self._fallback[key], self._retry_at[key]  # WSL may be back: try it again
         res = await self.wsl.probe(distro, "git", env=self._wsl_env)
         if not res.ok:
             self._fall_back(distro, res.detail)
@@ -295,11 +307,19 @@ class GitRunner:
         """Why ``distro`` uses Git for Windows (None: it does not, or was not tried yet)."""
         return self._fallback.get(distro.casefold())
 
-    def _fall_back(self, distro: str, reason: str) -> None:
+    def _fall_back(self, distro: str, reason: str, *, retry: bool = False) -> None:
+        """``retry``: the failure may pass (WSL itself failed) — the distribution's git is
+        tried again after :data:`FALLBACK_RETRY_S` seconds."""
         key = distro.casefold()
         if key in self._fallback:
             return
         self._fallback[key] = reason
+        if retry:
+            self._retry_at[key] = time.monotonic() + FALLBACK_RETRY_S
+        if key in self._noticed:  # announced before: a WSL that stays down is not news
+            log.debug("git inside WSL (%s) is still not usable: %s", distro, reason)
+            return
+        self._noticed.add(key)
         msg = (
             f"git inside WSL ({distro}) is not usable: {reason} — using Git for Windows "
             "over \\\\wsl.localhost instead (slower; setting git.wsl_mode)"
@@ -457,6 +477,7 @@ class GitRunner:
             full_env = _base_env(write, {**self._extra_env, **(env or {})})
             # WSL repos: "dubious ownership" - Git for Windows trusts the trusted folder
             full_env.update(git_trust_env(cwd_s, full_env, root=self.trusted_root(cwd)))
+            full_env.update(git_share_env(cwd_s, full_env))  # no mode changes over the share
             if safety is not None:
                 full_env.update(config_env(safety[0], full_env))
                 full_env.update(safety[1])
@@ -499,7 +520,7 @@ class GitRunner:
             lines = (decode_wsl_output(out).strip() or decode_wsl_output(err).strip()).splitlines()
             reason = lines[0] if lines else f"wsl.exe exit code {rc:#x}"
             self.log.finish(rec, "failed", duration=dur, returncode=rc, stderr=reason)
-            self._fall_back(distro, reason)
+            self._fall_back(distro, reason, retry=True)
             return await self._run_once(args, cwd, input, write, timeout, env, progress, safety)
         err_text = err.decode("utf-8", "replace")
         self.log.finish(

@@ -61,11 +61,12 @@ from untitled3000.core.claude_target import (
 )
 from untitled3000.core.disposable import Disposable
 from untitled3000.core.paths import display_name, path_key
+from untitled3000.core.terminal_views import CONSOLE, shown_key, tab_labels
 
 if TYPE_CHECKING:
     from untitled3000.core.terminal_profiles import ComposeLaunch, LaunchPlan, Profile
     from untitled3000.core.theme import Theme
-    from untitled3000.services.terminal.prompt import IdleTracker, ModeTracker
+    from untitled3000.services.terminal.prompt import IdleTracker, ModeTracker, TurnWatch
     from untitled3000.services.terminal.session import TerminalProcess
     from untitled3000.ui.main_frame import MainFrame
     from untitled3000.ui.terminal.pane import TerminalPane
@@ -131,6 +132,9 @@ class Terminal:
     idle: IdleTracker | None = None
     modes: ModeTracker = field(default_factory=_mode_tracker)
     waiting: _Waiting | None = None  # the one prompt waiting for a busy Claude Code
+    gating: bool = False  # a prompt waits for the before-prompt gate (a checkpoint)
+    gate_id: int = 0  # the current gate (a late proceed() of an older one does nothing)
+    turn: TurnWatch | None = None  # the editor's last prompt: its turn has not ended yet
     echo_at: float = 0.0  # time.monotonic() of the last output (submit after a paste)
     hooks_pending: int = 0
     hook_timer: Cancellable | None = None
@@ -160,6 +164,30 @@ class Terminal:
         return self.process.pid if self.process is not None else None
 
 
+@dataclass
+class TabView:
+    """Something a terminal's tab can show in place of its console (the Agent changes list
+    of a Claude Code terminal): a tab at the bottom of the Terminal pane next to *Console*.
+
+    ``window`` is a child of the Terminal pane; ``title()`` is the tab's label now;
+    ``applies(terminal)`` says which terminals have the view; ``shown()`` is called after
+    a refresh while the view's tab is on screen — the view itself or only its label
+    (:meth:`TerminalManager.tab_view_visible` tells them apart) — like a pane's
+    ``on_shown``; ``focus()``
+    gives it the keyboard; ``console_mark(terminal_id)`` true puts a dot on that terminal's
+    *Console* tab while this view covers it (its console wants the user); ``left(terminal_id)``
+    is called when the user goes back to that terminal's console."""
+
+    key: str
+    title: Callable[[], str]
+    window: wx.Window
+    applies: Callable[[Terminal], bool]
+    shown: Callable[[], None] | None = None
+    focus: Callable[[], None] | None = None
+    console_mark: Callable[[str], bool] | None = None
+    left: Callable[[str], None] | None = None
+
+
 class TerminalManager:
     def __init__(self, frame: MainFrame, pane: TerminalPane) -> None:
         self.frame = frame
@@ -169,6 +197,10 @@ class TerminalManager:
         self.view: TerminalView | None = None
         self.terminals: dict[str, Terminal] = {}
         self.active: dict[str, str] = {}  # project key → terminal id shown for it
+        #: the views a tab can show in place of its console, by key (:meth:`add_tab_view`)
+        self.tab_views: dict[str, TabView] = {}
+        #: terminal id → the key of the view its tab shows (absent: its console)
+        self.tab_view_of: dict[str, str] = {}
         self.closed = False
         self.clock: Callable[[], float] = time.monotonic
         self._n = 0
@@ -178,6 +210,14 @@ class TerminalManager:
         self._last_report_request: dict[str, float] = {}
         self._auto_started: set[str] = set()
         self._prompt_listeners: list[Callable[[PromptEvent], None]] = []
+        #: ``gate(terminal_id, root, text, proceed)`` runs before a prompt is typed; the prompt
+        #: is typed when it calls ``proceed()`` (once). The agent changes review takes its
+        #: checkpoint there. None: typed at once.
+        self.before_prompt: Callable[[str, Path | None, str, Callable[[], None]], None] | None = (
+            None
+        )
+        self._turn_listeners: list[Callable[[str, Path | None], None]] = []
+        self._turn_timer: Cancellable | None = None
         self._link_cache: dict[str, tuple[bool, float]] = {}  # path → (is a file, when)
         # font / colours / key settings apply to open terminals at once
         self._settings_sub = self.app.settings.subscribe(self._settings_changed)
@@ -383,6 +423,72 @@ class TerminalManager:
         view = self.view
         if view is not None and view.web is not None:
             view.call("show", cur.id if cur else None, False)
+        self.refresh_tab_views()
+
+    # == the views of a tab (Console | …) ==================================================
+    def add_tab_view(self, view: TabView) -> Disposable:
+        """Offer ``view`` in the tabs of the terminals it applies to (see :class:`TabView`)."""
+        self.tab_views[view.key] = view
+        self.pane.add_extra(view.key, view.window)
+        self.refresh_tab_views()
+
+        def remove() -> None:
+            if self.tab_views.get(view.key) is view:
+                del self.tab_views[view.key]
+                self.pane.remove_extra(view.key)
+                self.refresh_tab_views()
+
+        return Disposable(remove)
+
+    def views_of(self, t: Terminal | None) -> list[TabView]:
+        return [v for v in self.tab_views.values() if t is not None and v.applies(t)]
+
+    def view_key(self, t: Terminal | None) -> str:
+        """What ``t``'s tab shows: the key of one of its views, else the console."""
+        if t is None:
+            return CONSOLE
+        return shown_key(self.tab_view_of.get(t.id), (v.key for v in self.views_of(t)))
+
+    def tab_view_visible(self, key: str) -> bool:
+        """The view ``key`` is on screen: the pane is shown and the current terminal's tab
+        shows it."""
+        return self.pane_shown() and self.view_key(self.current()) == key
+
+    def refresh_tab_views(self) -> None:
+        """Bring the pane's bottom tabs and its body in line with the current terminal (its
+        views, the one shown, their labels); tell the views whose tab is on screen."""
+        if self.closed or not self.pane:
+            return
+        cur = self.current()
+        views = self.views_of(cur)
+        key = self.view_key(cur)
+        attention = cur is not None and any(
+            v.console_mark is not None and v.console_mark(cur.id) for v in views
+        )
+        self.pane.show_views(tab_labels([(v.key, v.title()) for v in views], key, attention), key)
+        if views and self.pane_shown():
+            for view in views:
+                if view.shown is not None:
+                    view.shown()
+
+    def show_tab_view(self, terminal_id: str, key: str, *, focus: bool = True) -> None:
+        """Show the view ``key`` (or the console) in ``terminal_id``'s tab."""
+        t = self.terminals.get(terminal_id)
+        if t is None:
+            return
+        before = self.view_key(t)
+        if key == CONSOLE:
+            self.tab_view_of.pop(t.id, None)
+        else:
+            self.tab_view_of[t.id] = key
+        after = self.view_key(t)
+        if before != CONSOLE and after == CONSOLE:
+            left = self.tab_views.get(before)
+            if left is not None and left.left is not None:
+                left.left(t.id)
+        self.refresh_tab_views()
+        if focus and t is self.current():
+            self.focus()
 
     def tooltip(self, t: Terminal) -> str:
         """The tab's tool tip: for Claude Code its configuration folder."""
@@ -405,12 +511,21 @@ class TerminalManager:
             self._focus_web()
 
     def focus(self) -> None:
+        """Give the keyboard to the current tab: its console, or the view it shows."""
         t = self.current()
-        if t is not None and self.view is not None:
+        if t is None:
+            return
+        if self.view is not None and self.view_key(t) == CONSOLE:
             self.view.call("focus", t.id)
-            self._focus_web()
+        self._focus_web()
 
     def _focus_web(self) -> None:
+        """Give the keyboard to what the current tab shows: its console, or its view."""
+        shown = self.tab_views.get(self.view_key(self.current()))
+        if shown is not None:
+            if shown.focus is not None and self.pane_shown():
+                shown.focus()
+            return
         view = self.view
         if view is not None and view.web is not None and self.pane_shown():
             view.web.SetFocus()
@@ -836,6 +951,7 @@ class TerminalManager:
             t.process.kill()
         self._ended(t)
         self.terminals.pop(t.id, None)
+        self.tab_view_of.pop(t.id, None)
         key = self._key(t.root)
         if self.active.get(key) == t.id:
             mine = self.of_project(t.root)
@@ -859,6 +975,9 @@ class TerminalManager:
         self._settings_sub.dispose()
         if self._pump_timer is not None:
             self._pump_timer.cancel()
+        if self._turn_timer is not None:
+            self._turn_timer.cancel()
+            self._turn_timer = None
         for t in list(self.terminals.values()):
             if t.hook_timer is not None:
                 t.hook_timer.cancel()
@@ -888,7 +1007,11 @@ class TerminalManager:
         t = self.terminals.get(tid)
         if t is None or t.process is None:
             return
-        if t.idle is not None:
+        from untitled3000.services.terminal.prompt import is_terminal_reply
+
+        # the terminal's own reports (focus in / out, ...) are not the user typing: they
+        # must not hold a prompt back or count as text typed into Claude Code
+        if t.idle is not None and not is_terminal_reply(data):
             t.idle.input(self.clock())
         t.process.write(data)
 
@@ -1146,6 +1269,10 @@ class TerminalManager:
         elif action == "menu" and t is not None:
             self.select(t.id, focus=False)
             self.page_menu(t.id, False)
+        elif action == "view" and tid:  # a bottom tab: ``tid`` is the view's key
+            cur = self.current()
+            if cur is not None:
+                self.show_tab_view(cur.id, tid)
         elif action == "new":
             self.new_terminal()
         elif action == "profiles" or action == "pane_menu":
@@ -1197,6 +1324,10 @@ class TerminalManager:
             if queue:
                 return self._enqueue(t, text, if_input, "Claude Code is starting")
             return SendResult("refused", "Claude Code is starting")
+        if t.gating:  # the last prompt waits for its checkpoint: this one after it
+            if queue:
+                return self._enqueue(t, text, if_input, "the editor is taking a checkpoint")
+            return SendResult("refused", "the editor is taking a checkpoint")
         st = t.idle.state(self.clock())
         if st.kind == "idle":
             replaced = self._drop_waiting(t, "dropped", "a newer prompt was sent")
@@ -1302,6 +1433,7 @@ class TerminalManager:
                 return
             proc.write("\r")  # Enter as its own keystroke: a paste with line breaks stays text
             busy()
+            self._arm_turn(t)
 
         def paste() -> None:
             if not alive():
@@ -1370,7 +1502,99 @@ class TerminalManager:
                 self.dispatcher.call_later(CLEAR_KEY_DELAY, paste)
 
         busy()
-        press(0)
+        gate = self.before_prompt
+        if gate is None:
+            press(0)
+            return
+        t.gate_id += 1
+        token = t.gate_id
+        t.gating = True
+        used = False
+        opened = self.clock()
+
+        def proceed() -> None:
+            # one-shot, and only for this gate: a timer or a late answer of an older gate
+            # must neither type its prompt again nor release a newer gate
+            nonlocal used
+            if used:
+                return
+            used = True
+            if t.gate_id != token or not t.gating:
+                return
+            t.gating = False
+            idle = t.idle
+            if alive() and idle is not None and idle.last_input > opened and if_input != "append":
+                # the user typed into Claude Code while the gate was open: the input was
+                # checked before it, so never paste into (refuse) or wipe (replace) that text
+                failed("you typed in Claude Code while the prompt waited for its checkpoint")
+            elif alive():
+                busy()
+                press(0)
+            if t.waiting is not None:
+                self._schedule_pump()
+
+        try:
+            gate(t.id, t.root, text, proceed)
+        except Exception:
+            log.exception("terminal %s: the before-prompt gate failed", t.id)
+            proceed()
+
+    # -- the end of a turn (a heuristic: services/terminal/prompt.TurnWatch) -----------------
+    def on_turn_end(self, listener: Callable[[str, Path | None], None]) -> Disposable:
+        """``listener(terminal_id, root)`` when Claude Code looks idle again after a prompt
+        the editor submitted (:class:`~untitled3000.services.terminal.prompt.TurnWatch`)."""
+        self._turn_listeners.append(listener)
+
+        def remove() -> None:
+            if listener in self._turn_listeners:
+                self._turn_listeners.remove(listener)
+
+        return Disposable(remove)
+
+    def turn_pending(self, root: Path | None) -> bool:
+        """A prompt the editor sent to a Claude Code of ``root`` is still being worked on
+        (or waits to be typed)."""
+        return any(
+            t.alive and (t.turn is not None or t.gating or t.waiting is not None)
+            for t in self.of_project(root)
+        )
+
+    def _arm_turn(self, t: Terminal) -> None:
+        if t.idle is None or not self._turn_listeners:
+            return
+        from untitled3000.services.terminal.prompt import TurnWatch
+
+        t.turn = TurnWatch(t.idle.output_seq, self.clock())
+        if self._turn_timer is None and not self.closed:
+            self._turn_timer = self.dispatcher.call_later(PUMP_INTERVAL, self._turn_tick)
+
+    def _turn_tick(self) -> None:
+        self._turn_timer = None
+        if self.closed:
+            return
+        now = self.clock()
+        armed = False
+        for t in list(self.terminals.values()):
+            w = t.turn
+            if w is None:
+                continue
+            if not t.alive or t.idle is None:
+                t.turn = None
+                continue
+            st = t.idle.state(now)
+            if w.finished(st.kind, t.idle.output_seq, now):
+                t.turn = None
+                for fn in list(self._turn_listeners):
+                    try:
+                        fn(t.id, t.root)
+                    except Exception:
+                        log.exception("terminal: turn listener failed")
+                continue
+            if st.reason == "waiting for the terminal screen":
+                self._request_report(t)
+            armed = True
+        if armed:
+            self._turn_timer = self.dispatcher.call_later(PUMP_INTERVAL, self._turn_tick)
 
     def _schedule_pump(self) -> None:
         if self._pump_timer is None and not self.closed:
@@ -1395,7 +1619,7 @@ class TerminalManager:
             if now >= w.prompt.expires_at:
                 self._drop_waiting(t, "expired", "Claude Code stayed busy too long")
                 continue
-            if t.state != "running" or t.idle is None:
+            if t.state != "running" or t.idle is None or t.gating:
                 waiting = True
                 continue
             st = t.idle.state(now)

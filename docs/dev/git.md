@@ -171,9 +171,16 @@ concurrent callers share one probe, off the GUI thread — it boots a stopped di
 Probe failure (git not installed → exit 127, unknown distribution → `wsl.exe` exit
 `0xFFFFFFFF` with its message, timeout 60 s) or a later `wsl.exe` service error / missing
 `wsl.exe` → that distribution falls back to Git for Windows (with the `safe.directory`
-trust) for the rest of the run, announced **once** through `GitRunner.on_notice` (the hub
-shows it like a git error) and the log. The command that hit a service error is re-run with
-Git for Windows (git never started). Changing `git.wsl_mode` forgets probes and fallbacks.
+trust), announced **once** per run through `GitRunner.on_notice` (the hub shows it like a
+git error) and the log. The command that hit a service error is re-run with Git for Windows
+(git never started). A fallback caused by a service error while a command ran (WSL did not
+answer, e.g. after the computer slept) is tried again after `FALLBACK_RETRY_S` (60 s); a
+failed probe or a missing `wsl.exe` keeps the fallback for the rest of the run. Changing
+`git.wsl_mode` forgets probes and fallbacks.
+
+Git for Windows on a WSL path always runs with `core.fileMode=false` (command scope,
+`core/wsl.git_share_env`): the repository's own `core.fileMode=true` would list every
+executable file as modified, because Windows does not see the executable bit over the share.
 
 **Command log.** Records of commands run inside carry `wsl = (distro, linux_cwd)` and
 `display = ("git", …args)`; `command_line` is `wsl.exe -d Ubuntu-22.04 --cd /home/me/p git

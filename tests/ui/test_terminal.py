@@ -56,6 +56,9 @@ def _settings(frame: Any, extra: dict[str, Any] | None = None) -> None:
     }
     if extra:
         data["terminal"].update(extra)
+    # the stand-in for Claude Code is Python and posts no hooks: no ``--settings`` argument
+    # of the agent changes review for it (the scenario tests have a stand-in that reads it)
+    data["agent_changes"] = {"cli_hooks": False}
     frame.app.settings.set_layer("user", parse_settings_object(data))
 
 

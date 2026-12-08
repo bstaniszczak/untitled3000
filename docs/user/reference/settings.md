@@ -31,6 +31,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `editor.technology` | `"directwrite"` | *appearance.* text rendering: "directwrite" (smooth, default) \| "gdi" |
 | `editor.minimap` | `true` | *appearance.* show the minimap (hidden automatically above files.large_file_threshold_mb) |
 | `editor.minimap_width` | `110` | *appearance.* minimap width in pixels |
+| `editor.plugin_effects` | `true` | *appearance.* one switch for everything plugins draw, shake or play on top of the editor (particles, screen shake, sounds); false = they do nothing. With the system's "reduce motion" preference on, drawn effects and shaking stay off anyway (sounds are not affected) |
 | `editor.sticky_scroll` | `true` | *appearance.* keep the header lines of the scopes around the first visible line (class, def, if, ...) pinned at the top of the editor; needs a syntax with folding, off in large files |
 | `editor.sticky_scroll_max_lines` | `5` | *appearance.* most header lines sticky scroll pins (1–10; with more scopes the innermost ones are kept) |
 | `editor.tab_size` | `4` | *editing.* width of a tab / one indentation level, in columns |
@@ -79,6 +80,14 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `session.hot_exit` | `true` | *editing.* closing the window keeps unsaved tabs in the session (no "save changes?" prompt); they come back next time |
 | `session.autosave_seconds` | `15` | *editing.* how often the session (tabs, carets, unsaved text) is saved in the background, for crash safety; 0 = only on close |
 | `session.undo_history_mb` | `4` | *editing.* undo/redo history kept with each unsaved tab across restarts (hot exit): at most this many MB of edited text per tab, oldest steps are dropped first; 0 = don't keep it |
+
+## `agent_changes`
+
+| Key | Default | Description |
+|---|---|---|
+| `agent_changes.enabled` | `true` | *agent changes review: checkpoints taken before an AI agent changes files, kept in the project's .untitled/local/agent-changes folder or in the editor's data folder; the content before a change is kept in the local history.* take a checkpoint before every prompt the editor sends to Claude Code (and when its turn looks finished) and note the files changed while it is connected, for the Agent changes pane; false = none of this (the pane still shows existing checkpoints) |
+| `agent_changes.cli_hooks` | `true` | *agent changes review: checkpoints taken before an AI agent changes files, kept in the project's .untitled/local/agent-changes folder or in the editor's data folder; the content before a change is kept in the local history.* also take a checkpoint before a prompt typed straight into Claude Code in the editor's terminal and when its turn ends, and learn from Claude Code which files its Edit / Write tools write, reading each file before the write (Claude Code hooks passed to the claude the editor starts with --settings; nothing is written to Claude Code's settings files; needs a Claude Code version with HTTP hooks and a trusted folder); applies to Claude Code terminals started afterwards; false = checkpoints only for prompts the editor sends, changed files found by the file watcher / a search only |
+| `agent_changes.keep_checkpoints` | `100` | *agent changes review: checkpoints taken before an AI agent changes files, kept in the project's .untitled/local/agent-changes folder or in the editor's data folder; the content before a change is kept in the local history.* checkpoints kept per project (the newest ones); older ones are deleted when a new one is taken. A turn of Claude Code takes two (before the prompt, at its end), and the Agent changes pane lists since the first prompt of the Claude Code session: changes of turns older than the kept checkpoints leave that list |
 
 ## `history`
 

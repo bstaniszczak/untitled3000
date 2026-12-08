@@ -88,6 +88,31 @@ SUBMIT_SETTLE_MAX = 2.0  # s
 PASTE_START = "\x1b[200~"
 PASTE_END = "\x1b[201~"
 _MODE_RE = re.compile(r"\x1b\[\?([0-9;]+)([hl])")
+#: what the terminal itself sends to the program, never a key the user pressed: focus in /
+#: out, cursor position, device attributes, device status, mode reports, mouse reports
+#: (CSI), and the answers to OSC / DCS queries
+_REPLY_RE = re.compile(
+    "(?:"
+    r"\x1b\[[IO]"
+    r"|\x1b\[\d+;\d+R"
+    r"|\x1b\[[?>=]?[\d;]*c"
+    r"|\x1b\[\??\d+n"
+    r"|\x1b\[\??[\d;]+\$y"
+    r"|\x1b\[<\d+;\d+;\d+[Mm]"
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\x1bP[^\x1b]*\x1b\\"
+    ")+"
+)
+
+
+def is_terminal_reply(data: str) -> bool:
+    """``data`` (what the terminal page sends to the program) holds only reports of the
+    terminal itself (focus in / out, cursor position, device attributes, mouse, OSC / DCS
+    answers) - nothing the user typed. Claude Code turns focus reports on, so giving the
+    terminal the focus sends one."""
+    return bool(data) and _REPLY_RE.fullmatch(data) is not None
+
+
 #: Control characters pasted text never carries: C0 except tab / line feed / carriage
 #: return (ESC included), DEL and the C1 range (U+0080 to U+009F, e.g. U+009B = CSI).
 _PASTE_CONTROLS = re.compile("[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]")
@@ -237,6 +262,27 @@ class IdleTracker:
     @staticmethod
     def _solid(rep: ScreenReport, i: int) -> str:
         return rep.solid[i] if i < len(rep.solid) else rep.lines[i]
+
+
+#: a turn is not over before this many seconds after the prompt was submitted (Claude Code
+#: may redraw its empty prompt once before its "working" line shows)
+MIN_TURN_S = 2.0
+
+
+@dataclass
+class TurnWatch:
+    """The end of a turn, a **heuristic** on top of :class:`IdleTracker`: armed when the
+    editor submitted a prompt (Enter pressed), over once Claude Code printed something since
+    (``output_seq`` moved), at least :data:`MIN_TURN_S` passed and the idle heuristic says
+    it is back at its prompt (``idle``, or ``input`` = the user already typed the next
+    one). A dialog (permission question) or the "working" line keep it running. It cannot
+    tell a turn that ended from one that waits for nothing visible."""
+
+    seq: int  # IdleTracker.output_seq when the prompt was submitted
+    at: float  # monotonic seconds of the submit
+
+    def finished(self, kind: str, output_seq: int, now: float) -> bool:
+        return output_seq > self.seq and now - self.at >= MIN_TURN_S and kind in ("idle", "input")
 
 
 def _compile(pattern: str) -> re.Pattern[str] | None:

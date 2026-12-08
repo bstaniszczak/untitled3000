@@ -181,7 +181,7 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `has_project` | true when a folder/project is open |
 | `docs_active` | true when the active tab is the documentation viewer (Help → Documentation) |
 | `diff_focus` | true when the keyboard focus is in a diff tab's page (the diff view) |
-| `history_diff` | true while the active tab is a local history diff (a stored version of a file against its current text): `history.restore_version` applies |
+| `history_diff` | true while the active tab is a local history diff (a stored version of a file against its current text): `history.restore_version` and `history.restore_hunk` apply |
 | `edit_preview_focus` | true when the keyboard focus is in the Edit Preview pane (a multi-file edit waiting to be applied) |
 | `completion_visible` | true while the completion list (language server, plugins) is shown |
 | `debug_active` | true while a debug session is starting or running (paused or not) |
@@ -198,6 +198,9 @@ Defined in `src/untitled3000/data/default_keymap.jsonc`. Override them in your u
 | `docker_focus` | true when the keyboard focus is in the Docker pane |
 | `docker_ready` | true when Docker was checked for the current project and can be used (a compose file, the docker CLI, a running engine, Compose v2); false until the Docker pane was shown or a docker command ran |
 | `docker_debug_service` | true when this window runs a compose service of the shown project in debug mode (Docker: Run Service in Debug Mode) that has not been run normally again |
+| `agent_changes_pane` | true when the Agent changes list (in a Claude Code terminal's tab or in its own pane) has the keyboard focus |
+| `agent_diff` | true when the active tab is an agent changes diff (a file since a checkpoint) |
+| `agent_has_changes` | true when the Agent changes pane lists at least one changed file |
 | `<plugin>.*` | plugin-defined: keys a plugin sets for its own `when` clauses, always in its namespace `<plugin name>.` (e.g. `vim.mode`) — see the plugin's documentation |
 | `tree_view` | in a plugin tree view's context menu: the view, `<plugin name>.<view id>` |
 | `tree_item_context` | in a plugin tree view's context menu: the `context` string of the item clicked (absent when the item has none), e.g. `tree_item_context == 'table'` |

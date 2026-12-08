@@ -290,6 +290,37 @@ def test_gutter_selection_messages_and_stage_keys(diff: DiffPage) -> None:
     diff.until("document.documentElement.classList.contains('busy')", lambda v: v is False)
 
 
+def test_restore_buttons_follow_the_restore_cap(diff: DiffPage) -> None:
+    msg = docs.small_init()
+    rows = msg["doc"]["rows"]
+    diff.init(dict(msg, caps=dict(msg["caps"], restore=False)))
+    none = diff.probe("document.querySelectorAll('[data-a=restore-hunk]').length")
+    assert none == 0
+    diff.init(dict(msg, caps=dict(msg["caps"], restore=True), version=2))
+    dom = diff.probe(
+        "{hunks: document.querySelectorAll('.hunk').length,"
+        " restore: document.querySelectorAll('.hunk [data-a=restore-hunk]').length,"
+        " label: document.querySelector('[data-a=restore-hunk]').textContent}"
+    )
+    assert dom["restore"] == dom["hunks"] == len(msg["doc"]["hunks"])
+    assert dom["label"] == "Restore hunk"
+    diff.js("document.querySelectorAll('[data-a=restore-hunk]')[1].click();")
+    got = diff.wait_op("restore", lambda m: m.get("hunk") == 1)
+    assert isinstance(got["req"], int)
+    # a selection of change rows: the bar offers "Restore lines", the request carries the rows
+    change = next(i for i, r in enumerate(rows) if r[0] in "+-")
+    diff.js(
+        MOUSE + f"var g = document.querySelector('.ln[data-l=\"{change}\"] .gn');"
+        " __mouse(g, 'mousedown'); __mouse(g, 'mouseup');"
+    )
+    diff.until(
+        "document.getElementById('selbar').textContent", lambda t: "Restore lines" in t, timeout=10
+    )
+    diff.js("document.querySelector('[data-a=sel-restore]').click();")
+    sel = diff.wait_op("restore", lambda m: "rows" in m)
+    assert change in sel["rows"]
+
+
 def test_messages_carry_the_shown_init_version(diff: DiffPage) -> None:
     msg = docs.small_init()
     diff.init(dict(msg, version=7))
@@ -363,6 +394,29 @@ def test_nav_and_reveal_answer_with_status(diff: DiffPage) -> None:
     )
     diff.send({"op": "reveal", "side": "new", "line": 5000})
     assert diff.wait_op("status", lambda m: m["text"] == "Line 5000 is not in this diff")
+
+
+def test_find_searches_rows_that_are_not_rendered(diff: DiffPage) -> None:
+    diff.init(docs.big_init(5000))
+    diff.send({"op": "find", "action": "show"})
+    diff.until("document.activeElement.id", lambda v: v == "find-q")
+    diff.js(
+        "var q = document.getElementById('find-q'); q.value = 'extra_4640';"
+        " q.dispatchEvent(new Event('input', {bubbles: true}));"
+    )
+    diff.until("diffview.stats().find.matches", lambda n: n == 1)
+    # the match is far below the first screen: the page scrolled there and highlighted it
+    diff.until("diffview.stats().find.marks", lambda n: n >= 1)
+    assert diff.stats()["domLines"] < 1000
+    assert diff.probe("document.getElementById('find-n').textContent") == "1 / 1"
+    diff.send({"op": "layout", "layout": "split"})
+    diff.until(
+        "diffview.stats().find", lambda f: f["matches"] == 1 and f["marks"] >= 1 and f["open"]
+    )
+    diff.send({"op": "find", "action": "close"})
+    diff.until("diffview.stats().find", lambda f: not f["open"] and f["marks"] == 0)
+    diff.send({"op": "find", "action": "next"})  # the query is still there: searches again
+    diff.until("diffview.stats().find", lambda f: f["matches"] == 1 and f["marks"] >= 1)
 
 
 def test_threads_orphans_review_bar_and_viewed(diff: DiffPage) -> None:

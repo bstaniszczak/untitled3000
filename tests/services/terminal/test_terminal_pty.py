@@ -251,6 +251,22 @@ def test_batch_file_arguments_reach_the_program_unchanged(tmp_path: Path) -> Non
     assert json.loads(lines[0]) == BATCH_ARGS
 
 
+@pytest.mark.skipif(not WIN, reason="cmd.exe")
+def test_hook_settings_json_reaches_an_npm_shim_unchanged(tmp_path: Path) -> None:
+    """The inline ``--settings`` of the Claude Code hooks (quotes, braces, ``$``) through a
+    ``claude.cmd`` npm shim."""
+    from untitled3000.core.claude_hooks import hook_argv
+
+    batch = _echo_batch(tmp_path)
+    args = hook_argv(["--model", "opus"], "127.0.0.1", 4712, "t3")
+    assert "/prompt/t3" in args[-1]
+    app, cmdline = windows_command(str(batch), args, os.environ)
+    proc = subprocess.run(f'"{app}"{cmdline}', executable=app, capture_output=True, timeout=30)
+    lines = proc.stdout.decode("utf-8", "replace").strip().splitlines()
+    assert len(lines) == 1, (lines, proc.stderr)
+    assert json.loads(lines[0]) == args
+
+
 @pytest.mark.skipif(not WIN, reason="ConPTY + cmd.exe")
 def test_batch_file_arguments_through_the_pty(tmp_path: Path) -> None:
     batch = _echo_batch(tmp_path)

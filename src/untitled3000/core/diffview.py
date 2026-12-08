@@ -33,6 +33,16 @@ type Selection = dict[int, Collection[int] | None]
 MAX_STYLED_LINE = 2000
 #: The ``op`` values of stage requests and their past tense (status messages).
 STAGE_OPS = {"stage": "Staged", "unstage": "Unstaged", "discard": "Discarded"}
+#: Row operations: a source takes hunks / rows over into the file's buffer (``apply_rows``,
+#: ``caps[op]``): op → (menu verb, busy text, past tense). A source family that needs
+#: another verb adds it here and to ``sources.CAP_NAMES`` (and gives the page a button for
+#: it). ``keep`` / ``undo`` are the agent review's Accept / Revert (``ui/diffview/agent.py``;
+#: not ``accept`` / ``revert``, so that no source's own extra op can shadow them).
+ROW_OPS = {
+    "restore": ("Restore", "Restoring…", "Restored"),
+    "keep": ("Accept", "Accepting…", "Accepted"),
+    "undo": ("Revert", "Reverting…", "Reverted"),
+}
 
 _EOL = re.compile(r"\r\n|\r|\n")
 _SAME_BYTES = re.compile(rb"(.)\1*", re.DOTALL)

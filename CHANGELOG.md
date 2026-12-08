@@ -8,6 +8,109 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **Agent changes: review what Claude Code changed.** A Claude Code terminal now has two
+  tabs at the bottom of the Terminal pane, **Console** | **Agent changes**. The list holds
+  every file changed since a **checkpoint** — by default since the first prompt of the
+  current Claude Code session — with its kind (*added* / *modified* / *deleted*) and +/-
+  lines; the tab's label counts the files (*Agent changes (3)*), and a dot on *Console*
+  says that Claude Code wants you while you look at the list. Enter or a double click
+  opens a diff tab (checkpoint ↔ current text) with *Accept hunk / lines* and *Revert
+  hunk / lines*; *Accept file / all* and *Revert file / all* work from the list. See
+  docs/user/agent-changes.md.
+  - **Checkpoints** are taken before every prompt — one the editor sends and one typed
+    straight into Claude Code —, when a turn ends, and on *Agent: New Checkpoint*. The
+    newest 100 per project are kept; **Since** picks another start of the list.
+  - **How the editor knows what changed.** The Claude Code it starts gets HTTP hooks on
+    its command line (`--settings`, after the terminal profile's own arguments; nothing is
+    written to Claude Code's settings files; a profile passing its own `--settings` gets
+    none): a prompt was submitted, a turn ended, and every write of its file tools (`Edit`,
+    `Write`, `MultiEdit`, `NotebookEdit`, also in a subagent). The editor reads the file
+    before the write (Claude Code waits, at most 3 s), so these files are listed at once,
+    with their exact old content, whatever `.gitignore` says. Other changes (a shell
+    command, a Claude Code without hooks) are found by the file watcher, in a WSL / network
+    project by a search for modified files, and through `git status` of the project's
+    repository and of the repositories inside the project folder (at most 3 folders deep,
+    32 repositories); those ways cannot tell the agent's changes from yours.
+  - **A revert keeps what it replaces.** A file open in a tab changes in its tab (one undo
+    step, not saved — also a tab with unsaved edits); a file that is not open is written on
+    disk, the replaced text kept in the local history; files the agent created go to the
+    recycle bin after one question; when no copy can be kept you are asked first. A file
+    whose old content is not available is listed without a revert.
+  - New commands `agent.new_checkpoint`, `agent.show_changes`, `agent.open_diff`,
+    `agent.accept_file`, `agent.revert_file`, `agent.accept_all`, `agent.revert_all`,
+    `agent.accept_hunk`, `agent.revert_hunk`; new settings `agent_changes.enabled`,
+    `agent_changes.cli_hooks` (both `true`) and `agent_changes.keep_checkpoints` (`100`);
+    new context keys `agent_changes_pane`, `agent_diff`, `agent_has_changes`; new diff-view
+    capabilities and page ops `keep` / `undo`; a new environment variable `U3K_HOOK_TOKEN`
+    for the `claude` the editor starts. In a project without a Claude Code terminal
+    *Agent: Show Changes* shows the list in a pane of its own. The editor's log has a line
+    for every checkpoint, hook event and listing (`agent changes: …`).
+- **Find in the diff view.** Ctrl+F (*Find: Find…*) in a diff tab opens a find bar inside the
+  page (match counter, previous / next, case toggle); F3 / Shift+F3 (*Find: Find Next /
+  Previous*) step through the matches. It searches the text of both sides, including the
+  lines not on screen, highlights all matches in the unified and the split layout, and keeps
+  the query when a live diff refreshes. Plain text only; *Find: Replace…* stays editor-only.
+- **Restore one hunk or some lines from local history.** A history diff tab now has
+  *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
+  right-click menu): the old text goes back into the file's tab, one undo step, nothing
+  saved; a file that is not open is opened first. New command `history.restore_hunk`
+  (*Local History: Restore Hunk*, enabled by `history_diff`; the selection, else the hunk at
+  the cursor; in the text fallback the hunk at the caret). New diff-view capability
+  `restore` and page op `restore` (a generic "row operation": sources can hand the diff
+  view a change to the editor buffer). The history diff's text form now has git-style
+  hunk headers.
+- **Plugin API 1.7.0 (additive; nothing existing changes).** New event `text_edited`: one
+  event per edit of a tab's text (insert or delete, with the character offset, the number
+  of characters and line breaks, and whether it came from undo / redo), so deletes and
+  Enter are visible to plugins without scanning the text. It is not debounced, is hooked
+  only while a plugin listens, costs no text scan per key while typing (also with several
+  carets; the first edit after listening starts or after a file load, and a jump to a new
+  far place, count the characters up to that place once), is skipped for file loads / reloads and
+  hot-exit restores, and fires in large files like `text_changed`. New
+  `View.point_of(pos) -> ViewPoint | None`: where a text position is on screen (x, y in the
+  editor's client pixels, and the line height), `None` when it is not visible. New abstract
+  method on `api.View`; new names `TextEdit`, `ViewPoint`, `EditKind`, `EditOrigin`,
+  `Event.edit`.
+- **Setting `editor.plugin_effects`** (default `true`): one switch for everything plugins
+  draw, shake or play on top of the editor (used by the editor-side effects of the next
+  plugin API; nothing reads it yet). The system's "reduce motion" preference (Windows)
+  keeps drawn effects and shaking off regardless.
+
+### Changed
+- **Code Review pane shows what it loads.** While a pull / merge request loads (details,
+  discussion, changed files) the first column of its row shows a spinner in place of the
+  symbol, following the row that is actually loading; while the list loads (first load,
+  Refresh, another filter, another repository) the table shows a *Loading…* row instead of
+  looking empty. The spinner's timer runs only while something loads.
+
+### Fixed
+- **Git in a WSL project after WSL stopped answering.** When WSL failed once (for example
+  after the computer slept) the editor used Git for Windows for that project until it was
+  restarted, and Git for Windows listed every executable file as modified (it cannot see
+  the executable bit over `\\wsl.localhost`). The distribution's git is now tried again
+  after a minute, and Git for Windows no longer compares file modes in a WSL project.
+- **Local history of projects on WSL / network paths.** Listing a file's local history
+  took several seconds (every time) for a project opened through a WSL or network path
+  (`\\wsl.localhost\...`, `\\server\share\...`), and such projects got an empty `index.db`
+  in `.untitled/local/history/`. Their versions now live in the user data folder
+  (`<data>/history/<project-id>/`, where 0.8.0 already put them after a delay; nothing
+  moves, existing versions are listed as before) and the project folder is not touched; an
+  empty `index.db` left by 0.8.0 is ignored (you can delete it). A project store that
+  fails to read in a run (e.g. on a mapped network drive) is not tried again in that run.
+- **Dragging in the minimap scrolls smoothly.** The editor's position now follows the mouse
+  proportionally along the minimap (as in Sublime Text) instead of jumping to the line under
+  the pointer, which moved dozens of lines per pixel in long files. Pressing inside the
+  highlighted viewport grabs it where you pressed; pressing outside centres it on the pointer.
+- **Prompts sent to Claude Code no longer wait for typing that never happened.** Claude Code
+  turns the terminal's focus reports on, so clicking the terminal sent an escape sequence
+  through the same channel as keys, and the editor took it for you typing. Focus, cursor,
+  device, mode and mouse reports no longer count as input.
+- **The diff view no longer logs an error when it is resized early.** Its horizontal scroll
+  bars were laid out before the widest line had been measured ("Cannot read properties of
+  undefined").
+
+
 ## [0.8.0] - 2026-12-04
 
 ### Added

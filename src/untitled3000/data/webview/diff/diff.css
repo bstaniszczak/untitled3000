@@ -782,6 +782,65 @@ html.busy .act {
 .hbar > div {
   height: 1px;
 }
+/* -- find bar (Ctrl+F) and match highlights ------------------------------------------------- */
+#find {
+  position: fixed;
+  top: 40px; /* diff.js puts it under the header */
+  right: 24px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--dv-panel-bg);
+  color: var(--dv-panel-fg);
+  border: 1px solid var(--dv-border);
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+#find-q {
+  width: 16em;
+  max-width: 40vw;
+  padding: 2px 6px;
+  color: var(--dv-input-fg);
+  background: var(--dv-input-bg);
+  border: 1px solid var(--dv-border);
+  border-radius: 4px;
+  font-family: var(--dv-font);
+  font-size: var(--dv-font-size);
+}
+#find-q:focus {
+  outline: 1px solid var(--dv-accent);
+}
+#find-q.nomatch {
+  border-color: var(--dv-error);
+}
+#find-n {
+  min-width: 5em;
+  text-align: center;
+  white-space: nowrap;
+}
+#find button.on {
+  background: var(--dv-accent);
+  color: var(--dv-bg);
+}
+mark.fm {
+  background: var(--dv-warning);
+  color: inherit;
+  border-radius: 2px;
+  outline: 1px solid transparent;
+}
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  mark.fm {
+    background: color-mix(in srgb, var(--dv-warning) 45%, transparent);
+  }
+}
+mark.fm.cur {
+  background: var(--dv-warning);
+  color: var(--dv-bg);
+  outline-color: var(--dv-fg);
+}
+
 #toast {
   position: fixed;
   right: 12px;

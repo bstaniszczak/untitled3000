@@ -251,6 +251,7 @@ class ProjectStore:
         is_redirected: Callable[[str | os.PathLike[str]], bool] = _is_redirected,
         read_limit: Callable[[], int] | None = None,
         on_corrupt: Callable[[BaseException], None] | None = None,
+        on_read_error: Callable[[BaseException], None] | None = None,
     ) -> None:
         """``store_id``: the id snapshot ids carry (default: :func:`~history_policy.project_id`
         of ``root``). ``untrusted``: the folder lives in a project and may come from someone
@@ -262,7 +263,10 @@ class ProjectStore:
         to what the UI uses, no link / junction is followed under ``blobs/``. A corrupt
         untrusted index is **not** moved aside: the store is unavailable, :attr:`corrupt`
         is set and ``on_corrupt(error)`` is called once (on the calling thread, it must not
-        block); :meth:`replace_corrupt` does the move when the user agrees."""
+        block); :meth:`replace_corrupt` does the move when the user agrees.
+        ``on_read_error(error)``: a read (not a snapshot) failed with an SQLite operational
+        error such as ``database is locked`` (not for a corrupt index); the service stops
+        reading this store."""
         self.directory = directory
         self.root = root
         self.db_path = directory / "index.db"
@@ -277,6 +281,7 @@ class ProjectStore:
         #: an untrusted index was found corrupt and left as it is (see ``replace_corrupt``)
         self.corrupt = False
         self._on_corrupt = on_corrupt
+        self._on_read_error = on_read_error
         self._ready = False
         self._unavailable = False
         self._init_lock = threading.Lock()
@@ -527,6 +532,15 @@ class ProjectStore:
     def _failed(self, what: str, exc: BaseException) -> None:
         if what == "snapshot":
             self.write_error = exc
+        elif (
+            self._on_read_error is not None
+            and isinstance(exc, sqlite3.OperationalError)
+            and not self.corrupt
+        ):
+            try:
+                self._on_read_error(exc)
+            except Exception:
+                log.exception("local history: read-error hook failed")
 
     def _report(self, what: str, exc: BaseException) -> None:
         if _disk_full(exc):

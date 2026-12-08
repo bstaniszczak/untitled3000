@@ -31,6 +31,11 @@ Compressed copies of file contents are kept in one of two places:
   project) for everything else: files outside a project, the window without a project,
   projects that cannot hold it, and a project whose folder turned out not to be writable
   (the log says so once; from then on that project's new versions go to the data folder).
+  Projects opened through a network or WSL path (`\\server\share\...`,
+  `\\wsl.localhost\<distro>\...`) always keep their versions here: the database the
+  history uses cannot lock files on such shares, so every call would wait several seconds
+  and then fail. A project folder on a mapped network drive (`Z:\`) that fails in the same
+  way is read and written in the data folder for the rest of that run.
 
 Showing the history, restoring a version and *Restore Deleted File* read **both** places
 and merge them by time, so versions kept earlier or during such a fallback never disappear.
@@ -76,5 +81,18 @@ The newest version of every file is never deleted by the limits. To turn history
   tab at the old path; Save writes it back. If the folder is gone too it opens as an
   untitled tab.
 
-Restoring a single hunk is not available yet; copy the lines from the diff, or restore the
-whole version and undo what you do not want.
+### Restoring one hunk or some lines
+
+In a history diff every hunk bar has a **Restore hunk** button; select lines (click the line
+numbers, Shift+click to extend) and **Restore lines** appears. Both put the old version's
+text back into the file's tab: removed lines return, added lines disappear, the rest of the
+file stays as it is. It is one undo step and nothing is written until you save; a file that
+is not open is opened first (in the background, the diff keeps the focus). The diff then
+reloads and shows what is left. The same is the command **Local History: Restore Hunk**
+(palette, File menu, also in the diff's right-click menu): it acts on the selected lines,
+else on the hunk at the cursor. If you typed in the file after the diff was built the
+restore is refused and the diff reloads — try again.
+
+Without the diff view (`diff.web_view` off) the history diff is a text tab; put the caret
+inside a hunk (below its `@@` line) and run *Local History: Restore Hunk*. Reopen the diff to
+see what is left.
