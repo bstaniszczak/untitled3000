@@ -510,7 +510,8 @@ def claude_hook_args(profile: Profile, target: ClaudeTarget) -> tuple[list[str],
                 profile.id,
             )
         return args, {}
-    return hook_argv(args, ep.connect_host, ep.hooks_port), {HOOK_TOKEN_ENV: ep.hooks_token}
+    argv = hook_argv(args, ep.connect_host, ep.hooks_port, target.terminal_id)
+    return argv, {HOOK_TOKEN_ENV: ep.hooks_token}
 
 
 def plan_target(

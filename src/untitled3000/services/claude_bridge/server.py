@@ -329,8 +329,11 @@ class Bridge:
                 done()
                 return
             event = replace(event, path=str(file))
+        # the terminal the hook's path names; a hook without one (or of a terminal that
+        # is gone) counts for the endpoint's first terminal, as before the path named any
+        tid = event.terminal if event.terminal in ep.targets else min(ep.targets, default="")
         try:
-            deliver(self, min(ep.targets, default=""), root, event, done)
+            deliver(self, tid, root, event, done)
         except Exception:
             log.exception("handling a Claude Code hook failed")
             done()

@@ -265,6 +265,40 @@ def test_bridge_routes_hook_events_and_holds_a_prompt_until_done(env: Any, tmp_p
         post(port, request(token=tok), timeout=2)
 
 
+def test_a_hook_counts_for_the_terminal_its_path_names(env: Any, tmp_path: Path) -> None:
+    """Two Claude Code terminals of a project share the listener: the path says which of
+    them sent a hook (it was always taken for the first one)."""
+    rt, disp, _host = env
+    host = HookHost()
+    first, second = local_target(tmp_path, "t1"), local_target(tmp_path, "t2")
+    bridge = Bridge(rt, disp, host, project_root=first.project_root, editor_pid=os.getpid())
+    placement = DefaultPlacer(home=tmp_path / "home", environ={}).place_now(first)
+    assert placement is not None
+    ep = disp.run(lambda: bridge.open_endpoint(placement, first, hooks=True))
+    assert disp.run(lambda: bridge.open_endpoint(placement, second, hooks=True)) is ep
+    port, tok = bridge.bridge_endpoint(ep).hooks_port, bridge.hooks_token
+    assert port
+    body = json.dumps({**STOP, "cwd": str(first.project_root)}).encode()
+
+    def sent(path: str) -> str:
+        n = len(host.hooks)
+        assert post(port, request(path, body, token=tok))[0] == 200
+        assert wait(lambda: len(host.hooks) == n + 1)
+        return host.hooks[-1][0]
+
+    url = hooks_settings("127.0.0.1", port, "t2")["hooks"]["Stop"][0]["hooks"][0]["url"]
+    assert url == f"http://127.0.0.1:{port}/stop/t2"
+    assert sent("/stop/t2") == "t2"
+    assert sent("/stop/t1") == "t1"
+    assert sent("/stop") == "t1"  # not named: the first one, as before
+    assert sent("/stop/t9") == "t1"  # a terminal this endpoint does not serve
+    assert post(port, request("/stop/t 2", body, token=tok))[0] in (400, 404)
+    assert post(port, request("/nothing/t2", body, token=tok))[0] == 404
+    disp.run(lambda: bridge.release("t1"))
+    assert sent("/stop/t2") == "t2" and sent("/stop") == "t2"
+    disp.run(lambda: bridge.stop()).result(10)
+
+
 def test_without_hooks_no_listener_and_no_hook_fields(env: Any, tmp_path: Path) -> None:
     rt, disp, host = env
     target = local_target(tmp_path)

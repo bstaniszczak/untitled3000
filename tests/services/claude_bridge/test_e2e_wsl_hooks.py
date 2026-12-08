@@ -117,6 +117,6 @@ def test_settings_json_and_token_reach_the_program_unchanged(standin: str, env_v
     out = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
     assert "U3K-BEGIN\n" in out and "U3K-END" in out, (out, r.stderr)
     lines = out.split("U3K-BEGIN\n", 1)[1].split("U3K-END", 1)[0].splitlines()
-    settings = hooks_settings_json(host, 4712)
+    settings = hooks_settings_json(host, 4712, "t1")
     assert lines == ["--model", "opus", "--settings", settings, f"U3K-TOKEN={token}"]
     assert HOOK_TOKEN_ENV in spec.env and f"{HOOK_TOKEN_ENV}/u" in spec.env["WSLENV"]

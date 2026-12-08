@@ -23,7 +23,13 @@ import secrets
 import socket
 from collections.abc import Awaitable, Callable
 
-from untitled3000.core.claude_hooks import EVENTS, HookEvent, HookPayloadError, parse_hook
+from untitled3000.core.claude_hooks import (
+    EVENTS,
+    HookEvent,
+    HookPayloadError,
+    parse_hook,
+    split_hook_path,
+)
 
 log = logging.getLogger(__name__)
 
@@ -135,7 +141,7 @@ class HookServer:
                 raise _Reject(400)
             headers[name.strip().lower()] = value.strip()
         path = target.split("?", 1)[0]
-        if path not in EVENTS:
+        if split_hook_path(path)[0] not in EVENTS:
             raise _Reject(404)
         if method != "POST":
             raise _Reject(405)

@@ -25,6 +25,7 @@ from untitled3000.core.claude_hooks import (
     hooks_settings,
     hooks_settings_json,
     parse_hook,
+    split_hook_path,
     tool_file,
 )
 from untitled3000.core.claude_target import LOGIN_SCRIPT, BridgeEndpoint, PathMapper
@@ -76,6 +77,29 @@ def test_settings_json_is_one_ascii_line_without_the_token() -> None:
     assert text.count(" ") == 2 + 2 * len(WRITE_TOOLS)  # only in "Bearer $U3K_HOOK_TOKEN"
     assert len(text) < 4000  # it travels on a command line
     assert "$U3K_HOOK_TOKEN" in text  # a reference only; Claude Code fills it in
+
+
+def test_the_hook_urls_name_the_terminal() -> None:
+    doc = hooks_settings("127.0.0.1", 9, "t12")["hooks"]
+    urls = [h["url"] for groups in doc.values() for g in groups for h in g["hooks"]]
+    assert len(urls) == 2 + 2 * len(WRITE_TOOLS)
+    assert {u.rsplit("/", 1)[1] for u in urls} == {"t12"}
+    assert doc["Stop"][0]["hooks"][0]["url"] == "http://127.0.0.1:9/stop/t12"
+    # an id that is not plain letters and digits never reaches the command line
+    for bad in ("", "t 1", "a|b", "t1&x", "x" * 65, "../t1"):
+        plain = hooks_settings("127.0.0.1", 9, bad)["hooks"]
+        assert plain == hooks_settings("127.0.0.1", 9)["hooks"], bad
+    assert split_hook_path("/prompt/t12") == ("/prompt", "t12")
+    assert split_hook_path("/pre-tool/t_1-b") == ("/pre-tool", "t_1-b")
+    assert split_hook_path("/prompt") == ("/prompt", "")
+    assert split_hook_path("/prompt/") == ("/prompt/", "")
+    assert split_hook_path("/prompt/a/b") == ("/prompt/a/b", "")
+    assert split_hook_path("/other/t1") == ("/other/t1", "")
+    body = json.dumps({"hook_event_name": "Stop", "session_id": "s"}).encode()
+    assert parse_hook("/stop/t12", body).terminal == "t12"
+    assert parse_hook("/stop", body).terminal == ""
+    with pytest.raises(HookPayloadError):
+        parse_hook("/stop/t 1", body)
 
 
 def test_own_settings_flag_keeps_the_arguments() -> None:
@@ -274,7 +298,7 @@ def test_wsl_claude_gets_the_settings_flag_and_the_token_only_in_wslenv() -> Non
             "--model",
             "opus",
             "--settings",
-            hooks_settings_json("172.29.128.1", 4712),
+            hooks_settings_json("172.29.128.1", 4712, "t1"),
         )
         assert "hook-secret" not in " ".join(argv)  # never on a command line
         assert plan.spec.env[HOOK_TOKEN_ENV] == "hook-secret"
@@ -294,7 +318,7 @@ def test_windows_claude_gets_the_settings_flag_and_the_token_in_its_environment(
         "--model",
         "opus",
         "--settings",
-        hooks_settings_json("127.0.0.1", 4800),
+        hooks_settings_json("127.0.0.1", 4800, "t1"),
     )
     assert plan.spec.env[HOOK_TOKEN_ENV] == "tok"
 
@@ -311,7 +335,7 @@ def test_a_profile_that_starts_claude_through_a_launcher_keeps_its_arguments_fir
         r"C:\n\npx.cmd",
         "@anthropic-ai/claude-code",
         "--settings",
-        hooks_settings_json("127.0.0.1", 4800),
+        hooks_settings_json("127.0.0.1", 4800, "t1"),
     )
 
 

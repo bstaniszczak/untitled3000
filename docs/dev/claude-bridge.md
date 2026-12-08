@@ -91,9 +91,14 @@ subagent handing back, a finished background task), `Stop` (a turn ended) and `P
   through a launcher — `command: ["npx"]`, `args: ["@anthropic-ai/claude-code"]` — must get
   the flag behind the launcher's own arguments; a real Claude Code was run only with the
   flag first, and the two orders are the same for a command line of options).
+  Every hook URL ends with the terminal's id (`/prompt/t3`; `claude_hooks.hooks_settings(…,
+  terminal)`, read back by `split_hook_path` → `HookEvent.terminal`): one listener serves
+  all Claude Code terminals of a project and a hook's payload does not say which of them
+  sent it, so `Bridge._deliver_hook` takes the terminal from the path (a path without an id,
+  or the id of a terminal the endpoint no longer serves: the endpoint's first terminal).
   Nothing is written to any `.claude/settings*.json`. The
   JSON (one ASCII line) is `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "http", "url":
-  "http://HOST:PORT/prompt", "timeout": 20, "headers": {"Authorization": "Bearer
+  "http://HOST:PORT/prompt/t3", "timeout": 20, "headers": {"Authorization": "Bearer
   $U3K_HOOK_TOKEN"}, "allowedEnvVars": ["U3K_HOOK_TOKEN"]}]}], "Stop": [… /stop …],
   "PreToolUse": [{"matcher": "Edit", "hooks": [… /pre-tool, "timeout": 5 …]}, {"matcher":
   "Write", …}, …], "PostToolUse": [… /post-tool …]}}` — about 2 kB. One matcher group per

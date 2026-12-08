@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,6 +54,9 @@ PROMPT_ANSWER_CAP_S = 8.0
 PRE_TOOL_ANSWER_CAP_S = 3.0
 #: the command-line flag our document is passed with
 SETTINGS_FLAG = "--settings"
+#: a terminal id that may follow a hook path (``/prompt/t3``): letters, digits, ``_``, ``-``
+#: only — it travels on a command line (a ``claude.cmd`` shim goes through ``cmd.exe``)
+_TERMINAL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 #: the tools whose calls write a file (``MultiEdit`` only exists in older Claude Code
 #: versions). Each gets its own matcher group — an exact name: a ``|`` list would put a
 #: shell metacharacter on the command line the settings travel on (a ``claude.cmd`` shim)
@@ -88,7 +92,8 @@ class HookEvent:
     ``agent_id`` is set when a subagent made the call. ``background``: the tasks still
     running in the background when the turn stopped (``stop``). ``received``:
     ``time.monotonic()`` when the listener got the request (0 = unknown) — a held answer
-    (:data:`HELD`) is sent that many seconds later at the latest."""
+    (:data:`HELD`) is sent that many seconds later at the latest. ``terminal``: the id of
+    the terminal whose Claude Code sent it, from the request's path ("" = not named)."""
 
     kind: HookKind
     session_id: str = ""
@@ -100,22 +105,36 @@ class HookEvent:
     agent_id: str = ""
     background: int = 0
     received: float = 0.0
+    terminal: str = ""
 
 
 def _url_host(host: str) -> str:
     return f"[{host}]" if ":" in host else host
 
 
-def hooks_settings(host: str, port: int) -> dict[str, Any]:
+def split_hook_path(path: str) -> tuple[str, str]:
+    """``/prompt/t3`` → ``("/prompt", "t3")``; a path without a terminal id (or with
+    something that is none) comes back unchanged with ``""``."""
+    head, sep, tail = path.rpartition("/")
+    if sep and head in EVENTS and _TERMINAL_ID.fullmatch(tail):
+        return head, tail
+    return path, ""
+
+
+def hooks_settings(host: str, port: int, terminal: str = "") -> dict[str, Any]:
     """The ``--settings`` document: the HTTP hooks pointing at ``host:port`` (the tool
-    hooks only for the file-writing tools, :data:`WRITE_TOOLS`)."""
+    hooks only for the file-writing tools, :data:`WRITE_TOOLS`). ``terminal``: the id of
+    the terminal this Claude Code runs in, appended to every hook's path — one listener
+    serves all Claude Code terminals of a project, and a hook's payload does not say which
+    of them sent it (an id that is not plain letters / digits is left out)."""
     base = f"http://{_url_host(host)}:{int(port)}"
+    suffix = f"/{terminal}" if _TERMINAL_ID.fullmatch(terminal) else ""
 
     def entry(path: str, kind: HookKind) -> list[dict[str, Any]]:
         tool = kind in TOOL_KINDS
         hook = {
             "type": "http",
-            "url": base + path,
+            "url": base + path + suffix,
             "timeout": TOOL_HOOK_TIMEOUT_S if tool else HOOK_TIMEOUT_S,
             "headers": {"Authorization": f"Bearer ${HOOK_TOKEN_ENV}"},
             "allowedEnvVars": [HOOK_TOKEN_ENV],
@@ -127,9 +146,10 @@ def hooks_settings(host: str, port: int) -> dict[str, Any]:
     return {"hooks": {name: entry(path, kind) for path, (kind, name) in EVENTS.items()}}
 
 
-def hooks_settings_json(host: str, port: int) -> str:
+def hooks_settings_json(host: str, port: int, terminal: str = "") -> str:
     """:func:`hooks_settings` as one compact line of ASCII JSON (the flag's value)."""
-    return json.dumps(hooks_settings(host, port), separators=(",", ":"), ensure_ascii=True)
+    doc = hooks_settings(host, port, terminal)
+    return json.dumps(doc, separators=(",", ":"), ensure_ascii=True)
 
 
 def has_settings_flag(args: Sequence[str]) -> bool:
@@ -138,7 +158,7 @@ def has_settings_flag(args: Sequence[str]) -> bool:
     return any(a == SETTINGS_FLAG or a.startswith(SETTINGS_FLAG + "=") for a in args)
 
 
-def hook_argv(args: Sequence[str], host: str, port: int) -> list[str]:
+def hook_argv(args: Sequence[str], host: str, port: int, terminal: str = "") -> list[str]:
     """``args`` (a Claude Code profile's arguments) followed by our ``--settings`` —
     unchanged when they have their own (:func:`has_settings_flag`).
 
@@ -147,7 +167,7 @@ def hook_argv(args: Sequence[str], host: str, port: int) -> list[str]:
     reach Claude Code, not the launcher."""
     if has_settings_flag(args):
         return list(args)
-    return [*args, SETTINGS_FLAG, hooks_settings_json(host, port)]
+    return [*args, SETTINGS_FLAG, hooks_settings_json(host, port, terminal)]
 
 
 def _text(d: Mapping[str, Any], key: str, *, required: bool = False) -> str:
@@ -160,10 +180,12 @@ def _text(d: Mapping[str, Any], key: str, *, required: bool = False) -> str:
 
 
 def parse_hook(path: str, body: bytes) -> HookEvent:
-    """The event of a hook request to ``path`` with JSON ``body``; raises
+    """The event of a hook request to ``path`` (with or without a terminal id,
+    :func:`split_hook_path`) with JSON ``body``; raises
     :class:`HookPayloadError` for an unknown path, a body that is no JSON object, a
     ``hook_event_name`` of another path or fields of the wrong type. Unknown keys are
     ignored (Claude Code adds keys between versions)."""
+    path, terminal = split_hook_path(path)
     ev = EVENTS.get(path)
     if ev is None:
         raise HookPayloadError(f"unknown hook path {path!r}")
@@ -197,6 +219,7 @@ def parse_hook(path: str, body: bytes) -> HookEvent:
         path=path,
         agent_id=_text(data, "agent_id"),
         background=len(tasks) if isinstance(tasks, list) else 0,
+        terminal=terminal,
     )
 
 
