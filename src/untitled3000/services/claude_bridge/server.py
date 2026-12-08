@@ -25,8 +25,10 @@ listens for Claude Code's HTTP hooks on a second port of the same address
 (:class:`~untitled3000.services.claude_bridge.hook_server.HookServer`, its own token
 :attr:`Bridge.hooks_token`); each event is posted to the GUI thread
 (``BridgeHost.hook_event``, optional) with the project root and the endpoint's terminal. A
-``prompt`` is answered when the host calls ``done()`` or after :data:`PROMPT_ANSWER_CAP_S`;
-a ``stop`` at once.
+``prompt`` is answered when the host calls ``done()`` or after :data:`PROMPT_ANSWER_CAP_S`,
+a ``pre_tool`` likewise within ``PRE_TOOL_ANSWER_CAP_S``; ``stop`` and ``post_tool`` at once.
+A tool event reaches the host only for a file inside the project, with ``event.path``
+already the editor's path (``core.claude_hooks.tool_file``).
 """
 
 from __future__ import annotations
@@ -41,13 +43,21 @@ import json
 import logging
 import secrets
 import socket
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from untitled3000.core.async_bridge import AsyncRuntime, Dispatcher
-from untitled3000.core.claude_hooks import PROMPT_ANSWER_CAP_S, HookEvent, hook_root
+from untitled3000.core.claude_hooks import (
+    HELD,
+    PROMPT_ANSWER_CAP_S,
+    TOOL_KINDS,
+    HookEvent,
+    hook_root,
+    tool_file,
+)
 from untitled3000.core.claude_target import (
     AUTH_HEADER,
     IDE_NAME,
@@ -307,6 +317,18 @@ class Bridge:
                 )
             done()
             return
+        if event.kind in TOOL_KINDS:
+            # the file the tool writes, as the editor names it; outside the project (or no
+            # path at all): nothing for the review
+            try:
+                file = tool_file(event, ep.mapper.to_host, self.project_root)
+            except Exception:
+                file = None
+            if file is None:
+                log.debug("Claude Code %s hook of %s ignored: %r", event.kind, ep.key, event.path)
+                done()
+                return
+            event = replace(event, path=str(file))
         try:
             deliver(self, min(ep.targets, default=""), root, event, done)
         except Exception:
@@ -363,10 +385,12 @@ class Bridge:
 
     # -- loop thread ------------------------------------------------------------------------
     async def _hook(self, ep: Endpoint, event: HookEvent) -> None:
-        """A hook request: post it to the GUI thread; a prompt's answer waits for ``done()``
-        (at most :attr:`hook_answer_cap` s)."""
+        """A hook request: post it to the GUI thread; the answer of a prompt and of a
+        ``PreToolUse`` waits for ``done()`` (``core.claude_hooks.HELD``: at most
+        :attr:`hook_answer_cap` s for a prompt, a shorter fixed time before a tool call)."""
         loop = asyncio.get_running_loop()
         answered: asyncio.Future[None] = loop.create_future()
+        event = replace(event, received=time.monotonic())
 
         def finish() -> None:
             if not answered.done():
@@ -377,10 +401,15 @@ class Bridge:
                 loop.call_soon_threadsafe(finish)
 
         self.dispatcher.post(lambda: self._deliver_hook(ep, event, done))
-        if event.kind != "prompt":
+        cap = self.hook_answer_cap if event.kind == "prompt" else HELD.get(event.kind)
+        if cap is None:
             return
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(answered, self.hook_answer_cap)
+        try:
+            await asyncio.wait_for(answered, cap)
+        except TimeoutError:
+            log.info(
+                "Claude Code %s hook of %s answered after %g s unhandled", event.kind, ep.key, cap
+            )
 
     async def _start(self, ep: Endpoint) -> None:
         from websockets.asyncio.server import serve

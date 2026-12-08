@@ -207,6 +207,23 @@ hooks) → `running` → `exited` / `failed`.
   `with_pid(pid)`; when the process ends the target is removed.
 - Other helpers for the bridge / actions: `claude_targets(root)`, `start_claude(root)`,
   `terminal_for_target(target)`, `reveal(terminal_id, focus=…)`.
+- **Views of a tab** (*Console* | …): `add_tab_view(TabView(key, title, window, applies,
+  shown=, focus=, console_mark=, left=))` offers a window (a child of the Terminal pane) in
+  the tabs of the terminals `applies(terminal)` accepts — the Agent changes list for Claude
+  Code terminals ([agent-changes.md](agent-changes.md#the-pane-uiagent_changespanepy-reviewpy-workpy)).
+  While the current terminal has views the pane shows `ui/bottom_tabs.BottomTabs` at its
+  bottom (the control of the preview bar's *Edit* | *Preview*); `TerminalPane.show_views`
+  shows the console's web view **or** the chosen window — the web view is hidden, never
+  destroyed, so xterm.js keeps receiving output. Which view a terminal's tab shows is kept
+  per terminal (`tab_view_of`, dropped with the terminal; not saved in the session);
+  `show_tab_view(terminal_id, key)` / a click (`strip_action("view", key)`) change it,
+  `tab_view_visible(key)` answers "on screen now" (pane shown + current terminal shows it),
+  `refresh_tab_views()` re-reads titles and marks (called by `refresh()` and by a view whose
+  title changed) and calls `shown()` of the current terminal's views while the pane is
+  shown (their tab is on screen: the view or only its label) — like a pane's `on_shown`. The
+  rules are pure: `core/terminal_views.py` (`shown_key`, `tab_labels`: no tabs without
+  views; *Console* first; `Console ●` when a view says its covered console wants the user).
+  `focus()` gives the keyboard to what the tab shows.
 
 ## PromptSink (`send_when_idle`)
 
@@ -270,6 +287,10 @@ real 2.1.332 screens are in `test_terminal_prompt.py`.
 
 ## Tests
 
+- `tests/core/test_terminal_views.py`, `tests/ui/test_terminal_tab_views.py` (no window:
+  fake frame and pane) — the views of a tab: only terminals a view applies to get the bottom
+  tabs, each terminal remembers its view, labels and the dot, a hidden pane, another
+  project, a closed terminal, a removed view.
 - `tests/services/terminal/test_terminal_pty.py` — real processes: output + exit code, `cmd
   /c echo`, missing program, cwd + Unicode, write + resize (child reports its size), kill
   tree (a grandchild's heartbeat file stops), back-pressure, transcript bound, command lines.

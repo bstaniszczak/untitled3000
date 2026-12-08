@@ -829,8 +829,13 @@ class DiffController:
             self._result(req, error is None, error)
             if error is None:
                 self.host.status(message or past)
-            elif req is None:
-                self.host.status(error)
+            else:
+                # the status bar / the page's toast are gone in a moment: keep it in the log
+                log.info(
+                    "diff tab %s: %s of %d rows failed: %s", self.title(), op, len(chosen), error
+                )
+                if req is None:
+                    self.host.status(error)
             self._sync_source()  # the buffer is what the new document is built from
             self.refresh(keep=True)
 
@@ -839,6 +844,9 @@ class DiffController:
                 edit, lambda: end(None, edit.message), lambda exc: end(_short(exc))
             )
 
+        # the source decides by the open tab (its text, or none: the file on disk): take it
+        # now, not from the last load — the file may have been opened or closed since
+        self._sync_source()
         self.host.run(plan(op, doc, loaded, chosen), planned, lambda exc: end(_short(exc)))
 
     def _sync_source(self) -> None:

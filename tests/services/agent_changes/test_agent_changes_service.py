@@ -149,6 +149,98 @@ def test_source_pre_image_flow(env: Env, proj: Path) -> None:
     run(go())
 
 
+def test_capture_before_write_keeps_what_the_file_held(env: Env, proj: Path) -> None:
+    """Claude Code's PreToolUse hook: the file is read before the tool writes it, so its
+    content at the checkpoint is exact — also for a file git ignores or does not know."""
+    a = proj / "a.txt"
+    new = proj / ".planning" / "task" / "notes.md"
+    a.write_bytes(b"one\n")
+
+    async def go() -> None:
+        svc = env.svc
+        cp = await svc.new_checkpoint(proj, origin="prompt", session="t1-00000000")
+        assert cp.session == "t1-00000000"
+        assert (await svc.checkpoints(proj))[0].session == "t1-00000000"
+        assert await svc.capture_before_write(proj, a)
+        assert await svc.capture_before_write(proj, new)  # not there yet: an added file
+        a.write_bytes(b"two\n")
+        write(new, b"notes\n")
+        cs = await svc.changes(cp)  # no note_changed, no scan: the capture noted both
+        got = by_path(cs)
+        assert sorted(got) == ["a.txt", "notes.md"]
+        assert got["a.txt"].kind == "modified" and got["a.txt"].pre_image.kind == "source"
+        assert await svc.pre_image_bytes(got["a.txt"]) == b"one\n"
+        assert got["notes.md"].kind == "added" and got["notes.md"].revertible
+        # the second write of a turn: the content before stays the first one
+        assert not await svc.capture_before_write(proj, a)
+        a.write_bytes(b"three\n")
+        assert await svc.pre_image_bytes(by_path(await svc.changes(cp))["a.txt"]) == b"one\n"
+        # outside the project, or one of the editor's own folders: nothing is kept
+        assert not await svc.capture_before_write(proj, proj.parent / "x.txt")
+        assert not await svc.capture_before_write(proj, proj / ".untitled" / "local" / "x")
+        assert len(await svc.changes(cp)) == 2
+
+    run(go())
+
+
+def test_content_read_after_the_agent_stopped_waiting_is_not_kept(env: Env, proj: Path) -> None:
+    """The hook's answer was not held any longer: the tool may have written already, and
+    what is read then would hide the change (content before == content now)."""
+    import time
+
+    a = proj / "a.txt"
+    a.write_bytes(b"one\n")
+
+    async def go() -> None:
+        cp = await env.svc.new_checkpoint(proj, origin="prompt")
+        a.write_bytes(b"two\n")  # the write came first
+        assert not await env.svc.capture_before_write(proj, a, deadline=time.monotonic() - 1)
+        (c,) = (await env.svc.changes(cp)).changes  # still listed: noted
+        assert c.path == str(a) and c.pre_image.kind != "source"
+        b = proj / "b.txt"
+        b.write_bytes(b"b1\n")
+        assert await env.svc.capture_before_write(proj, b, deadline=time.monotonic() + 60)
+
+    run(go())
+
+
+def test_capture_before_write_without_a_checkpoint_keeps_nothing(env: Env, proj: Path) -> None:
+    async def go() -> None:
+        assert not await env.svc.capture_before_write(proj, proj / "a.txt")
+        assert await env.svc.checkpoints(proj) == []
+
+    run(go())
+
+
+def test_an_invalid_session_tag_is_dropped(env: Env, proj: Path) -> None:
+    async def go() -> None:
+        cp = await env.svc.new_checkpoint(proj, origin="prompt", session="not a tag")
+        assert cp.session == ""
+
+    run(go())
+
+
+def test_checkpoints_and_notes_are_logged(
+    env: Env, proj: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A report is diagnosed from the log: what was captured, noted and listed."""
+    a = proj / "a.txt"
+    a.write_bytes(b"one\n")
+    caplog.set_level("INFO", logger="untitled3000.services.agent_changes.service")
+
+    async def go() -> None:
+        cp = await env.svc.new_checkpoint(proj, origin="prompt", session="t1-00000000")
+        a.write_bytes(b"two\n")
+        env.svc.note_changed(proj, a)
+        await env.svc.changes(cp)
+
+    run(go())
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "checkpoint cp-" in text and "(prompt, session t1-00000000)" in text
+    assert "1 changed files noted against cp-" in text and "a.txt" in text
+    assert "tracked files differ" in text
+
+
 def test_current_content_given_by_the_caller(env: Env, proj: Path) -> None:
     a = proj / "a.txt"
     a.write_bytes(b"one\n")

@@ -1,12 +1,18 @@
 r"""Claude Code hooks for the agent changes review (pure, stdlib only; no wx).
 
-A ``claude`` the editor starts gets two Claude Code hooks of ``"type": "http"`` through the
+A ``claude`` the editor starts gets four Claude Code hooks of ``"type": "http"`` through the
 command-line flag ``--settings <inline JSON>`` (:func:`hooks_settings_json`) — nothing is
 written to any ``.claude/settings*.json``:
 
 * ``UserPromptSubmit`` → ``POST http://HOST:PORT/prompt`` — Claude Code waits for the answer
-  before it works on the prompt, so the editor takes a ``prompt`` checkpoint first;
-* ``Stop`` → ``POST http://HOST:PORT/stop`` — the turn ended (a ``turn_end`` checkpoint).
+  before it works on the prompt, so the editor takes a ``prompt`` checkpoint first. Claude
+  Code also fires it for prompts nobody typed (a background subagent reporting back, a
+  scheduled task, a message of another session) and no field tells them apart;
+* ``Stop`` → ``POST http://HOST:PORT/stop`` — the turn ended (a ``turn_end`` checkpoint);
+* ``PreToolUse`` / ``PostToolUse`` of the file-writing tools (:data:`WRITE_TOOLS`) →
+  ``POST …/pre-tool`` / ``…/post-tool`` — Claude Code (also a subagent of it) is about to
+  write a file / wrote it: the editor reads the file before the write (its exact content
+  before the change) and lists it afterwards, whatever git or the ignore rules say.
 
 ``HOST:PORT`` is the hook listener of the terminal's bridge endpoint
 (``services/claude_bridge/hook_server.py``); the request carries
@@ -35,20 +41,38 @@ HOOK_TOKEN_ENV = "U3K_HOOK_TOKEN"
 #: the listener's paths per hook event
 PROMPT_PATH = "/prompt"
 STOP_PATH = "/stop"
+PRE_TOOL_PATH = "/pre-tool"
+POST_TOOL_PATH = "/post-tool"
 #: Claude Code's timeout of one hook request (seconds; failing is non-blocking)
 HOOK_TIMEOUT_S = 20
+#: ... of a tool hook (a tool call must never wait long for the editor)
+TOOL_HOOK_TIMEOUT_S = 5
 #: seconds the listener holds a prompt's answer at most while its checkpoint is taken
 PROMPT_ANSWER_CAP_S = 8.0
+#: ... a ``PreToolUse`` answer at most while the file about to be written is read
+PRE_TOOL_ANSWER_CAP_S = 3.0
 #: the command-line flag our document is passed with
 SETTINGS_FLAG = "--settings"
+#: the tools whose calls write a file (``MultiEdit`` only exists in older Claude Code
+#: versions). Each gets its own matcher group — an exact name: a ``|`` list would put a
+#: shell metacharacter on the command line the settings travel on (a ``claude.cmd`` shim)
+WRITE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+#: the keys of ``tool_input`` naming the file such a tool writes
+TOOL_PATH_KEYS = ("file_path", "notebook_path")
 
-type HookKind = Literal["prompt", "stop"]
+type HookKind = Literal["prompt", "stop", "pre_tool", "post_tool"]
 
 #: path → (event kind, ``hook_event_name`` Claude Code sends)
 EVENTS: dict[str, tuple[HookKind, str]] = {
     PROMPT_PATH: ("prompt", "UserPromptSubmit"),
     STOP_PATH: ("stop", "Stop"),
+    PRE_TOOL_PATH: ("pre_tool", "PreToolUse"),
+    POST_TOOL_PATH: ("post_tool", "PostToolUse"),
 }
+#: the kinds of the tool hooks
+TOOL_KINDS: tuple[HookKind, ...] = ("pre_tool", "post_tool")
+#: the kinds whose answer waits for the editor (``done()``), with the most seconds it waits
+HELD: dict[HookKind, float] = {"prompt": PROMPT_ANSWER_CAP_S, "pre_tool": PRE_TOOL_ANSWER_CAP_S}
 
 
 class HookPayloadError(ValueError):
@@ -57,14 +81,25 @@ class HookPayloadError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class HookEvent:
-    """One hook call. ``prompt`` is empty for ``stop``; ``cwd`` is a target path (a Linux
-    path for a WSL target)."""
+    """One hook call. ``prompt`` is empty except for ``prompt``; ``cwd`` is a target path (a
+    Linux path for a WSL target). Tool hooks: ``tool`` (its name) and ``path`` — the file it
+    writes as Claude Code names it (a target path; "" when the call names none), replaced
+    by the editor's path before the event reaches the window (``Bridge._deliver_hook``);
+    ``agent_id`` is set when a subagent made the call. ``background``: the tasks still
+    running in the background when the turn stopped (``stop``). ``received``:
+    ``time.monotonic()`` when the listener got the request (0 = unknown) — a held answer
+    (:data:`HELD`) is sent that many seconds later at the latest."""
 
     kind: HookKind
     session_id: str = ""
     prompt: str = ""
     cwd: str = ""
     stop_hook_active: bool = False
+    tool: str = ""
+    path: str = ""
+    agent_id: str = ""
+    background: int = 0
+    received: float = 0.0
 
 
 def _url_host(host: str) -> str:
@@ -72,25 +107,24 @@ def _url_host(host: str) -> str:
 
 
 def hooks_settings(host: str, port: int) -> dict[str, Any]:
-    """The ``--settings`` document: the two HTTP hooks pointing at ``host:port``."""
+    """The ``--settings`` document: the HTTP hooks pointing at ``host:port`` (the tool
+    hooks only for the file-writing tools, :data:`WRITE_TOOLS`)."""
     base = f"http://{_url_host(host)}:{int(port)}"
 
-    def entry(path: str) -> list[dict[str, Any]]:
-        return [
-            {
-                "hooks": [
-                    {
-                        "type": "http",
-                        "url": base + path,
-                        "timeout": HOOK_TIMEOUT_S,
-                        "headers": {"Authorization": f"Bearer ${HOOK_TOKEN_ENV}"},
-                        "allowedEnvVars": [HOOK_TOKEN_ENV],
-                    }
-                ]
-            }
-        ]
+    def entry(path: str, kind: HookKind) -> list[dict[str, Any]]:
+        tool = kind in TOOL_KINDS
+        hook = {
+            "type": "http",
+            "url": base + path,
+            "timeout": TOOL_HOOK_TIMEOUT_S if tool else HOOK_TIMEOUT_S,
+            "headers": {"Authorization": f"Bearer ${HOOK_TOKEN_ENV}"},
+            "allowedEnvVars": [HOOK_TOKEN_ENV],
+        }
+        if not tool:
+            return [{"hooks": [hook]}]
+        return [{"matcher": name, "hooks": [hook]} for name in WRITE_TOOLS]
 
-    return {"hooks": {name: entry(path) for path, (_k, name) in EVENTS.items()}}
+    return {"hooks": {name: entry(path, kind) for path, (kind, name) in EVENTS.items()}}
 
 
 def hooks_settings_json(host: str, port: int) -> str:
@@ -140,12 +174,25 @@ def parse_hook(path: str, body: bytes) -> HookEvent:
         raise HookPayloadError(f"hook_event_name is not {name!r}")
     prompt = _text(data, "prompt", required=kind == "prompt")
     active = data.get("stop_hook_active", False)
+    tool = path = ""
+    if kind in TOOL_KINDS:
+        tool = _text(data, "tool_name", required=True)
+        tool_input = data.get("tool_input")
+        if isinstance(tool_input, dict):
+            path = next(
+                (v for k in TOOL_PATH_KEYS if isinstance(v := tool_input.get(k), str) and v), ""
+            )
+    tasks = data.get("background_tasks")
     return HookEvent(
         kind,
         session_id=_text(data, "session_id"),
-        prompt=prompt,
+        prompt=prompt if kind == "prompt" else "",
         cwd=_text(data, "cwd"),
         stop_hook_active=active is True,
+        tool=tool,
+        path=path,
+        agent_id=_text(data, "agent_id"),
+        background=len(tasks) if isinstance(tasks, list) else 0,
     )
 
 
@@ -164,3 +211,19 @@ def hook_root(
     except ValueError:  # PathNotMappable
         return None
     return root if is_inside(host, root) else None
+
+
+def tool_file(
+    event: HookEvent, to_host: Callable[..., Path], project_root: str | os.PathLike[str]
+) -> Path | None:
+    """The editor's path of the file a tool hook's call writes (``event.path``, a target
+    path; a relative one against ``event.cwd``; ``to_host(path, cwd=…)`` maps it, e.g.
+    ``PathMapper.to_host``) when it lies inside ``project_root``; None: no path, not
+    mappable, or outside the project."""
+    if not event.path:
+        return None
+    try:
+        host = to_host(event.path, cwd=event.cwd or None)
+    except ValueError:  # PathNotMappable
+        return None
+    return host if is_inside(host, Path(project_root)) else None

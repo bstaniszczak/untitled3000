@@ -18,8 +18,8 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `agent.open_diff` | Agent: Open Diff of File |  |  | window | Open the selected file of the Agent changes pane as a diff tab: its content at the checkpoint against its current text, with Accept / Revert per hunk. |
 | `agent.revert_all` | Agent: Revert All Changes… |  |  | window | Revert every file the Agent changes pane lists to the checkpoint (see `agent.revert_file`); files created by the agent are deleted after one question. |
 | `agent.revert_file` | Agent: Revert File… |  |  | window | Put the selected file (or the file of the active agent diff tab) back the way it was at the checkpoint — including your own later edits of it. An open file changes in its tab (Undo reverts it, Save writes it); a file that is not open is written (a file the agent created is deleted, after a question); the replaced content goes to the local history. |
-| `agent.revert_hunk` | Agent: Revert Hunk |  |  | window | In an agent diff tab: put the selected lines, else the hunk at the cursor, back the way they were at the checkpoint — in the file's tab (one undo step, not saved; a file that is not open is opened first). |
-| `agent.show_changes` | Agent: Show Changes |  |  | window | Show and focus the Agent changes pane (the files an AI agent changed since a checkpoint); hide it when it already has the focus. |
+| `agent.revert_hunk` | Agent: Revert Hunk |  |  | window | In an agent diff tab: put the selected lines, else the hunk at the cursor, back the way they were at the checkpoint — in the file's tab when it is open (one undo step, not saved), else in the file on disk at once (the replaced text is kept in the local history). |
+| `agent.show_changes` | Agent: Show Changes |  |  | window | Show and focus the Agent changes list (the files an AI agent changed since a checkpoint): the *Agent changes* tab of the project's Claude Code terminal (Terminal pane, next to *Console*; back to the console when the list already has the focus), or — in a project without a Claude Code terminal — the Agent changes pane (hidden again when it has the focus). |
 
 ## `app.*`
 

@@ -12,7 +12,9 @@ then takes the checkpoint — unless a newer checkpoint (a prompt) came meanwhil
 revert"): :func:`plan_reverts` reads, right before planning, the bytes about to be
 overwritten — an open tab's text encoded with its format, else the file (None: absent) —
 and asks ``revert_plan``; the caller acts on ``plan.action`` only. A file that is open in
-a tab is changed through its buffer on the GUI thread (one undo step, not saved); any other
+a tab is changed through its buffer on the GUI thread (one undo step, not saved) — a tab
+with unsaved edits too: its text is what the revert replaces, so the file is listed again
+with that text as its content (:func:`_plan_for_tab`); any other
 file through :func:`apply_on_disk`, which checks the file is still what was planned with,
 hands the content it replaces to the local history (reason ``revert``) and writes /
 deletes it.
@@ -23,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +42,7 @@ from untitled3000.core.agent_changes import (
     RevertPlan,
 )
 from untitled3000.core.diffdoc import from_texts
+from untitled3000.core.paths import path_key
 from untitled3000.core.textfile import TextFormat, write_bytes_file
 
 if TYPE_CHECKING:
@@ -102,7 +106,8 @@ async def list_rows(
     store: AgentChanges, root: Path, chosen: str | None, fallback: str
 ) -> tuple[list[Checkpoint], ChangeSet | None, list[ar.FileRow]]:
     """The project's checkpoints (newest first), the changes since ``chosen`` (else
-    ``ar.default_checkpoint``: the newest prompt / manual one) and the pane's rows. The
+    ``ar.default_checkpoint``: the first prompt of the newest agent session) and the pane's
+    rows. The
     first :data:`COUNT_FILES` rows get +/- counts and say when the content before the
     change cannot be read (``ar.before_missing``: no revert)."""
     cps = await store.checkpoints(root)
@@ -141,14 +146,30 @@ async def scan_and_note(store: AgentChanges, root: Path, scan: Scan) -> ScanOutc
     if not cps:
         return ScanOutcome(None)
     newest = cps[0]
+    started = time.monotonic()
     result = await scan(newest.time_ms)
+    log.info(
+        "agent changes: scan of %s since %s (%s): %d modified files%s, %.1f s",
+        root,
+        newest.id,
+        getattr(result, "how", "") or "nothing ran",
+        len(result.paths),
+        "" if result.complete else f", INCOMPLETE ({getattr(result, 'detail', '')})",
+        time.monotonic() - started,
+    )
     if result.paths:
         store.note_changed(root, *result.paths, checkpoint_id=newest.id)
     return ScanOutcome(newest.id, result.complete, len(result.paths))
 
 
 async def checkpoint_after_scan(
-    store: AgentChanges, root: Path, scan: Scan, *, label: str = "", origin: Origin = "turn_end"
+    store: AgentChanges,
+    root: Path,
+    scan: Scan,
+    *,
+    label: str = "",
+    origin: Origin = "turn_end",
+    session: str = "",
 ) -> tuple[Checkpoint | None, ScanOutcome]:
     """:func:`scan_and_note`, then a new checkpoint: the notes are queued first, so they
     belong to the checkpoint that was the newest (the store applies them in order). When
@@ -162,8 +183,14 @@ async def checkpoint_after_scan(
     if outcome.checkpoint_id is not None:
         cps = await store.checkpoints(root)
         if cps and cps[0].id != outcome.checkpoint_id:
+            log.info(
+                "agent changes: no %s checkpoint: %s was taken during the scan",
+                origin,
+                cps[0].id,
+            )
             return None, outcome
-    return await store.new_checkpoint(root, label=label, origin=origin), outcome
+    cp = await store.new_checkpoint(root, label=label, origin=origin, session=session)
+    return cp, outcome
 
 
 # -- accept ----------------------------------------------------------------------------------
@@ -189,10 +216,12 @@ async def accept_files(
 @dataclass(slots=True)
 class Target:
     """One file to revert; ``buffer``: the text and format of its open tab (None: not
-    open, or the file is missing on disk — then the disk is what is replaced)."""
+    open, or the file is missing on disk — then the disk is what is replaced); ``dirty``:
+    that tab has unsaved edits."""
 
     change: Change
     buffer: tuple[str, TextFormat] | None = None
+    dirty: bool = False
 
 
 @dataclass(slots=True)
@@ -202,8 +231,12 @@ class Planned:
     current: bytes | None  # what the plan was made with
 
 
-async def plan_reverts(store: AgentChanges, targets: Sequence[Target]) -> list[Planned]:
-    """Step 2 of the call order for every target (see the module docstring)."""
+async def plan_reverts(
+    store: AgentChanges, targets: Sequence[Target], checkpoint: Checkpoint | None = None
+) -> list[Planned]:
+    """Step 2 of the call order for every target (see the module docstring).
+    ``checkpoint``: the one the targets' changes were listed since (None: a tab with
+    unsaved edits is not planned again, its plan stays ``none``)."""
     out: list[Planned] = []
     for t in targets:
         current: bytes | None
@@ -215,8 +248,35 @@ async def plan_reverts(store: AgentChanges, targets: Sequence[Target]) -> list[P
                 current = await read(Path(t.change.path))
         else:
             current = await read(Path(t.change.path))
-        out.append(Planned(t, await store.revert_plan(t.change, current), current))
+        plan = await store.revert_plan(t.change, current)
+        if (
+            plan.action == "none"
+            and plan.reason == REASON_STALE
+            and t.buffer is not None
+            and t.dirty
+            and checkpoint is not None
+            and checkpoint.id == t.change.checkpoint_id
+        ):
+            t, plan = await _plan_for_tab(store, checkpoint, t, current)
+        out.append(Planned(t, plan, current))
     return out
+
+
+async def _plan_for_tab(
+    store: AgentChanges, checkpoint: Checkpoint, target: Target, current: bytes | None
+) -> tuple[Target, RevertPlan]:
+    """The plan for a tab with unsaved edits (a hunk reverted there, the user's typing).
+    The change was listed with the file's bytes on disk, the tab holds ``current`` — and
+    the tab is what a revert replaces (one undo step, nothing is lost). So the file is
+    listed again with ``current`` as its content, as its diff tab does: no change left =
+    the tab already has the checkpoint's text (only saving it is missing)."""
+    cs = await store.changes(checkpoint, current={Path(target.change.path): current})
+    key = path_key(target.change.path)
+    fresh = next((c for c in cs.changes if path_key(c.path) == key), None)
+    if fresh is None:
+        return target, RevertPlan("none", reason=ar.TAB_AT_CHECKPOINT)
+    target = Target(fresh, target.buffer, target.dirty)
+    return target, await store.revert_plan(fresh, current)
 
 
 #: ``apply_on_disk``: no copy of the bytes it would replace / delete could be kept

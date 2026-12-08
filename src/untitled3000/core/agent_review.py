@@ -40,8 +40,41 @@ COUNT_MAX_BYTES = 2 * 1024 * 1024
 ORIGIN_LABELS = {"prompt": "before a prompt", "manual": "manual", "turn_end": "end of a turn"}
 
 NO_CHECKPOINT = (
-    "No checkpoint yet: one is taken before every prompt the editor sends to Claude Code "
-    "(Claude: Ask Claude…, presets), or run Agent: New Checkpoint."
+    "No checkpoint yet: one is taken before every prompt Claude Code gets in the editor's "
+    "terminal (typed there or sent with Claude: Ask Claude…), or run Agent: New Checkpoint."
+)
+#: the key and the label of the list's view in a Claude Code terminal's tab (the Terminal
+#: pane's bottom tabs: *Console* | *Agent changes*)
+TAB_VIEW = "agent_changes"
+TAB_TITLE = "Agent changes"
+#: seconds after a file tool's ``PreToolUse`` was answered without its ``PostToolUse``:
+#: Claude Code probably asks the user for permission
+TOOL_WAIT_S = 2.5
+
+
+def console_marked(why: str, covered: bool) -> bool:
+    """Whether a Claude Code terminal's *Console* tab carries the dot after an event of its
+    hooks: ``why`` — what Claude Code wants from the user (``"done"``: its turn ended,
+    ``"waiting"``: it seems to ask for permission), empty: it works again; ``covered``: the
+    terminal's tab shows the list, not the console. Nothing to say while the console is in
+    view."""
+    return bool(why) and covered
+
+
+def tab_title(files: int) -> str:
+    """The label of the Agent changes tab of a Claude Code terminal: with the number of
+    listed files, so a growing list shows while the console is looked at."""
+    return f"{TAB_TITLE} ({files})" if files > 0 else TAB_TITLE
+
+
+#: added to the chooser entry the list starts from by default when it is not simply the
+#: newest prompt
+SESSION_START = "start of this Claude Code session"
+#: labels of prompts nobody typed (Claude Code reports them as submitted prompts too):
+#: the text's beginning → the label
+INJECTED_PROMPTS = (
+    ("<agent-message", "(a subagent reported back)"),
+    ("<task-notification", "(a background task finished)"),
 )
 HISTORY_OFF = "Local history is off: revert is limited (the content before a change is kept "
 HISTORY_OFF += "in memory only, until the editor closes)."
@@ -61,8 +94,12 @@ _SPACE = re.compile(r"\s+")
 
 # -- hooks ---------------------------------------------------------------------------------------
 def prompt_label(text: str) -> str:
-    """A checkpoint's label from the prompt it precedes: the text on one line, cut."""
+    """A checkpoint's label from the prompt it precedes: the text on one line, cut. A
+    prompt Claude Code started itself (:data:`INJECTED_PROMPTS`) is named, not quoted."""
     flat = _SPACE.sub(" ", text).strip()
+    for start, label in INJECTED_PROMPTS:
+        if flat.startswith(start):
+            return label
     if len(flat) <= PROMPT_LABEL_CHARS:
         return flat
     return flat[: PROMPT_LABEL_CHARS - 1].rstrip() + "…"
@@ -359,6 +396,10 @@ WORKING_QUESTION = (
 
 
 DIRTY_TAB = "the open tab has unsaved edits: save or discard them first"
+#: a revert of a file whose tab (with unsaved edits) already shows the checkpoint's text
+TAB_AT_CHECKPOINT = (
+    "its open tab already has the checkpoint's text, not saved: save the tab to write it"
+)
 
 
 def none_reason(reason: str, *, dirty_tab: bool) -> str:
@@ -390,15 +431,61 @@ def revert_summary(
     return "Agent changes: " + (", ".join(parts) if parts else "nothing to revert")
 
 
+def revert_status(
+    written: int, deleted: int, skipped: int, failures: Mapping[str, str], *, in_tabs: int = 0
+) -> str:
+    """The status bar's text after a revert: :func:`revert_summary`, or — when one file is
+    all there was and it was not reverted — that file's reason itself (it is otherwise only
+    in its row of the list, and the revert looks as if it had done nothing)."""
+    if len(failures) == 1 and not (written or deleted or skipped):
+        ((path, why),) = failures.items()
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        return f"Agent changes: {name} not reverted: {why}"
+    return revert_summary(written, deleted, skipped, len(failures), in_tabs=in_tabs)
+
+
 def default_checkpoint(checkpoints: Sequence[Checkpoint]) -> Checkpoint | None:
     """The checkpoint the pane lists since when none is chosen (``checkpoints`` newest
-    first): the newest one that starts an exchange — a prompt's or a manual one — so after a
-    turn the list shows that turn's changes (the newest, a ``turn_end`` checkpoint, has an
-    empty range then); else the newest."""
-    return next(
-        (cp for cp in checkpoints if cp.origin != "turn_end"),
-        checkpoints[0] if checkpoints else None,
-    )
+    first): **the first prompt of the newest agent session** — the oldest ``prompt``
+    checkpoint carrying the session tag of the newest one (``Checkpoint.session``: one tag
+    per ``claude`` process of a terminal) — so the list holds everything changed since that
+    conversation began, however many prompts followed: a later prompt that changes nothing
+    (a "thanks", a subagent reporting back — Claude Code reports that as a prompt too)
+    never empties it. A ``manual`` checkpoint is a start the user set: the newest one
+    counts when nothing newer starts an exchange, and one taken in the middle of that
+    session replaces the session's first prompt. A prompt without a tag (an older build's)
+    is its own start. Only ``turn_end`` checkpoints: the newest."""
+    start: Checkpoint | None = None
+    manual: Checkpoint | None = None  # the newest manual one older than the newest prompt
+    for cp in checkpoints:
+        if cp.origin == "turn_end":
+            continue
+        if cp.origin == "manual":
+            if start is None:
+                return cp
+            manual = manual or cp
+        elif start is None:
+            start = cp
+            if not cp.session:
+                return cp
+        elif cp.session == start.session:
+            if manual is not None:
+                return manual  # taken inside this session
+            start = cp
+    return start if start is not None else (checkpoints[0] if checkpoints else None)
+
+
+def chooser(checkpoints: Sequence[Checkpoint], chosen: Checkpoint | None) -> list[Checkpoint]:
+    """The checkpoints the "since" box offers (newest first): the prompts and the manual
+    ones. A ``turn_end`` checkpoint marks where a turn stopped — the list since one holds
+    only what changed after the agent finished — so it is offered only when there is
+    nothing else, or when it is the one chosen."""
+    starts = [cp for cp in checkpoints if cp.origin != "turn_end"]
+    if not starts:
+        return list(checkpoints)
+    if chosen is not None and chosen.origin == "turn_end":
+        return [cp for cp in checkpoints if cp.origin != "turn_end" or cp.id == chosen.id]
+    return starts
 
 
 @dataclass
@@ -408,7 +495,7 @@ class PaneModel:
     root: str | None = None
     enabled: bool = True
     checkpoints: list[Checkpoint] = field(default_factory=lambda: [])
-    selected_cp: str | None = None  # None: default_checkpoint (the last prompt / manual)
+    selected_cp: str | None = None  # None: default_checkpoint (the session's first prompt)
     rows: list[FileRow] = field(default_factory=lambda: [])
     truncated: bool = False
     scan_incomplete: bool = False  # an unwatched project's scan stopped early
@@ -462,11 +549,18 @@ class PaneModel:
 
     def wire(self, *, now_ms: int | None = None) -> dict[str, Any]:
         cp = self.checkpoint
+        start = default_checkpoint(self.checkpoints)
+        newest = next((c for c in self.checkpoints if c.origin != "turn_end"), None)
+
+        def text(c: Checkpoint) -> str:
+            s = checkpoint_text(c, now_ms=now_ms)
+            if start is not None and c.id == start.id and newest is not None and c.id != newest.id:
+                s += f" · {SESSION_START}"
+            return s
+
         return {
             "type": "state",
-            "checkpoints": [
-                {"id": c.id, "text": checkpoint_text(c, now_ms=now_ms)} for c in self.checkpoints
-            ],
+            "checkpoints": [{"id": c.id, "text": text(c)} for c in chooser(self.checkpoints, cp)],
             "checkpoint": cp.id if cp is not None else None,
             "rows": [r.wire(self.failures.get(path_key(r.path), "")) for r in self.rows],
             "selected": next(

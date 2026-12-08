@@ -59,12 +59,31 @@ class Store:
     def __init__(self, checkpoints: list[Checkpoint] | None = None) -> None:
         self.calls: list[tuple[Any, ...]] = []
         self.cps = checkpoints or []
+        self.sessions: list[str] = []  # the session tag of every checkpoint taken
+        self.deadlines: list[float | None] = []
 
-    async def new_checkpoint(self, root: Any, *, label: str = "", origin: str = "manual") -> Any:
+    async def new_checkpoint(
+        self, root: Any, *, label: str = "", origin: str = "manual", session: str = ""
+    ) -> Any:
         self.calls.append(("checkpoint", root, label, origin))
-        cp = Checkpoint(f"cp-{len(self.calls)}-0123456789ab", 1, str(root), label, origin)  # type: ignore[arg-type]
+        self.sessions.append(session)
+        cp = Checkpoint(
+            f"cp-{len(self.calls)}-0123456789ab",
+            1,
+            str(root),
+            label,
+            origin,  # type: ignore[arg-type]
+            session,
+        )
         self.cps.insert(0, cp)
         return cp
+
+    async def capture_before_write(
+        self, root: Any, path: Any, *, deadline: float | None = None
+    ) -> bool:
+        self.calls.append(("before", root, path))
+        self.deadlines.append(deadline)
+        return True
 
     async def record_pre_image(self, root: Any, path: Any, data: Any, kind: str, **kw: Any) -> bool:
         self.calls.append(("pre", root, path, data, kind, kw.get("as_of_ms")))
@@ -697,3 +716,175 @@ def test_a_prompt_in_an_unwatched_project_is_scanned_first(monkeypatch: Any) -> 
         ("checkpoint", ROOT, "next", "prompt"),
     ]
     assert done.n == 1
+
+
+# -- sessions: which checkpoints belong to one claude ---------------------------------------
+def test_checkpoints_of_one_claude_share_a_session_tag_until_its_terminal_ends() -> None:
+    from untitled3000.core.agent_changes import valid_session
+
+    h, store, term, bridge, _app, _changed = _hooks()
+    h.before_prompt("t1", ROOT, "ask", lambda: None)  # the editor's prompt (the gate)
+    bridge.on_hook("t1", ROOT, _hook("prompt", "ask"), Done())  # ... matched: no checkpoint
+    bridge.on_hook("t1", ROOT, _hook("stop"), Done())
+    other = _hook("prompt", "typed")
+    other = type(other)("prompt", session_id="s2", prompt="typed")  # /clear: a new id
+    bridge.on_hook("t1", ROOT, other, Done())
+    assert kinds(store) == ["prompt", "turn_end", "prompt"]
+    assert len(set(store.sessions)) == 1 and valid_session(store.sessions[0])
+    bridge.on_hook("t2", ROOT, _hook("prompt", "elsewhere"), Done())  # another terminal
+    assert store.sessions[3] != store.sessions[0]
+    term.targets.remove("t1")  # its claude ended: the next one is a new session
+    bridge.on_hook("t1", ROOT, _hook("prompt", "again"), Done())
+    assert store.sessions[4] not in store.sessions[:4] and valid_session(store.sessions[4])
+
+
+def test_the_heuristic_turn_end_carries_the_session_too() -> None:
+    h, store, term, _bridge, _app, _changed = _hooks()
+    h.before_prompt("t1", ROOT, "ask", lambda: None)
+    term.turn[0]("t1", ROOT)  # no hooks: the heuristic counts at once
+    assert kinds(store) == ["prompt", "turn_end"]
+    assert store.sessions[0] == store.sessions[1] != ""
+
+
+# -- Claude Code's tool hooks ----------------------------------------------------------------
+def _tool(kind: str, path: Path, agent_id: str = "") -> Any:
+    from untitled3000.core.claude_hooks import HookEvent
+
+    return HookEvent(kind, session_id="s1", tool="Edit", path=str(path), agent_id=agent_id)  # type: ignore[arg-type]
+
+
+def test_before_a_tool_writes_the_file_is_captured_and_then_the_hook_answered() -> None:
+    _h, store, _term, bridge, _app, changed = _hooks(cps=[PROMPT])
+    done = Done()
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), done)
+    assert store.calls == [("before", ROOT, ROOT / "a.py")] and done.n == 1
+    assert changed == []  # nothing changed yet
+    assert store.deadlines == [None]  # no arrival time known
+    # with one: the content must be read before the listener answers by itself
+    import dataclasses
+
+    from untitled3000.core.claude_hooks import PRE_TOOL_ANSWER_CAP_S
+
+    ev = dataclasses.replace(_tool("pre_tool", ROOT / "b.py"), received=100.0)
+    bridge.on_hook("t1", ROOT, ev, done)
+    assert store.deadlines[1] == 100.0 + PRE_TOOL_ANSWER_CAP_S
+
+
+def test_after_a_tool_wrote_the_file_is_noted_and_the_pane_refreshed() -> None:
+    _h, store, _term, bridge, app, changed = _hooks(cps=[PROMPT])
+    done = Done()
+    ignored = ROOT / "build" / "out.txt"  # the index ignores it: a tool's write still counts
+    assert app.index.is_ignored(ignored, False)
+    bridge.on_hook("t1", ROOT, _tool("post_tool", ignored, "sub1"), done)
+    assert store.calls == [("note", ROOT, (ignored,))] and done.n == 1
+    assert changed == [(ROOT, False)]
+
+
+def test_a_tool_event_without_a_path_or_with_the_hooks_off_is_only_answered() -> None:
+    from untitled3000.core.claude_hooks import HookEvent
+
+    h, store, _term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    done = Done()
+    bridge.on_hook("t1", ROOT, HookEvent("pre_tool", tool="Edit"), done)
+    assert store.calls == [] and done.n == 1
+    app.settings.set_value("agent_changes.cli_hooks", False)
+    h.hook_event("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), done)
+    assert store.calls == [] and done.n == 2
+
+
+def test_a_failed_capture_still_answers_the_tool_hook() -> None:
+    _h, store, _term, bridge, _app, _changed = _hooks(cps=[PROMPT])
+
+    async def boom(_root: Any, _path: Any, **_kw: Any) -> bool:
+        raise OSError("share gone")
+
+    store.capture_before_write = boom  # type: ignore[method-assign]
+    done = Done()
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), done)
+    assert done.n == 1
+
+
+def test_a_tool_event_cancels_the_deferred_heuristic_turn_end() -> None:
+    """Claude Code still writes files: the turn the screen heuristic thought over is not."""
+    _h, store, term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    term.turn[0]("t1", ROOT)  # deferred: Stop may still come
+    timer = app.dispatcher.timers[-1]
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), Done())
+    assert timer.cancelled
+    timer.fn()  # a cancelled timer that fires anyway does nothing
+    assert kinds(store) == ["prompt"]
+
+
+# -- what the console wants from the user (the dot on a covered *Console* tab) ---------------
+def _attention(h: Any) -> list[tuple[str, str]]:
+    seen: list[tuple[str, str]] = []
+    h.on_attention = lambda tid, why: seen.append((tid, why))
+    return seen
+
+
+def _waits(app: Any) -> list[Any]:
+    return [t for t in app.dispatcher.timers if t.fn.__name__ == "waits"]
+
+
+def test_a_turn_says_working_and_its_end_says_done() -> None:
+    h, _store, term, bridge, _app, _changed = _hooks()
+    seen = _attention(h)
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    assert seen == [("t1", "")]
+    bridge.on_hook("t1", ROOT, _hook("stop"), Done())
+    assert seen[-1] == ("t1", "done")
+    term.before_prompt("t1", ROOT, "next", lambda: None)  # the editor sends a prompt
+    assert seen[-1] == ("t1", "")
+
+
+def test_the_heuristic_turn_end_says_done_too() -> None:
+    h, _store, term, bridge, app, _changed = _hooks()
+    seen = _attention(h)
+    term.turn[0]("t2", ROOT)  # a terminal without hooks: at once
+    assert seen == [("t2", "done")]
+    bridge.on_hook("t1", ROOT, _hook("prompt", "go"), Done())
+    term.turn[0]("t1", ROOT)  # with hooks: only when no Stop came
+    assert seen[-1] == ("t1", "")
+    (deferred,) = [t for t in app.dispatcher.timers if t.fn.__name__ == "fire"]
+    deferred.fn()
+    assert seen[-1] == ("t1", "done")
+
+
+def test_an_announced_write_that_does_not_finish_says_waiting() -> None:
+    """Claude Code asks the user before it writes: no PostToolUse follows the PreToolUse."""
+    h, _store, _term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    seen = _attention(h)
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), Done())
+    assert seen == [("t1", "")]  # it works
+    (timer,) = _waits(app)
+    timer.fn()
+    assert seen[-1] == ("t1", "waiting")
+    bridge.on_hook("t1", ROOT, _tool("post_tool", ROOT / "a.py"), Done())  # allowed: written
+    assert seen[-1] == ("t1", "")
+
+
+def test_a_write_that_finishes_in_time_never_says_waiting() -> None:
+    h, _store, _term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    seen = _attention(h)
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), Done())
+    bridge.on_hook("t1", ROOT, _tool("post_tool", ROOT / "a.py"), Done())
+    (timer,) = _waits(app)
+    assert timer.cancelled
+    timer.fn()  # a cancelled timer that fires anyway says nothing
+    assert ("t1", "waiting") not in seen
+    # the next write has a timer of its own; the turn's end drops it
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "b.py"), Done())
+    bridge.on_hook("t1", ROOT, _hook("stop"), Done())
+    assert _waits(app)[-1].cancelled and seen[-1] == ("t1", "done")
+
+
+def test_a_closed_terminal_drops_its_write_timer() -> None:
+    h, _store, _term, bridge, app, _changed = _hooks(cps=[PROMPT])
+    seen = _attention(h)
+    bridge.on_hook("t1", ROOT, _tool("pre_tool", ROOT / "a.py"), Done())
+    h._forget_hooks(["t1"])
+    (timer,) = _waits(app)
+    assert timer.cancelled
+    timer.fn()
+    assert ("t1", "waiting") not in seen

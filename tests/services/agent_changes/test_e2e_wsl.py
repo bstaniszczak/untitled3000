@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import concurrent.futures
 import contextlib
 import os
 import secrets
@@ -34,12 +35,14 @@ import warnings
 from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from tests.services.git.git_helpers import commit_all, init_repo, sh, write
 
 from untitled3000.core import agent_changes as ac
+from untitled3000.core import agent_review as ar
 from untitled3000.core.ignore import IgnoreRules
 from untitled3000.core.paths import package_data_dir, path_key
 from untitled3000.core.project_state import LocalState
@@ -184,7 +187,7 @@ def lines(name: str, n: int) -> bytes:
 
 ORIG: dict[str, bytes] = {
     "README.md": b"crates\n",
-    "parcels/.gitignore": b"*.log\n",
+    "parcels/.gitignore": b"*.log\n.planning/\n",
     "parcels/.gitattributes": b"* text=auto\n*.bat eol=crlf\n",
     "parcels/run.bat": b"@echo off\r\necho run\r\n",  # eol=crlf: as a checkout writes it
     "parcels/gone.bat": b"@echo off\r\necho gone\r\n",
@@ -505,3 +508,293 @@ def test_local_watched_control(tmp_path: Path, apps: list[App], git_env: None) -
     assert (root / "parcels/src/config.py").read_bytes() == DIRTY
     assert (root / "parcels/src/old.py").read_bytes() == old_py
     assert not (root / "util/new_feature.py").exists()
+
+
+# ------------------------------------------------------------------ a session: the hooks
+#
+# The scenarios above drive the store. These drive what sits on top of it in the editor —
+# ``AgentHooks`` (the prompt gate, Claude Code's hook events, the scan of an unwatched
+# project) and the pane's default listing — in the order a real Claude Code session sent its
+# events, against the real store, git and scan. Only the window is faked.
+
+
+class _Timer:
+    def __init__(self, fn: Any) -> None:
+        self.fn, self.cancelled = fn, False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
+class _Dispatcher:
+    def post(self, fn: Any) -> None:
+        fn()
+
+    def call_later(self, _delay: float, fn: Any) -> _Timer:
+        return _Timer(fn)
+
+
+class _Runtime:
+    def submit(self, coro: Coroutine[Any, Any, Any]) -> concurrent.futures.Future[Any]:
+        fut: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        try:
+            fut.set_result(run(coro))
+        except Exception as e:
+            fut.set_exception(e)
+        return fut
+
+
+class _Index:
+    """The project index as the hooks see it: a tree that sends no events (WSL, a share,
+    ``files.watch.force_polling``), with the project's ignore rules."""
+
+    watch_started = True
+    tree_watched = False
+
+    def __init__(self, app: App) -> None:
+        self.rules = app.rules
+        self.is_ignored = app.ignored
+        self.listeners: list[Any] = []
+
+
+class _BridgeService:
+    def __init__(self) -> None:
+        self.open_diff_listeners: list[Any] = []
+        self.client_listeners: list[Any] = []
+        self.on_hook: Any = None
+        self.bridge = type("B", (), {"connected": True})()
+
+    def bridge_of(self, _root: Any) -> Any:
+        return self.bridge
+
+
+class _Terminals:
+    def __init__(self) -> None:
+        self.before_prompt: Any = None
+
+    def on_turn_end(self, _fn: Any) -> Any:
+        return type("D", (), {"dispose": lambda _s: None})()
+
+
+class _Ext:
+    def __init__(self, services: dict[str, Any]) -> None:
+        self.services = services
+
+    def has(self, name: str) -> bool:
+        return name in self.services
+
+    def get(self, name: str) -> Any:
+        return self.services[name]
+
+
+class Session:
+    """One Claude Code terminal of the project, as the window's hooks see it."""
+
+    TID = "t1"
+
+    def __init__(self, app: App) -> None:
+        from untitled3000.ui.agent_changes.hooks import AgentHooks
+
+        self.app = app
+        index = _Index(app)
+        ed: Any = SimpleNamespace(
+            runtime=_Runtime(),
+            dispatcher=_Dispatcher(),
+            agent_changes=app.store,
+            settings=app.settings,
+            index_listeners=[],
+            index_of=lambda _root: index,
+        )
+        services = {"terminal": _Terminals(), "claude_bridge": _BridgeService()}
+        frame: Any = SimpleNamespace(app=ed, ext=_Ext(services))
+        self.hooks = AgentHooks(frame, lambda _root, _new: None)
+        self.hooks.hook()
+        assert self.hooks.attached
+
+    def _event(self, event: Any) -> None:
+        answered: list[bool] = []
+        self.hooks.hook_event(self.TID, self.app.root, event, lambda: answered.append(True))
+        assert answered, "the hook request was never answered"
+
+    def ask(self, text: str) -> None:
+        """*Claude: Ask Claude…*: the editor's gate, then Claude Code's own prompt hook."""
+        typed: list[bool] = []
+        self.hooks.before_prompt(self.TID, self.app.root, text, lambda: typed.append(True))
+        assert typed, "the prompt was never typed"
+        self.typed(text)
+
+    def typed(self, text: str) -> None:
+        """A prompt Claude Code got (typed into it, or one it started itself)."""
+        from untitled3000.core.claude_hooks import HookEvent
+
+        self._event(HookEvent("prompt", prompt=text))
+
+    def stop(self) -> None:
+        from untitled3000.core.claude_hooks import HookEvent
+
+        self._event(HookEvent("stop"))
+
+    def tool(self, edit: Any, rel: str, data: bytes, *, agent_id: str = "") -> None:
+        """Claude Code's Write / Edit tool (``agent_id``: a subagent's): the hook before
+        the write, the write, the hook after it. The bridge has mapped the path already."""
+        from untitled3000.core.claude_hooks import HookEvent
+
+        path = str(self.app.root / rel)
+        self._event(HookEvent("pre_tool", tool="Write", path=path, agent_id=agent_id))
+        edit(("put", rel, data))
+        self._event(HookEvent("post_tool", tool="Write", path=path, agent_id=agent_id))
+
+    def start(self) -> ac.Checkpoint:
+        """The checkpoint the pane lists since without a choice in its "since" box."""
+        cp = ar.default_checkpoint(run(self.app.store.checkpoints(self.app.root)))
+        assert cp is not None
+        return cp
+
+    def listed(self) -> list[str]:
+        """What the pane lists without a choice in its "since" box (a refresh: in a
+        project without tree events the scan runs first, as in ``AgentReview.refresh_now``)."""
+        scan = self.hooks.unwatched_scan(self.app.root)
+        assert scan is not None
+        run(work.scan_and_note(self.app.store, self.app.root, scan))
+        _cps, cs, rows = run(work.list_rows(self.app.store, self.app.root, None, "utf-8"))
+        assert cs is not None and cs.checkpoint is not None
+        assert cs.checkpoint.id == self.start().id
+        return sorted(rel_of(self.app.root, r.path) for r in rows)
+
+
+HAND_BACK = (
+    '<agent-message from="ae9b9d1c3c7d972a7">\n[Subagent hand-back] The text below is the '
+    "final report of a subagent this session delegated to.\n</agent-message>"
+)
+
+
+def session_scenario(app: App, edit: Any) -> None:
+    """The session of 2026-12-07 that listed nothing: a question (the agent writes a note
+    into an ignored folder), "yes, go" typed into Claude Code (it edits a clean tracked
+    file, starts a background subagent and stops), the subagent's hand-back (Claude Code
+    reports it as a submitted prompt; the agent writes another ignored note and stops)."""
+    s = Session(app)
+    s.ask("@parcels/src/app.py#L3-9 About the function: plan a rename")
+    edit(("put", "parcels/.planning/task/findings.md", b"findings\n"))
+    s.stop()
+    assert s.listed() == []  # nothing the review tracks changed (an ignored folder)
+    s.typed("tak, działaj")
+    edit(("put", "parcels/src/app.py", APP_V1))
+    s.stop()
+    assert s.listed() == ["parcels/src/app.py"]
+    s.typed(HAND_BACK)
+    edit(("put", "parcels/.planning/task/task_plan.md", b"plan\n"))
+    s.stop()
+    # the turn the user asked for changed one tracked file: it must still be listed
+    assert s.listed() == ["parcels/src/app.py"]
+    s.typed("dzięki")  # a prompt that changes nothing does not empty the list either
+    s.stop()
+    assert s.listed() == ["parcels/src/app.py"]
+
+
+KEEP_V1 = lines("keep", 5) + b"by the subagent\n"
+MODELS_V1 = lines("models", 8) + b"by a shell command\n"
+FINDINGS, PLAN = b"findings\n", b"plan\n"
+
+
+def tool_session_scenario(app: App, edit: Any, restart: Any) -> None:
+    """The same session with Claude Code's tool hooks (what a current Claude Code sends):
+    every file its Write / Edit tools touched is listed with its exact content before —
+    also files git ignores, a file a background subagent wrote after the turn stopped, and
+    a file changed twice — next to a file changed by a shell command (found by the scan).
+    A new ``claude`` (a restart) starts a new list; the old one is still there to choose."""
+    s = Session(app)
+    s.ask("@parcels/src/app.py#L3-9 About the function: plan a rename")
+    first = s.start()
+    s.tool(edit, "parcels/.planning/task/findings.md", FINDINGS)
+    s.stop()
+    assert s.listed() == ["parcels/.planning/task/findings.md"]
+    s.typed("tak, działaj")
+    s.tool(edit, "parcels/src/app.py", b"half way\n")
+    s.tool(edit, "parcels/src/app.py", APP_V1)  # again: the content before stays the first
+    edit(("put", "util/models.py", MODELS_V1))  # sed in a shell: no tool hook
+    s.stop()  # ... while a background subagent still works
+    s.tool(edit, "parcels/src/keep.py", KEEP_V1, agent_id="sub1")
+    s.typed(HAND_BACK)
+    s.tool(edit, "parcels/.planning/task/task_plan.md", PLAN)
+    s.stop()
+    want = {
+        "parcels/.planning/task/findings.md": Want("added", None, "delete"),
+        "parcels/.planning/task/task_plan.md": Want("added", None, "delete"),
+        "parcels/src/app.py": Want("modified", ORIG["parcels/src/app.py"], "write"),
+        "parcels/src/keep.py": Want("modified", ORIG["parcels/src/keep.py"], "write"),
+        "util/models.py": Want("modified", ORIG["util/models.py"], "write"),
+    }
+    assert s.listed() == sorted(want)
+    assert s.start().id == first.id
+    check_changes(app, first, want)
+    # the editor restarts and a new claude starts: until its first prompt the old list
+    app = restart(app)
+    s = Session(app)
+    assert s.start().id == first.id
+    assert s.listed() == sorted(want)
+    s.typed("and the export")
+    assert s.listed() == []
+    s.tool(edit, "exports/export.py", EXPORT_V2)
+    s.stop()
+    assert s.listed() == ["exports/export.py"]
+    check_changes(
+        app,
+        first,
+        {**want, "exports/export.py": Want("modified", ORIG["exports/export.py"], "write")},
+    )
+
+
+def _restarter(apps: list[App], root: Path) -> Any:
+    def restart(old: App) -> App:
+        old.close()
+        apps.remove(old)
+        apps.append(App(root, wsl_mode="inside", trusted=True))
+        return apps[-1]
+
+    return restart
+
+
+def test_wsl_session_with_a_hand_back(wsl_proj: Wsl, apps: list[App], git_env: None) -> None:
+    make_wsl_project(wsl_proj)
+    apps.append(App(wsl_proj.root, wsl_mode="inside", trusted=True))
+    session_scenario(apps[-1], lambda *ops: wsl_proj.edit(*ops))
+
+
+def test_wsl_session_with_tool_hooks(wsl_proj: Wsl, apps: list[App], git_env: None) -> None:
+    make_wsl_project(wsl_proj)
+    apps.append(App(wsl_proj.root, wsl_mode="inside", trusted=True))
+    tool_session_scenario(
+        apps[-1], lambda *ops: wsl_proj.edit(*ops), _restarter(apps, wsl_proj.root)
+    )
+
+
+def test_local_session_with_a_hand_back(tmp_path: Path, apps: list[App], git_env: None) -> None:
+    """The same session on a local folder whose tree sends no events (the walk scan)."""
+    root = tmp_path / "crates"
+    for rel, data in ORIG.items():
+        write(root / rel, data)
+    for r in ("parcels", "exports", "util", "warehouse"):
+        init_repo(root / r)
+        commit_all(root / r, "init")
+    apps.append(App(root, wsl_mode="inside", trusted=True))
+    session_scenario(apps[-1], _local_edit(root))
+
+
+def _local_edit(root: Path) -> Any:
+    def edit(*ops: tuple[str, str, bytes]) -> None:
+        for _op, rel, data in ops:
+            write(root / rel, data)
+
+    return edit
+
+
+def test_local_session_with_tool_hooks(tmp_path: Path, apps: list[App], git_env: None) -> None:
+    root = tmp_path / "crates"
+    for rel, data in ORIG.items():
+        write(root / rel, data)
+    for r in ("parcels", "exports", "util", "warehouse"):
+        init_repo(root / r)
+        commit_all(root / r, "init")
+    apps.append(App(root, wsl_mode="inside", trusted=True))
+    tool_session_scenario(apps[-1], _local_edit(root), _restarter(apps, root))

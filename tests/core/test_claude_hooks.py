@@ -10,9 +10,13 @@ from typing import Any
 import pytest
 
 from untitled3000.core.claude_hooks import (
+    HELD,
     HOOK_TIMEOUT_S,
     HOOK_TOKEN_ENV,
+    PRE_TOOL_ANSWER_CAP_S,
     PROMPT_ANSWER_CAP_S,
+    TOOL_HOOK_TIMEOUT_S,
+    WRITE_TOOLS,
     HookEvent,
     HookPayloadError,
     has_settings_flag,
@@ -21,6 +25,7 @@ from untitled3000.core.claude_hooks import (
     hooks_settings,
     hooks_settings_json,
     parse_hook,
+    tool_file,
 )
 from untitled3000.core.claude_target import LOGIN_SCRIPT, BridgeEndpoint, PathMapper
 from untitled3000.core.paths import wsl_path
@@ -32,7 +37,8 @@ ROOT = Path(r"C:\Work\proj") if IS_WINDOWS else Path("/work/proj")
 
 def test_settings_document_has_the_verified_shape() -> None:
     doc = hooks_settings("172.29.128.1", 4712)
-    assert set(doc) == {"hooks"} and set(doc["hooks"]) == {"UserPromptSubmit", "Stop"}
+    assert set(doc) == {"hooks"}
+    assert set(doc["hooks"]) == {"UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse"}
     prompt = doc["hooks"]["UserPromptSubmit"][0]["hooks"][0]
     assert prompt == {
         "type": "http",
@@ -46,11 +52,29 @@ def test_settings_document_has_the_verified_shape() -> None:
     assert hooks_settings("::1", 5)["hooks"]["Stop"][0]["hooks"][0]["url"] == "http://[::1]:5/stop"
 
 
+def test_tool_hooks_have_one_exact_matcher_per_file_writing_tool() -> None:
+    doc = hooks_settings("127.0.0.1", 4712)["hooks"]
+    for name, path in (("PreToolUse", "/pre-tool"), ("PostToolUse", "/post-tool")):
+        groups = doc[name]
+        assert [g["matcher"] for g in groups] == list(WRITE_TOOLS)
+        assert all(g["matcher"].isalnum() for g in groups)  # no "|": safe on a command line
+        for g in groups:
+            (hook,) = g["hooks"]
+            assert hook["type"] == "http" and hook["url"] == f"http://127.0.0.1:4712{path}"
+            assert hook["timeout"] == TOOL_HOOK_TIMEOUT_S
+            assert hook["headers"] == {"Authorization": "Bearer $U3K_HOOK_TOKEN"}
+    # the listener answers a tool call well before Claude Code gives up on the hook
+    assert PRE_TOOL_ANSWER_CAP_S < TOOL_HOOK_TIMEOUT_S
+    assert HELD == {"prompt": PROMPT_ANSWER_CAP_S, "pre_tool": PRE_TOOL_ANSWER_CAP_S}
+    assert "|" not in hooks_settings_json("127.0.0.1", 4712)
+
+
 def test_settings_json_is_one_ascii_line_without_the_token() -> None:
     text = hooks_settings_json("127.0.0.1", 4712)
     assert json.loads(text) == hooks_settings("127.0.0.1", 4712)
     assert text.isascii() and "\n" not in text
-    assert text.count(" ") == 2  # only in "Bearer $U3K_HOOK_TOKEN" (twice)
+    assert text.count(" ") == 2 + 2 * len(WRITE_TOOLS)  # only in "Bearer $U3K_HOOK_TOKEN"
+    assert len(text) < 4000  # it travels on a command line
     assert "$U3K_HOOK_TOKEN" in text  # a reference only; Claude Code fills it in
 
 
@@ -88,8 +112,76 @@ STOP_BODY = {
 }
 
 
+PRE_TOOL_BODY = {
+    "cwd": "/home/me/proj",
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "session_id": "s1",
+    "tool_input": {"file_path": "/home/me/proj/src/a.py", "old_string": "a", "new_string": "b"},
+    "tool_name": "Edit",
+    "tool_use_id": "toolu_01",
+    "transcript_path": "/x.jsonl",
+}
+POST_TOOL_BODY = {
+    **PRE_TOOL_BODY,
+    "hook_event_name": "PostToolUse",
+    "tool_response": {"filePath": "/home/me/proj/src/a.py"},
+    "duration_ms": 12,
+}
+
+
 def _b(d: Any) -> bytes:
     return json.dumps(d).encode()
+
+
+def test_parse_the_tool_payloads() -> None:
+    assert parse_hook("/pre-tool", _b(PRE_TOOL_BODY)) == HookEvent(
+        "pre_tool", session_id="s1", cwd="/home/me/proj", tool="Edit", path="/home/me/proj/src/a.py"
+    )
+    post = parse_hook("/post-tool", _b(POST_TOOL_BODY))
+    assert (post.kind, post.tool, post.path) == ("post_tool", "Edit", "/home/me/proj/src/a.py")
+    sub = parse_hook("/pre-tool", _b({**PRE_TOOL_BODY, "agent_id": "a1", "agent_type": "x"}))
+    assert sub.agent_id == "a1"
+    nb = {**PRE_TOOL_BODY, "tool_name": "NotebookEdit", "tool_input": {"notebook_path": "/n.ipynb"}}
+    assert parse_hook("/pre-tool", _b(nb)).path == "/n.ipynb"
+    # a call that names no file (or an input of another shape) is an event without a path
+    for tool_input in ({}, {"file_path": 5}, {"file_path": ""}, None, "x"):
+        ev = parse_hook("/pre-tool", _b({**PRE_TOOL_BODY, "tool_input": tool_input}))
+        assert ev.path == "" and ev.tool == "Edit"
+    with pytest.raises(HookPayloadError):
+        parse_hook("/pre-tool", _b({k: v for k, v in PRE_TOOL_BODY.items() if k != "tool_name"}))
+    with pytest.raises(HookPayloadError):
+        parse_hook("/post-tool", _b(PRE_TOOL_BODY))  # the name of another event
+
+
+def test_stop_counts_the_background_tasks() -> None:
+    tasks = [{"id": "1", "type": "subagent"}, {"id": "2", "type": "shell"}]
+    assert parse_hook("/stop", _b({**STOP_BODY, "background_tasks": tasks})).background == 2
+    assert parse_hook("/stop", _b({**STOP_BODY, "background_tasks": "x"})).background == 0
+
+
+def test_tool_file_of_a_host_project() -> None:
+    to_host = PathMapper().to_host
+
+    def ev(path: str, cwd: str = str(ROOT)) -> HookEvent:
+        return HookEvent("pre_tool", cwd=cwd, tool="Write", path=path)
+
+    assert tool_file(ev(str(ROOT / "src" / "a.py")), to_host, ROOT) == ROOT / "src" / "a.py"
+    assert tool_file(ev("src/a.py"), to_host, ROOT) == ROOT / "src" / "a.py"  # against the cwd
+    assert tool_file(ev(str(ROOT.parent / "other" / "a.py")), to_host, ROOT) is None
+    assert tool_file(ev(""), to_host, ROOT) is None
+    assert tool_file(ev("a.py", cwd=""), to_host, ROOT) is None  # relative, no cwd
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="WSL paths")
+def test_tool_file_of_a_wsl_project_maps_the_linux_path() -> None:
+    root = wsl_path("Ubuntu-22.04", "/home/me/proj")
+    to_host = PathMapper("Ubuntu-22.04").to_host
+    ev = HookEvent(
+        "post_tool", cwd="/home/me/proj", tool="Edit", path="/home/me/proj/.planning/x.md"
+    )
+    assert tool_file(ev, to_host, root) == root / ".planning" / "x.md"
+    assert tool_file(HookEvent("post_tool", path="/tmp/x"), to_host, root) is None
 
 
 def test_parse_the_payloads_claude_code_sends() -> None:

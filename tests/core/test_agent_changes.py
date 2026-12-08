@@ -148,7 +148,7 @@ def test_prune_plan_keeps_the_newest() -> None:
 
 @pytest.mark.parametrize(
     ("value", "want"),
-    [(None, 20), (5, 5), (0, 1), (10**9, ac.MAX_KEEP), (True, 20), ("3", 20), (2.7, 2)],
+    [(None, 100), (5, 5), (0, 1), (10**9, ac.MAX_KEEP), (True, 100), ("3", 100), (2.7, 2)],
 )
 def test_keep_from_settings(value: object, want: int) -> None:
     def get(key: str, default: Any) -> Any:
@@ -193,6 +193,26 @@ def test_checkpoint_ids() -> None:
     for bad in ("cp-1-xyz", "../cp-1-000000000000", "cp-1-000000000000.json", 5, None):
         assert not ac.valid_checkpoint_id(bad)
     assert ac.id_time("nope") == 0
+
+
+def test_session_tag_round_trip_and_older_documents(root: str) -> None:
+    """The agent session a checkpoint belongs to is an optional key of its file: written
+    only when set, read as "" from an older build's file, dropped when it is not a tag."""
+    plain = ac.to_doc(ac.CheckpointData(cp(root)))
+    assert "session" not in plain
+    tagged = ac.Checkpoint(ac.new_checkpoint_id(5, "0" * 12), 5, root, "l", "prompt", "t1-0a1b2c3d")
+    doc = ac.to_doc(ac.CheckpointData(tagged))
+    assert doc["session"] == "t1-0a1b2c3d"
+    back = ac.from_doc(doc, root)
+    assert back is not None and back.checkpoint == tagged
+    old = ac.from_doc(plain, root)
+    assert old is not None and old.checkpoint.session == ""
+    for bad in ("", "a b", "x" * (ac.MAX_SESSION_CHARS + 1), "a/b", 5, None, ["t"]):
+        assert not ac.valid_session(bad)
+        doc["session"] = bad
+        got = ac.from_doc(copy.deepcopy(doc), root)
+        assert got is not None and got.checkpoint.session == ""  # the checkpoint is kept
+    assert ac.valid_session("terminal-1.a:b_c")
 
 
 # ------------------------------------------------------------------ file format
