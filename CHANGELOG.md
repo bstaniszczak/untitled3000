@@ -9,61 +9,48 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Agent changes: review what Claude Code changed.** A Claude Code terminal now has two
+  tabs at the bottom of the Terminal pane, **Console** | **Agent changes**. The list holds
+  every file changed since a **checkpoint** — by default since the first prompt of the
+  current Claude Code session — with its kind (*added* / *modified* / *deleted*) and +/-
+  lines; the tab's label counts the files (*Agent changes (3)*), and a dot on *Console*
+  says that Claude Code wants you while you look at the list. Enter or a double click
+  opens a diff tab (checkpoint ↔ current text) with *Accept hunk / lines* and *Revert
+  hunk / lines*; *Accept file / all* and *Revert file / all* work from the list. See
+  docs/user/agent-changes.md.
+  - **Checkpoints** are taken before every prompt — one the editor sends and one typed
+    straight into Claude Code —, when a turn ends, and on *Agent: New Checkpoint*. The
+    newest 100 per project are kept; **Since** picks another start of the list.
+  - **How the editor knows what changed.** The Claude Code it starts gets HTTP hooks on
+    its command line (`--settings`, after the terminal profile's own arguments; nothing is
+    written to Claude Code's settings files; a profile passing its own `--settings` gets
+    none): a prompt was submitted, a turn ended, and every write of its file tools (`Edit`,
+    `Write`, `MultiEdit`, `NotebookEdit`, also in a subagent). The editor reads the file
+    before the write (Claude Code waits, at most 3 s), so these files are listed at once,
+    with their exact old content, whatever `.gitignore` says. Other changes (a shell
+    command, a Claude Code without hooks) are found by the file watcher, in a WSL / network
+    project by a search for modified files, and through `git status` of the project's
+    repository and of the repositories inside the project folder (at most 3 folders deep,
+    32 repositories); those ways cannot tell the agent's changes from yours.
+  - **A revert keeps what it replaces.** A file open in a tab changes in its tab (one undo
+    step, not saved — also a tab with unsaved edits); a file that is not open is written on
+    disk, the replaced text kept in the local history; files the agent created go to the
+    recycle bin after one question; when no copy can be kept you are asked first. A file
+    whose old content is not available is listed without a revert.
+  - New commands `agent.new_checkpoint`, `agent.show_changes`, `agent.open_diff`,
+    `agent.accept_file`, `agent.revert_file`, `agent.accept_all`, `agent.revert_all`,
+    `agent.accept_hunk`, `agent.revert_hunk`; new settings `agent_changes.enabled`,
+    `agent_changes.cli_hooks` (both `true`) and `agent_changes.keep_checkpoints` (`100`);
+    new context keys `agent_changes_pane`, `agent_diff`, `agent_has_changes`; new diff-view
+    capabilities and page ops `keep` / `undo`; a new environment variable `U3K_HOOK_TOKEN`
+    for the `claude` the editor starts. In a project without a Claude Code terminal
+    *Agent: Show Changes* shows the list in a pane of its own. The editor's log has a line
+    for every checkpoint, hook event and listing (`agent changes: …`).
 - **Find in the diff view.** Ctrl+F (*Find: Find…*) in a diff tab opens a find bar inside the
   page (match counter, previous / next, case toggle); F3 / Shift+F3 (*Find: Find Next /
   Previous*) step through the matches. It searches the text of both sides, including the
   lines not on screen, highlights all matches in the unified and the split layout, and keeps
   the query when a live diff refreshes. Plain text only; *Find: Replace…* stays editor-only.
-- **Agent changes: review what Claude Code changed.** The editor takes a checkpoint before
-  every prompt it sends to Claude Code (and, a heuristic, when Claude Code looks finished
-  with it), notes the files that change while Claude Code of the project is connected, and
-  records the old content of files Claude Code proposes to change. The new **Agent
-  changes** list (*Agent: Show Changes*; Claude menu → *Agent Changes*) holds the files
-  changed since a checkpoint (chooser, newest first) with kind and +/- lines; Enter opens a
-  diff tab (checkpoint ↔ current text) with *Accept hunk / lines* and *Revert hunk /
-  lines*. Accept / Revert a file or all files from the pane: every revert goes through the
-  store's revert plan; an open file changes in its tab (one undo step, not saved), any
-  other file is written with the replaced text kept in local history, files the agent
-  created are deleted after one question. New commands `agent.new_checkpoint`,
-  `agent.show_changes`, `agent.open_diff`, `agent.accept_file`, `agent.revert_file`,
-  `agent.accept_all`, `agent.revert_all`, `agent.accept_hunk`, `agent.revert_hunk`; new
-  setting `agent_changes.enabled` (default `true`); new context keys
-  `agent_changes_pane`, `agent_diff`, `agent_has_changes`; new diff-view capabilities and
-  page ops `keep` / `undo`. See docs/user/agent-changes.md.
-- **Agent changes live in the Claude Code terminal's tab.** A Claude Code terminal has two
-  tabs at the bottom of the Terminal pane, **Console** | **Agent changes**: the list of
-  changed files shares the terminal's place instead of taking a pane of its own (Claude
-  Code keeps running underneath). The tab's label counts the listed files (*Agent changes
-  (3)*); while the list is shown, a dot on *Console* says that Claude Code wants you (its
-  turn ended, or it probably asks for permission to change a file). *Agent: Show Changes*
-  now opens that tab of the project's Claude Code terminal (again: back to the console);
-  the separate Agent changes pane is used only in a project without a Claude Code
-  terminal and hides by itself while the Terminal pane shows one. Command ids and context
-  keys are unchanged (`agent_changes_pane` is true in either place).
-- **Agent changes: *Revert hunk / lines* of a file that is not open writes the file.** It
-  used to open the file in a background tab and put the reverted lines there, unsaved — the
-  file on disk, Claude Code, git and the list kept the agent's version, which read as "the
-  revert did nothing". Now it follows *Revert file*: a file open in a tab changes in its
-  tab (one undo step, not saved); a file that is not open is written at once, the replaced
-  text kept in the local history (no copy possible: one question first). Reverts and
-  failed hunk operations are written to the log.
-- **Agent changes: *Revert file / all* reverts a tab with unsaved edits too.** A file whose
-  tab had unsaved edits — a hunk just reverted there, your own typing — was left alone,
-  with the reason only in its row: after *Revert hunk* in an open file, *Revert all* read
-  as "does nothing". The revert now goes into that tab like into any other open file (one
-  undo step, not saved; Undo brings the unsaved text back). When the tab already has the
-  checkpoint's text, the row and the status bar say that only saving the tab is missing.
-  When the one file of a revert is not reverted, the status bar shows the reason itself;
-  every revert from the list is written to the log.
-- **Agent changes: a click on a file enables *Accept file* and *Revert file*.** The two
-  buttons under the list stayed disabled after a row was clicked, until something else
-  refreshed the list.
-- **Agent changes: the list follows a save and a hunk revert at once.** Saving a tab whose
-  file is listed makes the list again: a file reverted in its tab leaves the list when it
-  is saved — before, in a WSL / network project (no file events) or without a connected
-  Claude Code, it stayed until *Refresh*. After *Revert hunk / lines* the list is made
-  again immediately, so a *Revert file* right after it is no longer refused with "the file
-  changed since the list was made".
 - **Restore one hunk or some lines from local history.** A history diff tab now has
   *Restore hunk* on every hunk bar and *Restore lines* for selected lines (also in the
   right-click menu): the old text goes back into the file's tab, one undo step, nothing
@@ -89,19 +76,13 @@ minor versions may still change settings, commands and the plugin API.
   draw, shake or play on top of the editor (used by the editor-side effects of the next
   plugin API; nothing reads it yet). The system's "reduce motion" preference (Windows)
   keeps drawn effects and shaking off regardless.
-- **Agent changes: prompts typed straight into Claude Code get a checkpoint too.** The
-  Claude Code the editor starts in its terminal now gets two Claude Code HTTP hooks
-  through its command line (`--settings`; nothing is written to Claude Code's settings
-  files): before it works on any prompt — also one typed directly into the CLI — the editor
-  takes a `prompt` checkpoint (Claude Code waits for it, at most 8 s; in a WSL / network
-  project after the scan for changed files), and Claude Code's `Stop` takes the `turn_end`
-  checkpoint instead of the screen heuristic, which no longer adds a second one for that
-  terminal. A prompt the editor sends still gets exactly one checkpoint. Needs a Claude Code
-  version with HTTP hooks (and a trusted folder); without hook events everything works as
-  before. A terminal profile passing its own `--settings` keeps it and gets no hooks. New
-  setting `agent_changes.cli_hooks` (default `true`; applies to Claude Code terminals
-  started afterwards). New environment variable `U3K_HOOK_TOKEN` in that `claude`'s
-  environment.
+
+### Changed
+- **Code Review pane shows what it loads.** While a pull / merge request loads (details,
+  discussion, changed files) the first column of its row shows a spinner in place of the
+  symbol, following the row that is actually loading; while the list loads (first load,
+  Refresh, another filter, another repository) the table shows a *Loading…* row instead of
+  looking empty. The spinner's timer runs only while something loads.
 
 ### Fixed
 - **Git in a WSL project after WSL stopped answering.** When WSL failed once (for example
@@ -109,68 +90,6 @@ minor versions may still change settings, commands and the plugin API.
   restarted, and Git for Windows listed every executable file as modified (it cannot see
   the executable bit over `\\wsl.localhost`). The distribution's git is now tried again
   after a minute, and Git for Windows no longer compares file modes in a WSL project.
-- **Agent changes: deleted files, line endings, missing old content.** In a WSL or network
-  project a file the agent deleted was never listed (the search finds modified files
-  only): files `git status` shows changed since the previous checkpoint (also the old
-  path of a `git mv`) are now listed with the turn — git cannot tell who changed them, so
-  your own edits between turns show too when an older checkpoint is picked. The old
-  content of an LF file read through Git for Windows (a WSL project with `git.wsl_mode`
-  "windows" or falling back to it, `core.autocrlf` / `text=auto`) came back with CRLF —
-  every line shown changed, a revert would have written CRLF; that git now converts like
-  the Linux git that checked the files out (`.gitattributes` still applies). A file whose
-  old content cannot be read any more (pruned history, a restart without local history,
-  checkpoints of 0.8.0 with `_noproject:…` versions) no longer shows the whole file as
-  added in its diff or in *Diff as Text*: it says the old content is not available (or
-  could not be read just now: refresh), and the pane offers no revert for it. Until
-  another checkpoint is picked, the pane now lists
-  the changes since the last prompt — after a turn, that turn's changes — instead of the
-  always-empty range since the turn's end.
-- **Agent changes in WSL and network projects.** The Agent changes pane said "No files
-  changed since this checkpoint" for every project on a WSL or network path (and with
-  `files.watch.force_polling`): it learns of changed files from file events, and those folders
-  send none. There the editor now looks for files modified since the newest checkpoint —
-  when Claude Code finishes a turn and when the pane refreshes — and lists them like the
-  watched files (same ignore rules, only while Claude Code of the project is connected). In
-  WSL the search runs inside the distribution (`find`, its clock measured so a drifting
-  WSL clock does not hide changes), elsewhere it walks the folder within a time and size
-  bound; when a search stops early the pane says the list may be incomplete. Watched
-  projects behave as before.
-- **Agent changes in a folder of several repositories.** In a project folder that is no git
-  repository but holds some (e.g. `parcels/.git`, `util/.git`), only files with a local
-  history version had a diff; the others said "the content before the change is unknown", a
-  new file showed as *modified* and a deleted one was not listed. A checkpoint now also
-  records `git status` of every repository found inside the project (at most 3 folders deep
-  and 32 repositories; in WSL the search runs inside the distribution; the list is reused for
-  a minute; installed dependencies such as `node_modules` and worktrees of the project's own
-  repository do not count), and each file is compared with the innermost repository holding it: changed,
-  new and deleted files get their old side and can be reverted. A submodule found this way
-  now uses its own commit instead of being "unknown". A repository whose status cannot be
-  had in time vouches for nothing (never the outer one). **Checkpoint file format**: still
-  `version` 1, with a new optional `nested_git` list (written only when there are nested
-  repositories); a build that does not know it ignores it and reads `git` as before.
-- **Agent changes: the list was empty, or missed files, after Claude Code's turn.** Three
-  causes. (1) The pane listed "since the newest prompt", and Claude Code reports prompts
-  nobody typed — a background subagent handing its result back, a finished background task
-  — as submitted prompts too: the checkpoint taken for one, a minute after the real edit,
-  became the start of the list, which was then empty; any follow-up prompt did the same to
-  the turn before it. The list now starts at the **first prompt of the current Claude Code
-  session** (one Claude Code running in a terminal) and keeps everything changed since, turn
-  after turn, until you accept or revert it; a checkpoint you take yourself moves the start;
-  a new Claude Code starts a new list. (2) Files hidden by `.gitignore` or the project's
-  `exclude` list — plans and notes an agent writes — were never listed, and in a WSL /
-  network project the list only caught up when a turn ended. Claude Code now tells the
-  editor which files its file tools write (below): those are listed whatever the ignore
-  rules say, as soon as they are written, with their exact content before the write —
-  also files written by a subagent after the turn "ended", and files outside any git
-  repository (no more "the content before the change is unknown" for them). (3) Half of the
-  **Since** entries were end-of-turn checkpoints, after which the agent changed nothing by
-  definition, so picking them showed "No files changed": they are no longer offered (they
-  are still kept), injected prompts are named *(a subagent reported back)* / *(a background
-  task finished)* instead of showing their markup, the entry the list starts from is marked
-  *start of this Claude Code session*, and picking an entry shows *Loading…* instead of the
-  previous entry's rows. Known limit: changes made by a shell command Claude Code runs, or
-  by a Claude Code without hooks, are still found by the file watcher / the search, which
-  leave ignored files out and cannot tell the agent's changes from yours.
 - **Local history of projects on WSL / network paths.** Listing a file's local history
   took several seconds (every time) for a project opened through a WSL or network path
   (`\\wsl.localhost\...`, `\\server\share\...`), and such projects got an empty `index.db`
@@ -183,26 +102,13 @@ minor versions may still change settings, commands and the plugin API.
   proportionally along the minimap (as in Sublime Text) instead of jumping to the line under
   the pointer, which moved dozens of lines per pixel in long files. Pressing inside the
   highlighted viewport grabs it where you pressed; pressing outside centres it on the pointer.
-
-### Changed
-- **Agent changes: Claude Code reports the files it writes.** The Claude Code the editor
-  starts now also gets `PreToolUse` and `PostToolUse` HTTP hooks for its file tools (`Edit`,
-  `Write`, `MultiEdit`, `NotebookEdit`; same `--settings` document, same
-  `agent_changes.cli_hooks` setting, nothing written to Claude Code's settings files).
-  Before such a tool writes, the editor reads the file (Claude Code waits for the answer, at
-  most 3 s; the answer never carries a permission decision); after it the pane refreshes.
-  **Setting default**: `agent_changes.keep_checkpoints` is now `100` (was `20`): the list
-  covers a whole session, a turn takes two checkpoints, and changes of turns older than
-  the kept checkpoints leave the list. **Checkpoint file format**: still `version` 1, with a
-  new optional `session` string (the Claude Code session a checkpoint belongs to; written
-  only by the hooks); a build that does not know it ignores it, and a checkpoint without
-  it is its own start. The editor's log now has a line for every checkpoint, hook event,
-  noted file and listing of the pane (`agent changes: …`).
-- **Code Review pane shows what it loads.** While a pull / merge request loads (details,
-  discussion, changed files) the first column of its row shows a spinner in place of the
-  symbol, following the row that is actually loading; while the list loads (first load,
-  Refresh, another filter, another repository) the table shows a *Loading…* row instead of
-  looking empty. The spinner's timer runs only while something loads.
+- **Prompts sent to Claude Code no longer wait for typing that never happened.** Claude Code
+  turns the terminal's focus reports on, so clicking the terminal sent an escape sequence
+  through the same channel as keys, and the editor took it for you typing. Focus, cursor,
+  device, mode and mouse reports no longer count as input.
+- **The diff view no longer logs an error when it is resized early.** Its horizontal scroll
+  bars were laid out before the widest line had been measured ("Cannot read properties of
+  undefined").
 
 
 ## [0.8.0] - 2026-12-04
