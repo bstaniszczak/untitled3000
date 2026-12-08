@@ -31,27 +31,43 @@ SYNTAXES: tuple[SyntaxDef, ...] = (
     SyntaxDef(
         "json",
         "JSON",
-        ("json", "jsonc", "sublime-settings", "sublime-keymap", "code-workspace"),
-        (".babelrc",),
+        ("json", "jsonc", "json5", "sublime-settings", "sublime-keymap", "code-workspace"),
+        (".babelrc", ".eslintrc", ".prettierrc", ".stylelintrc", "composer.lock", "symfony.lock"),
         "//",
         ("/*", "*/"),
     ),
     SyntaxDef("markdown", "Markdown", ("md", "markdown", "mdown"), (), None, ("<!--", "-->")),
     SyntaxDef("toml", "TOML", ("toml",), ("Pipfile",), "#"),
-    SyntaxDef("yaml", "YAML", ("yaml", "yml"), (), "#"),
+    # NEON (PHPStan's phpstan.neon) is close enough to YAML for colours and comments
+    SyntaxDef("yaml", "YAML", ("yaml", "yml", "neon"), (), "#"),
     SyntaxDef(
         "ini",
         "INI",
         ("ini", "cfg", "conf", "properties", "editorconfig"),
-        (".editorconfig", ".gitconfig"),
+        (".editorconfig", ".gitconfig", ".npmrc"),
         ";",
     ),
+    # .env, .env.local, .env.test … (Symfony, Laravel, Node): KEY=value with # comments
+    SyntaxDef("dotenv", "Dotenv", ("env",), (".env",), "#", patterns=(".env.*",)),
     SyntaxDef("html", "HTML", ("html", "htm", "xhtml", "jinja", "j2"), (), None, ("<!--", "-->")),
-    SyntaxDef("xml", "XML", ("xml", "xsd", "xsl", "svg", "csproj"), (), None, ("<!--", "-->")),
-    SyntaxDef("css", "CSS", ("css", "scss", "less"), (), None, ("/*", "*/")),
+    # Twig templates (Symfony): HTML with {{ … }}, {% … %} and {# … #}; also *.html.twig
+    SyntaxDef("twig", "Twig", ("twig",), (), None, ("{#", "#}")),
+    # PHP files: HTML outside <?php … ?>, PHP inside
+    SyntaxDef("php", "PHP", ("php", "phtml", "php8", "phpt"), (), "//", ("/*", "*/")),
     SyntaxDef(
-        "javascript", "JavaScript", ("js", "mjs", "cjs", "jsx", "ts", "tsx"), (), "//", ("/*", "*/")
+        "xml",
+        "XML",
+        ("xml", "xsd", "xsl", "svg", "csproj", "xlf", "xliff"),
+        (),
+        None,
+        ("<!--", "-->"),
+        patterns=("*.xml.dist",),  # phpunit.xml.dist, phpcs.xml.dist
     ),
+    SyntaxDef("css", "CSS", ("css",), (), None, ("/*", "*/")),
+    SyntaxDef("scss", "SCSS", ("scss",), (), "//", ("/*", "*/")),
+    SyntaxDef("less", "Less", ("less",), (), "//", ("/*", "*/")),
+    SyntaxDef("javascript", "JavaScript", ("js", "mjs", "cjs", "jsx"), (), "//", ("/*", "*/")),
+    SyntaxDef("typescript", "TypeScript", ("ts", "mts", "cts", "tsx"), (), "//", ("/*", "*/")),
     SyntaxDef(
         "cpp",
         "C++",
