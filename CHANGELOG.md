@@ -8,6 +8,8 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-08
+
 ### Added
 - **Agent changes: review what Claude Code changed.** A Claude Code terminal now has two
   tabs at the bottom of the Terminal pane, **Console** | **Agent changes**. The list holds
