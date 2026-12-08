@@ -8,6 +8,34 @@ minor versions may still change settings, commands and the plugin API.
 
 ## [Unreleased]
 
+### Added
+- **PHP, Twig, SCSS, Less, TypeScript and `.env` files.** New syntaxes with their own
+  colours and comment tokens: PHP (`*.php`, `*.phtml`: HTML outside `<?php … ?>`, PHP keywords
+  and variables inside), Twig (`*.twig`, `*.html.twig`: HTML with the `{{ }}` / `{% %}` code
+  coloured and `{# #}` comments), SCSS and Less (variables, nesting, `//` comments), TypeScript
+  (`*.ts`, `*.tsx`, `*.mts`, `*.cts`, its own keywords; was JavaScript) and Dotenv (`.env`,
+  `.env.local`, `.env.*`). HTML pages now colour the JavaScript in `<script>` and the PHP in
+  `<?php … ?>`. More file names: `composer.lock`, `symfony.lock`, `.prettierrc`, `.eslintrc`,
+  `*.json5` (JSON), `phpstan.neon` (YAML), `phpunit.xml.dist`, `*.xlf` (XML), `.npmrc` (INI).
+  Importing settings and key bindings from Sublime Text maps its SCSS, Less, TypeScript, PHP
+  and Twig syntaxes to these.
+- **Language servers for PHP, Twig, JavaScript / TypeScript, CSS and HTML** in the default
+  `lsp.servers`, started once installed: `intelephense` (PHP; `phpactor` as an alternative,
+  off), `twiggy` (Twig, with Symfony routes and functions in a trusted folder), `typescript`
+  (TypeScript 7's `tsc --lsp --stdio`, also for JavaScript; `typescript-language-server` for
+  TypeScript 6 and older, off), `css` (CSS, SCSS, Less) and `html`
+  (vscode-langservers-extracted); `json` with the composer.json / package.json / tsconfig
+  schemas, off. See docs/user/php-web.md.
+  - Language servers are looked for in a trusted project's `node_modules/.bin` and
+    `vendor/bin` too (after its `.venv`), so a project's own TypeScript or phpactor wins.
+  - A new `lsp.servers.<name>.install` setting: the command shown when the server is not
+    found (`npm install -g intelephense` …, instead of `uv tool install`).
+  - **Pull diagnostics**: `lsp.servers.<name>.pull_diagnostics` makes the editor ask the
+    server for a file's problems (`textDocument/diagnostic`) after it opens and after each
+    pause in typing, for servers that do not publish them (TypeScript 7).
+  - `.jsx` / `.tsx` / `.jsonc` files are announced to servers as `javascriptreact` /
+    `typescriptreact` / `jsonc`.
+
 ## [0.8.1] - 2026-12-08
 
 ### Added

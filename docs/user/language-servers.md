@@ -9,6 +9,11 @@ and files above `files.large_file_threshold_mb` are not sent to them.
 C and C++ files get **clangd** (see [C and C++](cpp.md) for `compile_commands.json`,
 cross compilers and the `lsp.clangd` settings).
 
+PHP, Twig, JavaScript, TypeScript, CSS / SCSS / Less and HTML files get **intelephense**,
+**twiggy**, TypeScript 7's **tsc --lsp** and the **vscode-langservers-extracted** servers,
+once you install them (Node.js based, not bundled); see
+[PHP, Symfony and web projects](php-web.md).
+
 The servers are looked up in the project's `.venv` / `venv` first, then on `PATH`, then
 among the programs **bundled with the installed editor**, then next to the editor (clangd
 also in the LLVM install folder). The installed editor (Windows setup and portable zip,
