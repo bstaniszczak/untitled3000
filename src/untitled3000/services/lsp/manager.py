@@ -102,8 +102,15 @@ type Sink = Callable[[LspEvent], None]
 type Triggers = tuple[frozenset[str], frozenset[str]]  # (completion, signature help)
 
 
-def missing_message(name: str, exe: str) -> str:
-    """Why a server did not start and how to fix it (status bar, details tab)."""
+def missing_message(name: str, exe: str, install: str = "") -> str:
+    """Why a server did not start and how to fix it (status bar, details tab). ``install``:
+    the server's own way to install it (``lsp.servers.<name>.install``), else uv / pipx."""
+    if install:
+        return (
+            f"{exe} not found (looked in the project's virtual environment, node_modules/.bin, "
+            f"vendor/bin, PATH and the editor's own folder) — install it: {install}, or set "
+            f"lsp.servers.{name}.command"
+        )
     return (
         f"{exe} not found (looked in the project's virtual environment, PATH and the editor's "
         f"own folder) — install it, e.g. `uv tool install {exe}` or `pipx install {exe}` (or "
@@ -477,7 +484,9 @@ class LspManager:
         )
         if argv is None:
             srv.gave_up = True
-            self._set_state(srv, "missing", missing_message(srv.name, srv.spec.command[0]))
+            self._set_state(
+                srv, "missing", missing_message(srv.name, srv.spec.command[0], srv.spec.install)
+            )
             return
         settings = self._settings_for(srv.spec)
         client = LanguageClient(
@@ -714,6 +723,7 @@ class LspManager:
         params: T.DidOpenTextDocumentParams = {"textDocument": item}
         client.notify("textDocument/didOpen", params)
         srv.opened.add(doc.key)
+        self._pull_diagnostics(srv, client, doc)
 
     def _change_many(
         self, uri: str, edits: list[tuple[int, int, str, str]], stamp: int | None = None
@@ -761,7 +771,7 @@ class LspManager:
         changes, doc.pending = doc.pending, []
         doc.version += 1
         doc.synced_stamp = doc.stamp
-        for _srv, c in self._opened_clients(doc):
+        for srv, c in self._opened_clients(doc):
             kind = caps_mod.sync_kind(c.capabilities)
             if kind == T.TextDocumentSyncKind.None_:
                 continue
@@ -778,6 +788,7 @@ class LspManager:
             else:
                 content = [{"text": doc.mirror.text}]
             self._send_change(c, doc, content)
+            self._pull_diagnostics(srv, c, doc)
 
     @staticmethod
     def _send_change(
@@ -803,9 +814,10 @@ class LspManager:
         doc.desynced = False
         doc.mirror.set_text(text)
         doc.version += 1
-        for _srv, c in self._opened_clients(doc):
+        for srv, c in self._opened_clients(doc):
             if caps_mod.sync_kind(c.capabilities) != T.TextDocumentSyncKind.None_:
                 self._send_change(c, doc, [{"text": text}])
+                self._pull_diagnostics(srv, c, doc)
 
     def _save(self, uri: str, text: str | None) -> None:
         doc = self._doc(uri)
@@ -837,6 +849,10 @@ class LspManager:
             srv.opened.discard(doc.key)
             srv.raw_diagnostics.pop(doc.key, None)
             srv.diag_origin.pop(doc.key, None)
+            if srv.pull_result_ids.pop(doc.key, None) is not None:
+                # nobody publishes an empty list for a pulled file: clear it here
+                srv.diag_seq[doc.key] = srv.diag_seq.get(doc.key, 0) + 1
+                self._emit(DiagnosticsEvent(doc.uri, srv.name, None, []))
 
     def _files_changed(self, changes: list[tuple[str, int]]) -> None:
         for srv in self._servers.values():
@@ -920,10 +936,70 @@ class LspManager:
 
         self._spawn(convert_and_emit())
 
+    # == pull diagnostics (``lsp.servers.*.pull_diagnostics``) ===============================
+    def _pull_diagnostics(self, srv: Server, client: LanguageClient, doc: Doc) -> None:
+        """Ask ``client`` for the diagnostics of ``doc`` as it is now (after ``didOpen`` /
+        ``didChange``); the answer goes the way of a published list, tagged with the
+        document version it was asked for. An answer for an older version is dropped: the
+        request for the newer one is already on its way."""
+        if not srv.spec.pull_diagnostics or not client.supports("diagnostics"):
+            return
+        provider = client.capabilities.get("diagnosticProvider")
+        if not provider:
+            return
+        version = doc.version
+        params: dict[str, Any] = {"textDocument": {"uri": doc.uri}}
+        if isinstance(provider, dict) and provider.get("identifier"):
+            params["identifier"] = provider["identifier"]
+        previous = srv.pull_result_ids.get(doc.key)
+        if previous:
+            params["previousResultId"] = previous
+
+        async def pull() -> None:
+            try:
+                report = await client.request("textDocument/diagnostic", params)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # server busy / cancelled / crashed: the next edit asks again
+                log.debug("LSP %s: textDocument/diagnostic failed: %s", srv.name, e)
+                return
+            current = self._docs.get(doc.key)
+            if current is not doc or doc.version != version or srv.client is not client:
+                return
+            if not isinstance(report, dict):
+                return
+            result_id = report.get("resultId")
+            if isinstance(result_id, str):
+                srv.pull_result_ids[doc.key] = result_id
+            else:
+                srv.pull_result_ids[doc.key] = ""
+            if report.get("kind") != "full":
+                return  # "unchanged": what we show is still right
+            items = report.get("items")
+            published: T.PublishDiagnosticsParams = {
+                "uri": doc.uri,
+                "diagnostics": list(items) if isinstance(items, list) else [],
+                "version": version,
+            }
+            self._on_diagnostics(srv, client, published)
+
+        self._spawn(pull())
+
+    def _refresh_pulled(self, srv: Server, client: LanguageClient) -> None:
+        """``workspace/diagnostic/refresh``: ask again for every open document."""
+        for key in list(srv.opened):
+            doc = self._docs.get(key)
+            if doc is not None:
+                srv.pull_result_ids.pop(key, None)
+                self._pull_diagnostics(srv, client, doc)
+
     async def on_request(self, client: LanguageClient, method: str, params: Any) -> Any:
         srv = self._server_of(client)
         if srv is None:
             raise ResponseError(ErrorCode.INTERNAL_ERROR, "server was replaced")
+        if method == "workspace/diagnostic/refresh" and srv.spec.pull_diagnostics:
+            self._refresh_pulled(srv, client)
+            return None
         return await self._server_requests.handle(srv, client, method, params)
 
     def _stale(self, edit: Any) -> str | None:

@@ -63,6 +63,10 @@ IS_WINDOWS = os.name == "nt"
 # capabilities.FEATURES; it can still be listed in "disabled_features"
 SWITCH_SOURCE_HEADER = "switch_source_header"
 VENV_DIRS = (".venv", "venv")
+# a trusted project's own program folders, looked in after its virtual environment: npm's
+# (typescript, intelephense, … installed with `npm install --save-dev`) and Composer's
+# (phpactor, php-cs-fixer … installed with `composer require --dev`)
+PROJECT_BIN_DIRS = (("node_modules", ".bin"), ("vendor", "bin"))
 
 
 @dataclass(frozen=True, eq=True)
@@ -75,6 +79,10 @@ class ServerSpec:
     disabled_features: frozenset[str] = frozenset()
     env: Mapping[str, str] = field(default_factory=dict)  # added to the editor's environment
     enabled: bool = True
+    install: str = ""  # how to install the server, for the "not installed" message
+    # ask for diagnostics (``textDocument/diagnostic``) instead of waiting for them to be
+    # published: for servers that only answer requests (TypeScript 7)
+    pull_diagnostics: bool = False
 
     __hash__ = None  # type: ignore[assignment]  # mappings inside: compare, never hash
 
@@ -89,6 +97,7 @@ class ServerSpec:
             and self.initialization_options == other.initialization_options
             and dict(self.env) == dict(other.env)
             and self.enabled == other.enabled
+            and self.pull_diagnostics == other.pull_diagnostics
         )
 
 
@@ -170,6 +179,10 @@ def resolve_command(
     if trusted:
         for name in VENV_DIRS:
             d = _bin_dir(root / name)
+            if d.is_dir():
+                candidates.append(programs.which(exe, path=str(d)))
+        for parts in PROJECT_BIN_DIRS:
+            d = root.joinpath(*parts)
             if d.is_dir():
                 candidates.append(programs.which(exe, path=str(d)))
     candidates.append(programs.which(exe, path=search_path))
@@ -280,11 +293,24 @@ def effective_command(spec: ServerSpec, root: Path) -> tuple[str, ...]:
 
 
 # == language ids on the wire ===================================================================
+# one syntax of ours, several LSP language ids: by the file's extension
+_WIRE_BY_EXTENSION = {
+    ("cpp", ".c"): "c",
+    ("javascript", ".jsx"): "javascriptreact",
+    ("typescript", ".tsx"): "typescriptreact",
+    ("json", ".jsonc"): "jsonc",
+}
+
+
 def wire_language_id(language_id: str, uri: str) -> str:
-    """The ``languageId`` sent in ``didOpen``: our syntax id, except that the one C/C++
-    syntax (``cpp``) is announced as ``c`` for ``.c`` files."""
-    if language_id == "cpp" and uri.lower().endswith(".c"):
-        return "c"
+    """The ``languageId`` sent in ``didOpen``: our syntax id, except where one syntax of
+    ours is several LSP languages: ``c`` for ``.c`` files (the one C/C++ syntax ``cpp``),
+    ``javascriptreact`` / ``typescriptreact`` for ``.jsx`` / ``.tsx``, ``jsonc`` for
+    ``.jsonc`` (JSON with comments)."""
+    lower = uri.lower()
+    dot = lower.rfind(".")
+    if dot > lower.rfind("/"):
+        return _WIRE_BY_EXTENSION.get((language_id, lower[dot:]), language_id)
     return language_id
 
 
@@ -319,7 +345,8 @@ def effective_settings(
     overlays: Sequence[Mapping[str, Any]] = (),
     trusted: bool = False,
 ) -> dict[str, Any]:
-    """Spec settings plus ``python.pythonPath`` for Python servers (see module doc), then the
+    """Spec settings plus ``python.pythonPath`` for Python servers (see module doc) and
+    ``twiggy.framework: "ignore"`` for Twig servers in a folder that is not trusted, then the
     ``overlays`` (settings the editor adds for this project, e.g. the container packages of
     Docker support) merged in with :func:`merge_overlay`."""
     settings: dict[str, Any] = _deep_copy(spec.settings)
@@ -332,6 +359,14 @@ def effective_settings(
                     section = {}
                     settings["python"] = section
                 section["pythonPath"] = str(py)
+    if "twig" in spec.languages and not trusted:
+        # twiggy runs the project's bin/console (PHP code of the project) to learn its routes
+        # and Twig functions: not in a folder that is not trusted
+        section = settings.get("twiggy")
+        if not isinstance(section, dict):
+            section = {}
+            settings["twiggy"] = section
+        section["framework"] = "ignore"
     for overlay in overlays:
         merge_overlay(settings, _analysis_alias(settings, overlay))
     return settings
@@ -434,6 +469,8 @@ def specs_from_settings(
                 disabled_features=frozenset(str(f) for f in disabled),
                 env={str(k): str(v) for k, v in env.items()} if isinstance(env, Mapping) else {},
                 enabled=bool(raw.get("enabled", True)),
+                install=str(raw.get("install") or ""),
+                pull_diagnostics=bool(raw.get("pull_diagnostics", False)),
             )
         )
     if clangd is not None:

@@ -44,6 +44,8 @@ class Server:
         default_factory=dict
     )
     diag_seq: dict[str, int] = field(default_factory=dict)
+    # pull diagnostics: the last resultId per doc key (sent back as previousResultId)
+    pull_result_ids: dict[str, str] = field(default_factory=dict)
 
     @property
     def name(self) -> str:

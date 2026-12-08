@@ -799,3 +799,60 @@ def test_switch_source_header_can_be_disabled(
     assert m.switch_source_header(src).result(TIMEOUT) is None
     log = read_log(tmp_path / "fake.jsonl")
     assert not [x for x in log if str(x.get("method", "")).endswith("SourceHeader")]
+
+
+# -- pull diagnostics (TypeScript 7) ----------------------------------------------------------
+def test_pull_diagnostics_after_open_and_each_change(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(pull=True, pull_diagnostics=True))
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    ev = wait_diags(recorder, uri, n=2)
+    assert ev.version == 1
+    assert [d["range"]["start"] for d in ev.diagnostics] == [p(*ERR1_UTF8), p(2, 0)]
+    init = read_log(tmp_path / "fake.jsonl")[0]["params"]["capabilities"]
+    assert init["textDocument"]["diagnostic"] == {
+        "dynamicRegistration": False,
+        "relatedDocumentSupport": False,
+    }
+    assert init["workspace"]["diagnostics"] == {"refreshSupport": True}
+    m.change(uri, 2, 0, "error", "fine!")  # the third line's error goes
+    ev = wait_diags(recorder, uri, n=1)
+    assert ev.version == 2
+    pulls = [
+        x for x in read_log(tmp_path / "fake.jsonl") if x.get("method") == "textDocument/diagnostic"
+    ]
+    assert pulls[0]["params"] == {"textDocument": {"uri": uri}}
+    assert pulls[1]["params"]["previousResultId"] == "1"  # the server's resultId comes back
+    # the server asks for a refresh: every open document is asked for again, from scratch
+    before = server_state(m, uri)["pulls"]
+    assert m.execute_command("fake.refresh").result(TIMEOUT) == "ok"
+    wait_until(lambda: server_state(m, uri)["pulls"] > before, TIMEOUT)
+    last = [
+        x for x in read_log(tmp_path / "fake.jsonl") if x.get("method") == "textDocument/diagnostic"
+    ][-1]
+    assert "previousResultId" not in last["params"]
+    # closing clears what was pulled (nobody publishes an empty list for it)
+    m.close(uri)
+    wait_diags(recorder, uri, n=0)
+
+
+def test_pull_diagnostics_only_for_servers_configured_for_it(
+    make_manager: Callable[..., LspManager],
+    fake_spec: Callable[..., ServerSpec],
+    recorder: Recorder,
+    tmp_path: Path,
+) -> None:
+    m = make_manager(fake_spec(pull=True))  # it can be asked, but the spec does not ask
+    uri = doc_uri(tmp_path)
+    m.open(uri, "python", TEXT)
+    recorder.wait(ServerStateEvent, lambda e: e.state == "running", TIMEOUT)
+    wait_until(lambda: server_state(m, uri)["version"] == 1, TIMEOUT)
+    log = read_log(tmp_path / "fake.jsonl")
+    assert "diagnostic" not in log[0]["params"]["capabilities"]["textDocument"]
+    assert not [x for x in log if x.get("method") == "textDocument/diagnostic"]
+    assert not [e for e in recorder.of(DiagnosticsEvent) if e.diagnostics]
