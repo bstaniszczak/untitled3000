@@ -9,6 +9,14 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Outline pane for PHP, like JetBrains' Structure view.** PHP files get an outline of
+  their own, with or without a language server: classes, interfaces, traits and enums with
+  their constants, properties (promoted constructor parameters included), enum cases and
+  methods, plus top-level functions and constants. Members show their signature or type
+  (`teamAction(request: Request, id: int): Response`, `foo: ?Foo`, `CSRF = '…'`) and a
+  coloured dot for their visibility (green public, amber protected, red private). Also
+  used by `@` in Goto Anything (**Ctrl+R**). For other languages, a language server that
+  fails or finds no symbols now falls back to the editor's own outline (Python, Markdown).
 - **Terminal: Run Project Script…** lists the `"scripts"` of the project's `package.json`
   (run with its package manager — npm, pnpm, yarn or bun, told by the lock file or
   `"packageManager"`) and of `composer.json` (`composer run-script`; Composer's own event
