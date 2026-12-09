@@ -442,6 +442,21 @@ def test_twig_templates_macros_and_blocks(project: Path) -> None:
     )
 
 
+def test_template_of_a_bundle_inside_the_project(project: Path) -> None:
+    """``@Shop/…`` of a bundle that is not in vendor/ (``Modules/ShopBundle``): the folder
+    of the bundle class, like Symfony."""
+    bundle = project / "Modules/ShopBundle"
+    (bundle / "Resources/views").mkdir(parents=True)
+    (bundle / "ShopBundle.php").write_text("<?php\nclass ShopBundle {}\n", encoding="utf-8")
+    (bundle / "Resources/views/menu.html.twig").write_text("<nav></nav>\n", encoding="utf-8")
+    page = bundle / "Resources/views/page.html.twig"
+    page.write_text("{% include '@Shop/menu.html.twig' %}\n", encoding="utf-8")
+    rel = "Modules/ShopBundle/Resources/views/page.html.twig"
+    assert first(project, defs(project, rel, "@Shop/menu", at=3))[0] == (
+        "Modules/ShopBundle/Resources/views/menu.html.twig"
+    )
+
+
 def test_twig_markup_css_js_stimulus(project: Path) -> None:
     assert first(project, defs(project, TPL, "btn-primary", at=5)) == (
         "assets/styles/app.scss",

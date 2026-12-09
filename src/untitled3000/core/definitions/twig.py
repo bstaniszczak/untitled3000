@@ -127,6 +127,16 @@ def _bundle_dirs(index: ProjectIndex, ns: str) -> list[str]:
     return out
 
 
+def _project_bundle_dirs(index: ProjectIndex, ns: str) -> list[str]:
+    """Folders of the project's own bundles named ``@Ns``: Symfony takes a bundle's
+    templates from the folder of its class (``Modules/FooBundle/FooBundle.php`` →
+    ``@Foo`` in ``Modules/FooBundle/Resources/views``), which needs not be in vendor/."""
+    want = f"{ns}Bundle.php".lower()
+    return [
+        os.path.dirname(f) for f in index.files([".php"]) if os.path.basename(f).lower() == want
+    ]
+
+
 def template_files(index: ProjectIndex, name: str) -> list[str]:
     name = name.strip()
     if not name or index.root is None:
@@ -141,7 +151,7 @@ def template_files(index: ProjectIndex, name: str) -> list[str]:
         for folder, fns in _twig_paths(index):
             if fns == ns:
                 candidates.append(os.path.join(folder, rest))
-        for d in _bundle_dirs(index, ns):
+        for d in _project_bundle_dirs(index, ns) + _bundle_dirs(index, ns):
             candidates += [
                 os.path.join(d, "templates", rest),
                 os.path.join(d, "Resources", "views", rest),
