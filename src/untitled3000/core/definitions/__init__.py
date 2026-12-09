@@ -9,17 +9,19 @@ project's files:
 syntax             what is resolved (module)
 =================  ===========================================================================
 ``php``            classes (Composer PSR-4 / class map), methods, properties, constants,
-                   variables, functions; route, template and translation names in strings
-                   (``php.py``, ``routes.py``, ``translations.py``)
-``twig``           Twig functions / filters / tests → the extension class, ``path()`` →
-                   the route, templates, macros, blocks, ``asset()``, Stimulus (``twig.py``)
-``html``           CSS classes / ids → the stylesheet rule, ``on…`` handlers and
-                   ``<script>`` code → the JavaScript function, Stimulus (``markup.py``)
+                   variables, functions (``php.py``)
+``html`` ``twig``  CSS classes / ids → the stylesheet rule, ``on…`` handlers and
+                   ``<script>`` code → the JavaScript function, ``href`` / ``src`` files
+                   (``markup.py``; also the markup of PHP files)
 ``css`` ``scss``   ``$variables``, ``@mixin``, ``@function``, ``%placeholders``, ``--custom``
 ``sass`` ``less``  properties, ``@import`` / ``@use`` files (``styles.py``)
 ``javascript``     functions, classes, variables, imported module files (``scripts.py``)
 ``typescript``
 =================  ===========================================================================
+
+What belongs to a framework — Symfony's routes, Twig extensions, templates, translation
+keys, Stimulus controllers — is not here: the Symfony Map plugin answers it through its
+definition provider.
 
 Pure and thread-safe (no wx): the editor runs it in a worker thread. Positions in, a
 list of :class:`~untitled3000.core.definitions.common.Location` (0-based line, UTF-8 byte
@@ -69,7 +71,7 @@ def supports(syntax: str | None) -> bool:
 
 def find_definitions(req: Request, index: ProjectIndex | None = None) -> list[Location]:
     """The definitions of what is at ``req.offset`` (``[]``: nothing found / not code)."""
-    from untitled3000.core.definitions import markup, php, scripts, styles, twig
+    from untitled3000.core.definitions import markup, php, scripts, styles
 
     if not supports(req.syntax):
         return []
@@ -86,10 +88,8 @@ def find_definitions(req: Request, index: ProjectIndex | None = None) -> list[Lo
         match req.syntax:
             case "php":
                 return php.definitions(index, path, text, offset)
-            case "twig":
-                return twig.definitions(index, path, text, offset)
-            case "html":
-                return markup.definitions(index, path, text, offset, "html")
+            case "twig" | "html":
+                return markup.definitions(index, path, text, offset, req.syntax)
             case "css" | "scss" | "sass" | "less":
                 return styles.definitions(index, path, text, offset, req.syntax)
             case _:

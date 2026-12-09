@@ -12,10 +12,10 @@
 * variables: the first place the variable appears in its function (a parameter, the first
   assignment) — what JetBrains calls the declaration;
 * functions: ``foo()`` declared in the project;
-* strings: route names (``redirectToRoute('x')`` … → ``routes.py``), template names
-  (``render('blog/show.html.twig')`` → ``twig.py``) and message keys
-  (``$translator->trans('user.form.name')``, a form's ``'label' => '…'`` →
-  ``translations.py``).
+* strings that are a class name (``'App\\Entity\\Post'``): the class.
+
+What a framework adds to strings (Symfony's route names, templates, message keys) is a
+plugin's business: its definition provider is asked before this lookup.
 
 Markup outside ``<?php … ?>`` is HTML (``markup.py``).
 """
@@ -27,7 +27,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from untitled3000.core.definitions import markup, routes, translations
+from untitled3000.core.definitions import markup
 from untitled3000.core.definitions.common import (
     Location,
     ProjectIndex,
@@ -732,23 +732,11 @@ def _line(text: str, offset: int) -> tuple[str, int]:
 def _string_definitions(
     index: ProjectIndex, path: str, text: str, line: str, bol: int, s: tuple[int, int, str]
 ) -> list[Location]:
-    from untitled3000.core.definitions import twig
-
     a, b, _q = s
     value = line[a:b]
-    before = line[: a - 1]
-    if routes.route_call_before(before) and re.fullmatch(r"[\w.:\-]+", value):
-        return routes.route_definitions(index, value)
-    if value.endswith((".twig", ".html")) or twig.template_call_before(before):
-        return twig.template_definitions(index, value)
     if re.fullmatch(r"\\?[A-Z][\w]*(?:\\\\?[A-Za-z_]\w*)+", value):  # 'App\\Entity\\Post'
         info = class_info(index, value.replace("\\\\", "\\"))
         return [_class_location(info)] if info is not None and info.decl is not None else []
-    # a message key: ->trans('a.b.c'), t('…'), new TranslatableMessage('…') — or any string
-    # that is one (a form's 'label' => 'a.b.c')
-    if translations.is_trans_call(before) or translations.looks_like_key(value):
-        after = line[b + 1 :]
-        return translations.key_definitions(index, value, translations.php_domain(after))
     return []
 
 

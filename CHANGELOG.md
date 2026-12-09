@@ -14,14 +14,11 @@ minor versions may still change settings, commands and the plugin API.
   language server finds nothing — or is not installed or still indexing — the editor reads
   the project itself (`lsp.builtin_definitions`): PHP classes through Composer's autoload,
   methods / properties / constants in the class, its parents and traits, variables to their
-  first appearance; Twig functions, filters and tests to the method of the Twig extension
-  that registers them; route names in `path()` / `url()` / `redirectToRoute()` /
-  `generateUrl()` to `#[Route]` attributes and `config/routes*.yaml`; templates, macros and
-  parent blocks; CSS classes and ids in Twig / HTML to the stylesheet rule (SCSS nesting
+  first appearance; CSS classes and ids in Twig / HTML to the stylesheet rule (SCSS nesting
   followed); SCSS variables, mixins, functions and placeholders through `@use` / `@import`;
-  JavaScript functions in `onclick` / `<script>`; Stimulus controllers, actions and targets;
-  translation keys (`'a.b.c'|trans`, `->trans('a.b.c')`) to the key in `translations/`
-  (YAML, XLIFF, PHP, JSON; one entry per locale).
+  JavaScript functions in `onclick` / `<script>`. What a framework adds comes from plugins'
+  definition providers, asked first: the **Symfony Map** plugin answers route names, Twig
+  functions and filters, templates, translation keys and Stimulus controllers.
   Ctrl+Alt+click adds a caret; `"editor.ctrl_click": "add_caret"` brings back the old
   Ctrl+click.
 - **Outline pane for PHP, like JetBrains' Structure view.** PHP files get an outline of

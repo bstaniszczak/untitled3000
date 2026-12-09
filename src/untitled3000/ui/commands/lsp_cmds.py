@@ -44,8 +44,9 @@ def goto_definition(ctx: CommandContext) -> None:
     """Jump to where the symbol at the caret is defined (several places → a list with
     preview; Ctrl+click does the same, `editor.ctrl_click`). Plugins' definition providers
     add their targets — also in files without a language server. When neither finds
-    anything (or there is no server), the built-in lookup reads the project: PHP, Twig,
-    HTML, CSS / SCSS and JavaScript (`lsp.builtin_definitions`)."""
+    anything (or there is no server), the built-in lookup reads the project: PHP, CSS
+    classes and JavaScript functions in HTML / Twig, CSS / SCSS and JavaScript
+    (`lsp.builtin_definitions`)."""
     if ctx.view is not None:
         _features(ctx).goto(ctx.view, "definition")
 

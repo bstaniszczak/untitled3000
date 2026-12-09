@@ -11,7 +11,6 @@ formatting) comes from language servers you install once; see
 | Syntax | Files |
 |---|---|
 | PHP | `*.php`, `*.phtml`, `*.phpt` — HTML outside `<?php … ?>`, PHP inside |
-| Twig | `*.twig`, `*.html.twig` — HTML with `{{ … }}`, `{% … %}` and `{# … #}` |
 | JavaScript | `*.js`, `*.mjs`, `*.cjs`, `*.jsx` |
 | TypeScript | `*.ts`, `*.mts`, `*.cts`, `*.tsx` |
 | CSS / SCSS / Less | `*.css` / `*.scss` / `*.less` (SCSS and Less: variables, nesting, `//` comments) |
@@ -30,7 +29,6 @@ and `#` in `.env` files. Another file name can be mapped with `files.association
 |---|---|---|
 | PHP | `intelephense` | `npm install -g intelephense` |
 | PHP (alternative, off) | `phpactor` | `composer global require phpactor/phpactor` |
-| Twig | `twiggy` | `npm install -g twiggy-language-server` |
 | JavaScript, TypeScript | `typescript` (TypeScript 7's `tsc --lsp`) | `npm install --save-dev typescript` in the project |
 | JavaScript, TypeScript on TypeScript ≤ 6 (off) | `typescript-language-server` | `npm install -g typescript-language-server typescript@6` |
 | CSS, SCSS, Less | `css` | `npm install -g vscode-langservers-extracted` |
@@ -142,26 +140,28 @@ files itself (`lsp.builtin_definitions`), so this works on a fresh machine too:
 | PHP | `$this->method()`, `$this->property`, `self::CONST`, `parent::x()`, `Foo::create()` | the member, in the class, its parents or its traits |
 | PHP | `$repo->find()` | the method of `$repo`'s class when its type is known (a parameter's type, `= new Foo`, `/** @var Foo $repo */`, a typed property, a return type in a chain); otherwise every method of that name in the project, as a list |
 | PHP | a variable `$post` | where it first appears in its function (the parameter or the first assignment) |
-| PHP | `'blog_show'` in `redirectToRoute()`, `generateUrl()`, `->generate()` | the route: `#[Route(name: …)]` (with the class's name prefix; a route without a name by the name Symfony gives it, `app_blog_show`), `@Route`, `config/routes*.yaml` (also inside `when@dev`), XML / PHP route files |
-| PHP | `'blog/show.html.twig'` in `render()` | the template |
-| PHP, Twig | a message key: `'user.form.name'\|trans`, `t('…')`, `$translator->trans('…')`, `new TranslatableMessage('…')`, and any other string that is a key (a form's `'label' => 'user.form.name'`) | the key in the translation files — every folder named `translations`: YAML (nested, flat dotted or mixed keys), XLIFF (`resname` / `id` / `<source>`), PHP arrays, JSON. One entry per locale and domain that has the key (a list titled `messages.pl — the text`); the domain given in the call (`\|trans({}, 'admin')`) or by `{% trans_default_domain %}` comes first |
-| Twig | a function `{{ area(…) }}`, a filter `{{ x\|price }}`, a test `is even` | the method registered for it in the Twig extension (`new TwigFunction('area', [$this, 'calculateArea'])`, `[Runtime::class, 'm']`, `$this->m(...)`, `#[AsTwigFunction]`); the project first, then Twig, the Symfony bridges and bundles in `vendor/` |
-| Twig | `path('route')`, `url('route')` | the route |
-| Twig | `{% extends / include / embed / import / from / use %}`, `include()`, `source()` | the template (`templates/`, `@Bundle/…`, the paths of `config/packages/twig.yaml`) |
-| Twig | `ui.badge()` after `{% import 'macros.html.twig' as ui %}`, `_self.x()` | the macro |
-| Twig | the name in `{% block body %}` | the same block in the parent template |
-| Twig | `asset('images/logo.png')`, `stimulus_controller('hello')` | the file in `public/` or `assets/`; `assets/controllers/hello_controller.js` |
 | Twig, HTML, PHP markup | a class in `class="btn btn-primary"`, an `id="main"` | the CSS / SCSS / Less rule — the page's `<style>` first, then the project's stylesheets (not `node_modules`, `public/build` or minified files); SCSS nesting counts: `.btn { &-primary {} }` defines `.btn-primary` |
 | Twig, HTML | a function in `onclick="toggleMenu()"` or in a `<script>` | the JavaScript function (`function x`, `const x = () =>`, methods) |
-| Twig, HTML | `data-controller="hello"`, `data-action="click->hello#greet"`, `data-hello-target="output"` | the Stimulus controller, its `greet()` method, its `static targets` |
 | SCSS / Sass / Less | `$primary`, `vars.$primary`, `@include button`, `double(…)`, `%placeholder`, `var(--space)`, Less `@color` | the definition: in the file, then in what it `@use`s / `@forward`s / `@import`s (partials `_x.scss`, `index` files, `~package` in `node_modules`), then in the whole project (`-` and `_` in Sass names are the same) |
 | SCSS, CSS | the file in `@use '…'`, `@import '…'`, `url(…)` | the file |
 | JavaScript / TypeScript | `import … from './x'`, `require('./x')` | the file (extensions and `index` tried) |
 | JavaScript / TypeScript | a function or class name | its declaration: the file first, then the project's scripts |
 
 Several definitions (a class defined twice, a method on an unknown receiver) → a list with
-a preview. A plugin's definition provider (e.g. one that reads routes live from
-`bin/console`) is asked together with the language server; the targets are merged.
+a preview.
+
+What a framework adds is answered by plugins: a plugin's definition provider is asked
+together with the language server and the targets are merged. For Symfony install the
+**Symfony Map** plugin — Ctrl+click then also opens:
+
+| In | Ctrl+click on | Opens |
+|---|---|---|
+| PHP, Twig | a route name in `path()`, `url()`, `redirectToRoute()`, `generateUrl()`, `->generate()` | the controller action of the route (read from the source, or live from `bin/console` in a trusted folder) |
+| PHP, Twig | a template name (`render('blog/show.html.twig')`, `{% extends / include / embed / import %}`, `@Bundle/…`) | the template |
+| Twig | a function `{{ area(…) }}`, a filter `{{ x\|price }}`, a test | the method registered for it in the Twig extension (the project first, then `vendor/`) |
+| Twig | `ui.badge()` after `{% import … as ui %}`, the name in `{% block body %}` | the macro; the same block in the parent template |
+| PHP, Twig | a message key: `'user.form.name'\|trans`, `t('…')`, `$translator->trans('…')`, a form's `'label' => 'user.form.name'` | the key in the translation files (YAML, XLIFF, PHP, JSON), one entry per locale and domain that has it |
+| Twig, HTML | `data-controller="hello"`, `data-action="click->hello#greet"`, `stimulus_controller('hello')`, `asset('…')` | the Stimulus controller, its method; the asset's file |
 
 `"editor.ctrl_click": "add_caret"` makes Ctrl+click add a caret instead (F12 still jumps);
 with the default, **Ctrl+Alt+click** adds a caret.

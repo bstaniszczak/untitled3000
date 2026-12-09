@@ -136,7 +136,7 @@
     "request_timeout_s": 10, // stop waiting for a language server's answer after this many seconds
     "auto_complete": true, // completions pop up while you type an identifier or after a trigger character such as "."; false = not while you type an identifier (a trigger character such as "." still opens it; Ctrl+Space always)
     "hover_delay_ms": 500, // show type / documentation when the mouse rests over code this long (0 = never; Ctrl+K Ctrl+I shows it at the caret)
-    "builtin_definitions": true, // go to definition (F12, Ctrl+click) also without a language server, or when it finds nothing: PHP classes / members / variables (Composer autoload), Twig functions and filters → their extension, path() / redirectToRoute() → the route, templates, CSS classes and ids → the stylesheet, SCSS variables / mixins, JavaScript functions, Stimulus controllers (the project's files are read; docs/user/php-web.md)
+    "builtin_definitions": true, // go to definition (F12, Ctrl+click) also without a language server, or when it and the plugins find nothing: PHP classes / members / variables (Composer autoload), CSS classes and ids in Twig / HTML → the stylesheet, SCSS variables / mixins, JavaScript functions (the project's files are read; docs/user/php-web.md). Framework names — Symfony routes, Twig functions, templates, translation keys — come from plugins (Symfony Map)
     // --- language servers ---
     "servers": { // the language servers by name (add your own: "name": {"command": [...], "languages": [...]}); merged with the built-in servers field by field
       "basedpyright": {

@@ -17,43 +17,33 @@ FILES: dict[str, str] = {
     "src/Controller/BlogController.php": """<?php
 namespace App\\Controller;
 
-use Symfony\\Component\\Routing\\Attribute\\Route;
+use App\\Service\\Greeter;
 
 class BlogController
 {
-    #[Route('/', name: 'blog_index')]
-    public function index(): Response
+    public function index(): string
     {
-        return $this->render('blog/index.html.twig');
-    }
-
-    #[Route('/go', name: 'blog_go')]
-    public function go(): Response
-    {
-        return $this->redirectToRoute('blog_index');
+        $greeter = new Greeter();
+        return $greeter->greet();
     }
 }
 """,
-    "src/Twig/AppExtension.php": """<?php
-namespace App\\Twig;
+    "src/Service/Greeter.php": """<?php
+namespace App\\Service;
 
-use Twig\\Extension\\AbstractExtension;
-use Twig\\TwigFilter;
-
-class AppExtension extends AbstractExtension
+class Greeter
 {
-    public function getFilters(): array
+    public function greet(): string
     {
-        return [new TwigFilter('price', [$this, 'formatPrice'])];
-    }
-
-    public function formatPrice(float $n): string
-    {
+        return 'hi';
     }
 }
 """,
-    "templates/blog/index.html.twig": """<a href="{{ path('blog_index') }}" class="btn">x</a>
+    "templates/blog/index.html.twig": """<a href="#" class="btn" onclick="toggleMenu()">x</a>
 <p>{{ 3|price }}</p>
+""",
+    "assets/app.js": """function toggleMenu() {
+}
 """,
     "assets/styles/app.scss": """$gap: 4px;
 
@@ -135,14 +125,9 @@ def _click(view, offset: int, *, ctrl: bool = True, alt: bool = False) -> None:
 @pytest.mark.parametrize(
     ("rel", "needle", "target", "line"),
     [
-        (PHP, "'blog_index');", PHP, "#[Route('/', name: 'blog_index')]"),
-        (CTRL, "blog_index')", PHP, "#[Route('/', name: 'blog_index')]"),
-        (
-            CTRL,
-            "|price",
-            "src/Twig/AppExtension.php",
-            "public function formatPrice(float $n): string",
-        ),
+        (PHP, "Greeter();", "src/Service/Greeter.php", "class Greeter"),
+        (PHP, "greet();", "src/Service/Greeter.php", "public function greet(): string"),
+        (CTRL, "toggleMenu()", "assets/app.js", "function toggleMenu() {"),
         (CTRL, 'btn"', "assets/styles/app.scss", ".btn {"),
         ("assets/styles/app.scss", "$gap;", "assets/styles/app.scss", "$gap: 4px;"),
     ],
@@ -158,8 +143,8 @@ def test_goto_definition_command_uses_the_builtin_lookup(
 
 def test_ctrl_click_jumps_and_adds_no_caret(u3k, project: Path) -> None:
     view = _open(u3k, project, CTRL)
-    _click(view, _offset(view, "blog_index')", 3))
-    _arrived(u3k, project, PHP, "#[Route('/', name: 'blog_index')]")
+    _click(view, _offset(view, "toggleMenu()", 3))
+    _arrived(u3k, project, "assets/app.js", "function toggleMenu() {")
     assert view.GetSelections() == 1
     # back in the template: the click left Scintilla able to take plain clicks / drags
     u3k.focus_view(view)
@@ -189,7 +174,7 @@ def test_add_caret_mode_leaves_the_click_to_scintilla(
     calls: list[object] = []
     monkeypatch.setattr(view, "on_goto_definition", calls.append)
     monkeypatch.setitem(view.overrides, "editor.ctrl_click", "add_caret")
-    _click(view, _offset(view, "blog_index')", 3))
+    _click(view, _offset(view, "toggleMenu()", 3))
     pump(lambda: False, timeout=0.1)
     assert calls == []
     assert u3k.active_view() is view
@@ -201,7 +186,7 @@ def _underlined(view) -> list[int]:
 
 def test_holding_ctrl_underlines_the_name_under_the_mouse(u3k, project: Path) -> None:
     view = _open(u3k, project, CTRL)
-    a = _offset(view, "blog_index", 0)
+    a = _offset(view, "toggleMenu", 0)
     pt = view.PointFromPosition(a + 3)
     pt = wx.Point(pt.x + 2, pt.y + view.TextHeight(0) // 2)
     evt = wx.MouseEvent(wx.wxEVT_MOTION)
@@ -210,7 +195,7 @@ def test_holding_ctrl_underlines_the_name_under_the_mouse(u3k, project: Path) ->
     evt.SetControlDown(True)
     evt.SetRawControlDown(True)
     view.GetEventHandler().ProcessEvent(evt)
-    assert _underlined(view) == list(range(a, a + len("blog_index")))
+    assert _underlined(view) == list(range(a, a + len("toggleMenu")))
     # Ctrl released: gone
     key = wx.KeyEvent(wx.wxEVT_KEY_UP)
     key.SetEventObject(view)
@@ -249,7 +234,7 @@ def test_real_ctrl_click_with_the_os_mouse_and_keyboard(u3k, project: Path) -> N
     view.SetFocus()
     if not pump(lambda: _foreground(u3k), timeout=3):
         pytest.skip("the window did not come to the foreground")
-    a = _offset(view, "blog_index", 3)
+    a = _offset(view, "toggleMenu", 3)
     pt = view.PointFromPosition(a)
     screen = view.ClientToScreen(wx.Point(pt.x + 2, pt.y + view.TextHeight(0) // 2))
     sim = wx.UIActionSimulator()
@@ -263,7 +248,7 @@ def test_real_ctrl_click_with_the_os_mouse_and_keyboard(u3k, project: Path) -> N
         sim.MouseClick()
     finally:
         sim.KeyUp(wx.WXK_CONTROL)
-    _arrived(u3k, project, PHP, "#[Route('/', name: 'blog_index')]")
+    _arrived(u3k, project, "assets/app.js", "function toggleMenu() {")
     assert view.GetSelections() == 1
     assert u3k.active_view().GetSelections() == 1
     assert _underlined(view) == []

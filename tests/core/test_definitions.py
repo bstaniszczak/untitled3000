@@ -1,4 +1,4 @@
-"""Built-in go to definition (core/definitions): a small Symfony project on disk."""
+"""Built-in go to definition (core/definitions): a small PHP / web project on disk."""
 
 from __future__ import annotations
 
@@ -373,14 +373,17 @@ def test_php_variable_goes_to_first_appearance(project: Path) -> None:
     )
 
 
-def test_php_route_and_template_strings(project: Path) -> None:
+def test_php_strings_class_names_only(project: Path) -> None:
+    """A class name in a string is resolved; route names, templates and message keys are a
+    framework plugin's (Symfony Map's definition provider is asked first)."""
     rel = "src/Controller/BlogController.php"
-    assert first(project, defs(project, rel, "'blog_index'", at=3)) == (
-        "src/Controller/BlogController.php",
-        "#[Route('/', name: 'index')]",
-    )
-    assert first(project, defs(project, rel, "blog/index.html.twig", at=3))[0] == (
-        "templates/blog/index.html.twig"
+    assert defs(project, rel, "'blog_index'", at=3) == []
+    assert defs(project, rel, "blog/index.html.twig", at=3) == []
+    path = project / "src/z.php"
+    path.write_text("<?php\n$class = 'App\\\\Entity\\\\Post';\n", encoding="utf-8")
+    assert first(project, defs(project, "src/z.php", "Entity", at=1)) == (
+        "src/Entity/Post.php",
+        "class Post",
     )
 
 
@@ -396,68 +399,7 @@ def test_php_unknown_receiver_lists_methods_of_that_name(project: Path) -> None:
 TPL = "templates/blog/index.html.twig"
 
 
-def test_twig_route_names(project: Path) -> None:
-    assert first(project, defs(project, TPL, "blog_show", at=2)) == (
-        "src/Controller/BlogController.php",
-        "#[Route('/{id}', name: 'show', methods: ['GET'])]",
-    )
-    assert first(project, defs(project, TPL, "'home'", at=2)) == ("config/routes.yaml", "home:")
-
-
-def test_twig_functions_and_filters_go_to_the_extension_method(project: Path) -> None:
-    assert first(project, defs(project, TPL, "|price", at=2)) == (
-        "src/Twig/AppExtension.php",
-        "public function formatPrice(float $n): string",
-    )
-    assert first(project, defs(project, TPL, "area(2", at=1))[1] == (
-        "public function calculateArea(int $w, int $h): int"
-    )
-    assert first(project, defs(project, TPL, "greeting(", at=1))[1] == (
-        "public function greet(string $name): string"
-    )
-    assert first(project, defs(project, TPL, "|slug", at=2)) == (
-        "src/Twig/SlugRuntime.php",
-        "public function slugify(string $s): string",
-    )
-    # a vendor extension (first-class callable)
-    assert first(project, defs(project, TPL, "path(", at=1)) == (
-        "vendor/symfony/twig-bridge/Extension/RoutingExtension.php",
-        "public function getPath(string $name): string",
-    )
-
-
-def test_twig_templates_macros_and_blocks(project: Path) -> None:
-    assert first(project, defs(project, TPL, "base.html.twig", at=1))[0] == (
-        "templates/base.html.twig"
-    )
-    assert first(project, defs(project, TPL, "blog/_card", at=1))[0] == (
-        "templates/blog/_card.html.twig"
-    )
-    assert first(project, defs(project, TPL, "badge('new')", at=1))[0] == (
-        "templates/macros.html.twig"
-    )
-    assert first(project, defs(project, TPL, "block body", at=7)) == (
-        "templates/base.html.twig",
-        "{% block body %}{% endblock %}",
-    )
-
-
-def test_template_of_a_bundle_inside_the_project(project: Path) -> None:
-    """``@Shop/…`` of a bundle that is not in vendor/ (``Modules/ShopBundle``): the folder
-    of the bundle class, like Symfony."""
-    bundle = project / "Modules/ShopBundle"
-    (bundle / "Resources/views").mkdir(parents=True)
-    (bundle / "ShopBundle.php").write_text("<?php\nclass ShopBundle {}\n", encoding="utf-8")
-    (bundle / "Resources/views/menu.html.twig").write_text("<nav></nav>\n", encoding="utf-8")
-    page = bundle / "Resources/views/page.html.twig"
-    page.write_text("{% include '@Shop/menu.html.twig' %}\n", encoding="utf-8")
-    rel = "Modules/ShopBundle/Resources/views/page.html.twig"
-    assert first(project, defs(project, rel, "@Shop/menu", at=3))[0] == (
-        "Modules/ShopBundle/Resources/views/menu.html.twig"
-    )
-
-
-def test_twig_markup_css_js_stimulus(project: Path) -> None:
+def test_twig_markup_css_and_js(project: Path) -> None:
     assert first(project, defs(project, TPL, "btn-primary", at=5)) == (
         "assets/styles/app.scss",
         "&-primary { color: $primary; }",
@@ -474,17 +416,9 @@ def test_twig_markup_css_js_stimulus(project: Path) -> None:
         "assets/app.js",
         "function toggleMenu() {",
     )
-    assert first(project, defs(project, TPL, '"hello"', at=2))[0] == (
-        "assets/controllers/hello_controller.js"
-    )
-    assert first(project, defs(project, TPL, "#greet", at=2)) == (
-        "assets/controllers/hello_controller.js",
-        "greet() {",
-    )
-    assert first(project, defs(project, TPL, '"output"', at=2)) == (
-        "assets/controllers/hello_controller.js",
-        "static targets = ['output'];",
-    )
+    # Twig's and Symfony's own names are a plugin's: nothing from the built-in lookup
+    for needle in ("blog_show", "|price", "area(2", "base.html.twig", "badge('new')", '"hello"'):
+        assert defs(project, TPL, needle, at=2) == []
 
 
 # -- SCSS / JS -----------------------------------------------------------------------------------
@@ -558,26 +492,6 @@ def test_class_name_inside_a_twig_string_in_an_attribute(project: Path) -> None:
 
 
 # -- review: edge cases --------------------------------------------------------------------------
-def test_route_without_a_name_gets_symfonys_default_name(project: Path) -> None:
-    path = project / "src/Controller/Admin/UserController.php"
-    path.parent.mkdir(parents=True)
-    path.write_text(
-        "<?php\nnamespace App\\Controller\\Admin;\n\nclass UserController\n{\n"
-        "    #[Route('/users')]\n    public function listAction() {}\n\n"
-        "    #[Route('/users/{id}')]\n    public function show() {}\n}\n",
-        encoding="utf-8",
-    )
-    tpl = project / "templates/r.html.twig"
-    tpl.write_text("{{ path('app_admin_user_show') }} {{ path('app_admin_user_list') }}\n", "utf-8")
-    assert first(project, defs(project, "templates/r.html.twig", "app_admin_user_show", at=3)) == (
-        "src/Controller/Admin/UserController.php",
-        "#[Route('/users/{id}')]",
-    )
-    assert first(project, defs(project, "templates/r.html.twig", "app_admin_user_list", at=3))[
-        1
-    ] == ("#[Route('/users')]")
-
-
 def test_php_imports_group_alias_and_declarations(project: Path) -> None:
     path = project / "src/y.php"
     path.write_text(
@@ -644,7 +558,7 @@ def test_text_cache_is_bounded(project: Path, monkeypatch: pytest.MonkeyPatch) -
 
 def test_every_position_of_every_file_is_safe(project: Path) -> None:
     """No lookup raises, wherever the caret is (the public entry point would hide it)."""
-    from untitled3000.core.definitions import markup, php, scripts, styles, twig
+    from untitled3000.core.definitions import markup, php, scripts, styles
     from untitled3000.core.definitions.common import index_for
 
     index = index_for(str(project))
@@ -655,119 +569,8 @@ def test_every_position_of_every_file_is_safe(project: Path) -> None:
             if ext == "php":
                 php.definitions(index, path, text, offset)
             elif ext == "twig":
-                twig.definitions(index, path, text, offset)
-                markup.definitions(index, path, text, offset, "html")
+                markup.definitions(index, path, text, offset, "twig")
             elif ext == "scss":
                 styles.definitions(index, path, text, offset, "scss")
             elif ext == "js":
                 scripts.definitions(index, path, text, offset, "javascript")
-
-
-# -- translations --------------------------------------------------------------------------------
-TRANSLATIONS = {
-    "translations/messages.pl.yaml": (
-        "module:\n"
-        "    eval360:\n"
-        "        invites:\n"
-        "            indyvidual_dates: 'Indywidualne terminy'\n"
-        "            help: |\n"
-        "                fake.key: not a key\n"
-        "        title: Ocena 360\n"
-        "flat.dotted.key: Płaski\n"
-        "mixed.prefix:\n"
-        "    leaf: Mieszany\n"
-    ),
-    "translations/messages.en.yaml": (
-        "module.eval360.invites.indyvidual_dates: Individual dates\n"
-    ),
-    "translations/admin.pl.xlf": (
-        '<?xml version="1.0"?>\n<xliff version="1.2"><file><body>\n'
-        '<trans-unit id="a1" resname="admin.menu.users">\n'
-        "  <source>admin.menu.users</source>\n  <target>Użytkownicy</target>\n"
-        "</trans-unit>\n</body></file></xliff>\n"
-    ),
-    "translations/validators.pl.php": (
-        "<?php\n// messages\nreturn [\n    'user' => [\n"
-        "        'name' => ['blank' => 'Podaj imię'],\n"
-        "        'age' => 'Wiek',\n    ],\n    'flat.php.key' => 'Płaski',\n];\n"
-    ),
-    "translations/js.pl.json": '{"cart": {"empty": "Koszyk jest pusty"}}\n',
-    "templates/tr.html.twig": (
-        "{% trans_default_domain 'messages' %}\n"
-        "<span>{{ 'module.eval360.invites.indyvidual_dates'|trans }}</span>\n"
-        "{{ 'admin.menu.users'|trans({}, 'admin') }} {{ 'flat.dotted.key' | trans }}\n"
-        "{{ t('mixed.prefix.leaf') }} {% set label = 'user.name.blank' %}\n"
-        "{{ 'cart.empty'|trans }} {{ 'fake.key'|trans }} {{ 'flat.php.key'|trans }}\n"
-    ),
-    "src/Service/Mailer.php": (
-        "<?php\nnamespace App\\Service;\n\nclass Mailer\n{\n"
-        "    public function send($translator)\n    {\n"
-        "        $a = $translator->trans('module.eval360.title');\n"
-        "        $b = ['label' => 'user.age'];\n"
-        "        return $translator->trans('admin.menu.users', [], 'admin');\n    }\n}\n"
-    ),
-}
-
-
-@pytest.fixture
-def translated(project: Path) -> Path:
-    for rel, text in TRANSLATIONS.items():
-        p = project / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
-    forget()
-    return project
-
-
-def test_twig_trans_key_opens_every_locale_that_has_it(translated: Path) -> None:
-    locs = defs(translated, "templates/tr.html.twig", "module.eval360.invites", at=20)
-    assert where(translated, locs) == [
-        (
-            "translations/messages.en.yaml",
-            "module.eval360.invites.indyvidual_dates: Individual dates",
-        ),
-        ("translations/messages.pl.yaml", "indyvidual_dates: 'Indywidualne terminy'"),
-    ]
-    assert [loc.title for loc in locs] == [
-        "messages.en — Individual dates",
-        "messages.pl — Indywidualne terminy",
-    ]
-
-
-def test_translation_formats_and_shapes(translated: Path) -> None:
-    tpl = "templates/tr.html.twig"
-    assert first(translated, defs(translated, tpl, "admin.menu.users", at=3)) == (
-        "translations/admin.pl.xlf",
-        '<trans-unit id="a1" resname="admin.menu.users">',
-    )
-    assert first(translated, defs(translated, tpl, "flat.dotted.key", at=3))[1] == (
-        "flat.dotted.key: Płaski"
-    )
-    assert (
-        first(translated, defs(translated, tpl, "mixed.prefix.leaf", at=3))[1] == "leaf: Mieszany"
-    )
-    # not next to trans, still a key
-    assert first(translated, defs(translated, tpl, "user.name.blank", at=3)) == (
-        "translations/validators.pl.php",
-        "'name' => ['blank' => 'Podaj imię'],",
-    )
-    assert first(translated, defs(translated, tpl, "flat.php.key", at=3))[1] == (
-        "'flat.php.key' => 'Płaski',"
-    )
-    assert (
-        first(translated, defs(translated, tpl, "cart.empty", at=3))[0] == "translations/js.pl.json"
-    )
-    # text inside a block scalar is not a key
-    assert defs(translated, tpl, "fake.key", at=3) == []
-
-
-def test_php_trans_and_label_keys(translated: Path) -> None:
-    rel = "src/Service/Mailer.php"
-    assert first(translated, defs(translated, rel, "module.eval360.title", at=3)) == (
-        "translations/messages.pl.yaml",
-        "title: Ocena 360",
-    )
-    assert first(translated, defs(translated, rel, "user.age", at=3))[1] == "'age' => 'Wiek',"
-    assert first(translated, defs(translated, rel, "admin.menu.users", at=3))[0] == (
-        "translations/admin.pl.xlf"
-    )
