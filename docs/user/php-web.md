@@ -129,8 +129,9 @@ and attributes and the CSS / JavaScript inside a page. The `json` server is off 
 
 ## Go to definition (Ctrl+click)
 
-**Ctrl+click** a name (or put the caret on it and press **F12**) to open its definition;
-holding Ctrl underlines what is under the mouse. The language server answers first; when it
+Put the caret on a name and press **F12** to open its definition. With
+`"editor.ctrl_click": "definition"` in your settings **Ctrl+click** does the same, and
+holding Ctrl underlines what is under the mouse (by default Ctrl+click adds a caret). The language server answers first; when it
 finds nothing — or is not installed, or still indexing — the editor reads the project's
 files itself (`lsp.builtin_definitions`), so this works on a fresh machine too:
 
@@ -163,8 +164,8 @@ together with the language server and the targets are merged. For Symfony instal
 | PHP, Twig | a message key: `'user.form.name'\|trans`, `t('…')`, `$translator->trans('…')`, a form's `'label' => 'user.form.name'` | the key in the translation files (YAML, XLIFF, PHP, JSON), one entry per locale and domain that has it |
 | Twig, HTML | `data-controller="hello"`, `data-action="click->hello#greet"`, `stimulus_controller('hello')`, `asset('…')` | the Stimulus controller, its method; the asset's file |
 
-`"editor.ctrl_click": "add_caret"` makes Ctrl+click add a caret instead (F12 still jumps);
-with the default, **Ctrl+Alt+click** adds a caret.
+With `"editor.ctrl_click": "definition"`, **Ctrl+Alt+click** adds a caret (on Linux a window
+manager may take that click: **Ctrl+Alt+Up / Down** add carets too).
 
 ## Debugging
 

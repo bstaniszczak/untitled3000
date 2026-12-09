@@ -88,3 +88,11 @@ def test_broken_or_odd_files_give_no_scripts(tmp_path: Path) -> None:
     _write(tmp_path / "package.json", {"scripts": {"ok": "x", "": "y", "bad": 3}})
     _write(tmp_path / "composer.json", {"scripts": "nope"})
     assert [s.name for s in read_scripts(tmp_path)] == ["ok"]
+
+
+def test_names_that_would_be_read_as_options_are_left_out(tmp_path: Path) -> None:
+    """``npm run --prefix=/x`` / ``composer run-script --working-dir=/x``: a script name is
+    put on a command line, so one that starts with ``-`` is not offered or run."""
+    _write(tmp_path / "package.json", {"scripts": {"--prefix=/tmp/x": "a", "build": "b", " ": "c"}})
+    _write(tmp_path / "composer.json", {"scripts": {"-d": "a", " --version": "b", "test": "c"}})
+    assert [s.name for s in read_scripts(tmp_path)] == ["build", "test"]

@@ -46,6 +46,21 @@ def test_packets_are_split_whatever_the_chunks() -> None:
     assert [el.tag for el in dbgp.PacketParser().feed(b"junk\0" + _packet(resp))] == ["response"]
 
 
+def test_a_peer_cannot_grow_the_buffer_without_bound() -> None:
+    """Anything that reaches the port can send data: an absurd length, or no length at
+    all, ends the connection instead of being buffered."""
+    with pytest.raises(dbgp.PacketTooLarge, match="bytes"):
+        dbgp.PacketParser().feed(str(dbgp.MAX_PACKET_BYTES + 1).encode() + b"\0<x")
+    assert dbgp.PacketParser().feed(b"9" * 40 + b"\0") == []  # not a length: skipped
+    parser = dbgp.PacketParser()
+    with pytest.raises(dbgp.PacketTooLarge, match="no packet length"):
+        for _ in range(100):
+            parser.feed(b"A" * 1000)  # never a NUL
+    assert parser.feed(_packet("<response/>"))[0].tag == "response"  # emptied, usable
+    big = "<response>" + "x" * 100_000 + "</response>"  # a large packet is still fine
+    assert dbgp.PacketParser().feed(_packet(big))[0].tag == "response"
+
+
 def test_command_lines() -> None:
     assert dbgp.command("run", 7) == b"run -i 7\0"
     line = dbgp.command(
@@ -112,6 +127,20 @@ def test_path_mappings() -> None:
     as_list = dbgp.PathMap.from_launch([{"localRoot": "/home/me/app", "remoteRoot": "/app/"}])
     assert as_list.to_remote("/home/me/app/a.php") == "/app/a.php"
     assert dbgp.PathMap.from_launch(None).to_local("/a.php") == "/a.php"
+
+
+def test_frames_open_only_files_of_the_project_or_the_mapped_folders() -> None:
+    m = dbgp.PathMap.from_launch({"/var/www/html": "/home/me/app"})
+    assert m.is_local(m.to_local("/var/www/html/src/A.php"))
+    assert not m.is_local(m.to_local("/etc/passwd"))
+    assert not m.is_local("/home/me/app/../.ssh/id_rsa")
+    assert not m.is_local("/home/me/application/a.php")  # a sibling, not inside
+    assert m.is_local("/srv/tools/x.php", ("/srv/tools", ""))  # the project / the cwd
+    assert dbgp.PathMap().is_local("/anything.php")  # nothing to compare with
+    assert not dbgp.PathMap().is_local("/etc/passwd", ("/home/me/app",))
+    win = dbgp.PathMap.from_launch({"/app": "C:\\Work\\App"})
+    assert win.is_local("c:\\work\\app\\src\\a.php")
+    assert not win.is_local("C:\\Windows\\win.ini")
 
 
 def test_php_expressions() -> None:

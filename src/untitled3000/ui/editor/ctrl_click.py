@@ -1,11 +1,13 @@
-"""Ctrl+click on code: go to the definition (``editor.ctrl_click``).
+"""Ctrl+click on code: add a caret, or go to the definition (``editor.ctrl_click``).
 
-* ``"definition"`` (default): Ctrl+click moves the caret to the clicked place and runs
+* ``"add_caret"`` (default): Scintilla's own behaviour (Ctrl+click adds a caret, as in
+  Sublime Text), no underline.
+* ``"definition"``: Ctrl+click moves the caret to the clicked place and runs
   *Go to Definition* (``lsp.goto_definition``: the language server, the plugins' providers
   and the built-in lookup, ``core/definitions``); while Ctrl is held the name under the
   mouse is underlined and the pointer becomes a hand, like a link. Ctrl+Alt+click adds a
-  caret instead (what plain Ctrl+click does in Scintilla).
-* ``"add_caret"``: Scintilla's own behaviour (Ctrl+click adds a caret), no underline.
+  caret instead (a window manager on Linux may take Ctrl+Alt+click: Ctrl+Alt+Up / Down
+  and *Selection: Add Caret Above / Below* add carets too).
 
 The view keeps one :class:`CtrlClick`; the window sets :attr:`EditorView.on_goto_definition`.
 """
@@ -28,8 +30,8 @@ _CURSOR_HAND = 8  # Scintilla's Window::Cursor::hand (what a hotspot shows); no 
 
 
 def ctrl_click_mode(view: EditorView) -> str:
-    mode = str(view.setting("editor.ctrl_click", "definition") or "definition")
-    return mode if mode in ("definition", "add_caret") else "definition"
+    mode = str(view.setting("editor.ctrl_click", "add_caret") or "add_caret")
+    return mode if mode in ("definition", "add_caret") else "add_caret"
 
 
 def _plain_ctrl(evt: wx.MouseEvent | wx.KeyEvent) -> bool:

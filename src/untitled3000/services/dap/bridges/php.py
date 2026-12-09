@@ -152,6 +152,20 @@ class PhpBridge(DapServer):
     def after_initialize(self) -> None:
         self.event("initialized")
 
+    def _roots(self) -> tuple[str, ...]:
+        """The folders whose files a stack frame may open: the project, the working
+        folder and the script's folder (next to the mapped ones, ``pathMappings``)."""
+        program = self.args.get("program")
+        return tuple(
+            str(r)
+            for r in (
+                self.args.get("projectRoot"),
+                self.args.get("cwd"),
+                os.path.dirname(program) if isinstance(program, str) and program else None,
+            )
+            if r
+        )
+
     async def on_launch(self, args: dict[str, Any]) -> dict[str, Any]:
         self.args = args
         self.paths = PathMap.from_launch(args.get("pathMappings"))
@@ -284,6 +298,8 @@ class PhpBridge(DapServer):
                     break
                 for packet in parser.feed(data):
                     self._packet(conn, packet)
+        except dbgp.PacketTooLarge as e:
+            self.output(f"Xdebug connection dropped: {e}\n")
         except ConnectionError, OSError:
             pass
         finally:
@@ -544,7 +560,10 @@ class PhpBridge(DapServer):
                 frame["source"] = {"name": remote, "presentationHint": "deemphasize"}
             else:
                 local = self.paths.to_local(remote)
-                frame["source"] = {"name": os.path.basename(local), "path": local}
+                if self.paths.is_local(local, self._roots()):
+                    frame["source"] = {"name": os.path.basename(local), "path": local}
+                else:  # outside the project and the mapped folders: named, never opened
+                    frame["source"] = {"name": remote, "presentationHint": "deemphasize"}
             frames.append(frame)
         start = int(args.get("startFrame") or 0)
         levels = int(args.get("levels") or 0)

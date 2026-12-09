@@ -9,8 +9,10 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
-- **Ctrl+click goes to the definition, also without a language server.** Ctrl+click (or
-  F12) on a name opens its definition; holding Ctrl underlines it like a link. When the
+- **Go to definition also without a language server, and on Ctrl+click as an option.**
+  With `"editor.ctrl_click": "definition"` Ctrl+click on a name opens its definition, like
+  F12, and holding Ctrl underlines it like a link (the default stays: Ctrl+click adds a
+  caret). When the
   language server finds nothing — or is not installed or still indexing — the editor reads
   the project itself (`lsp.builtin_definitions`): PHP classes through Composer's autoload,
   methods / properties / constants in the class, its parents and traits, variables to their
@@ -19,8 +21,7 @@ minor versions may still change settings, commands and the plugin API.
   JavaScript functions in `onclick` / `<script>`. What a framework adds comes from plugins'
   definition providers, asked first: the **Symfony Map** plugin answers route names, Twig
   functions and filters, templates, translation keys and Stimulus controllers.
-  Ctrl+Alt+click adds a caret; `"editor.ctrl_click": "add_caret"` brings back the old
-  Ctrl+click.
+  In that mode Ctrl+Alt+click adds a caret.
 - **Outline pane for PHP, like JetBrains' Structure view.** PHP files get an outline of
   their own, with or without a language server: classes, interfaces, traits and enums with
   their constants, properties (promoted constructor parameters included), enum cases and

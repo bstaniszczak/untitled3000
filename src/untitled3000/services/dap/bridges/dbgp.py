@@ -35,8 +35,20 @@ def _strip_namespaces(el: ET.Element) -> ET.Element:
     return el
 
 
+#: the largest packet taken from a peer (a property page with ``max_data`` is far smaller)
+MAX_PACKET_BYTES = 16 * 1024 * 1024
+MAX_LENGTH_DIGITS = 12  # a length prefix is a short decimal number
+
+
+class PacketTooLarge(Exception):
+    """The peer announced (or sent) more than :data:`MAX_PACKET_BYTES`: not Xdebug, or
+    hostile — the connection is dropped."""
+
+
 class PacketParser:
-    """Splits the stream from Xdebug into XML documents (namespaces removed)."""
+    """Splits the stream from Xdebug into XML documents (namespaces removed). Raises
+    :class:`PacketTooLarge` instead of buffering without bound: anything that reaches the
+    port can send data (the whole LAN when ``hostname`` is ``0.0.0.0``)."""
 
     def __init__(self) -> None:
         self._buf = bytearray()
@@ -47,12 +59,20 @@ class PacketParser:
         while True:
             first = self._buf.find(b"\0")
             if first < 0:
+                if len(self._buf) > MAX_LENGTH_DIGITS:  # no length prefix is this long
+                    self._buf.clear()
+                    raise PacketTooLarge("no packet length in the stream")
                 return out
             try:
-                length = int(self._buf[:first])
+                length = int(self._buf[:first]) if first <= MAX_LENGTH_DIGITS else -1
             except ValueError:
+                length = -1
+            if length < 0:
                 del self._buf[: first + 1]  # not a length: resynchronise at the next NUL
                 continue
+            if length > MAX_PACKET_BYTES:
+                self._buf.clear()
+                raise PacketTooLarge(f"a packet of {length} bytes")
             end = first + 1 + length
             if len(self._buf) < end + 1:
                 return out
@@ -227,6 +247,23 @@ class PathMap:
                     else local
                 )
         return remote.replace("/", "\\") if _is_windows_path(remote) and os.sep == "\\" else remote
+
+    def is_local(self, path: str, roots: tuple[str, ...] = ()) -> bool:
+        """Is ``path`` (a local path, as :meth:`to_local` gives it) inside a mapped local
+        root or one of ``roots`` (the project, the script's folder)? What the debuggee
+        names is opened as a tab only then. With nothing to compare with (no mapping, no
+        project) every path counts."""
+        allowed = [lo for _, lo in self.pairs] + [_norm(r) for r in roots if r]
+        if not allowed:
+            return True
+        p = _norm(os.path.normpath(path))
+        for root in allowed:
+            r = _norm(os.path.normpath(root))
+            fold = _is_windows_path(r) or os.sep == "\\"
+            a, b = (p.lower(), r.lower()) if fold else (p, r)
+            if a == b or a.startswith(b + "/"):
+                return True
+        return False
 
     def to_remote(self, local: str) -> str:
         lo = _norm(local)

@@ -35,6 +35,7 @@ from untitled3000.core.definitions.common import (
     location,
     token_at,
 )
+from untitled3000.core.paths import path_key
 from untitled3000.core.php_outline import php_outline
 from untitled3000.core.symbols import Symbol, SymbolKind
 
@@ -128,6 +129,8 @@ _KEYWORDS = frozenset(
     ]
 )
 MAX_PARENTS = 10
+#: a type in ``@var``: ``Foo``, ``?Foo``, ``Foo|null``, ``array<int, Foo>``
+_VAR_TYPE = r"[?\w\\|<>]+(?:,[ \t]?[?\w\\|<>]+)*"
 MAX_GUESSES = 30
 
 
@@ -245,6 +248,17 @@ def psr4_map(index: ProjectIndex) -> list[tuple[str, list[str]]]:
     return sorted(pairs, key=lambda p: -len(p[0]))
 
 
+def _inside(root: str | None, path: str) -> bool:
+    """Is ``path`` in the project folder (``vendor/`` included)? ``composer.json`` and the
+    autoload files belong to the project: an absolute folder or ``../..`` in them must not
+    make a click read files elsewhere on the disk."""
+    if root is None:
+        return False
+    r = path_key(root).rstrip("\\/")
+    p = path_key(path)
+    return p == r or p.startswith((r + os.sep, r + "/"))
+
+
 def class_file(index: ProjectIndex, fqcn: str) -> str | None:
     """The file declaring the class ``fqcn`` (PSR-4, then the class map); None if unknown."""
     fqcn = fqcn.strip("\\")
@@ -254,14 +268,14 @@ def class_file(index: ProjectIndex, fqcn: str) -> str | None:
         rest = fqcn[len(prefix) :].replace("\\", os.sep) + ".php"
         for d in dirs:
             p = os.path.normpath(os.path.join(d, rest))
-            if os.path.isfile(p):
+            if _inside(index.root, p) and os.path.isfile(p):
                 return p
     if index.root is not None:
         cm = os.path.join(index.root, "vendor", "composer", "autoload_classmap.php")
         mapping = index.memo("autoload-classmap", cm, lambda t: _classmap_file(index.root or "", t))
         if mapping:
             hit = mapping.get(fqcn.lower())
-            if hit is not None and os.path.isfile(hit):
+            if hit is not None and _inside(index.root, hit) and os.path.isfile(hit):
                 return os.path.normpath(hit)
     return None
 
@@ -481,8 +495,11 @@ def property_type(info: ClassInfo, name: str) -> str | None:
         if t is not None:
             return info.fqcn if t == "self" else t
     m = re.search(
-        r"@var\s+([?\w\\|<>,\s]+?)\s*(?:\$" + n + r"\b)?\s*\*/\s*(?:#\[[^\n]*\]\s*)*"
-        r"(?:public|protected|private|var)\b[^;]*\$" + n + r"\b",
+        # no two neighbouring parts can match the same characters and every run is bounded:
+        # a long run of blanks that is not a docblock must not make the search crawl
+        r"@var[ \t]+(" + _VAR_TYPE + r")(?:[ \t]+\$" + n + r"\b)?[ \t]*(?:\n[ \t]*)?\*/"
+        r"\s{0,80}(?:#\[[^\n]{0,300}\]\s{0,80}){0,5}"
+        r"(?:public|protected|private|var)\b[^;]{0,300}\$" + n + r"\b",
         text,
     )
     if m is not None:

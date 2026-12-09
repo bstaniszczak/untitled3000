@@ -41,7 +41,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `editor.trim_trailing_whitespace_on_save` | `false` | *editing.* remove spaces/tabs at line ends when saving |
 | `editor.ensure_newline_at_eof_on_save` | `false` | *editing.* add a final line break when saving if missing |
 | `editor.multi_paste` | `"each"` | *editing.* with several carets: "each" pastes one clipboard line per caret when the counts match, "once" pastes everything at every caret |
-| `editor.ctrl_click` | `"definition"` | *editing.* what Ctrl+click on code does: "definition" = go to the definition of the clicked name (like F12; holding Ctrl underlines it), Ctrl+Alt+click adds a caret; "add_caret" = add a caret (Scintilla's default), F12 still goes to the definition |
+| `editor.ctrl_click` | `"add_caret"` | *editing.* what Ctrl+click on code does: "add_caret" = add a caret (as in Sublime Text; F12 goes to the definition); "definition" = go to the definition of the clicked name (like F12; holding Ctrl underlines it), Ctrl+Alt+click then adds a caret |
 
 ## `files`
 
@@ -228,7 +228,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `lsp.servers.html.env` | `{}` | *language servers.* extra environment variables for the server process |
 | `lsp.servers.json.command` | `["vscode-json-language-server", "--stdio"]` | *language servers.* JSON: validation against JSON schemas (composer.json, package.json, tsconfig.json …), completion, hover, formatting; off by default: the editor's own settings files are checked by the editor |
 | `lsp.servers.json.languages` | `["json"]` | *language servers.* syntaxes this server is started for (.jsonc files are announced as jsonc) |
-| `lsp.servers.json.enabled` | `false` | *language servers.* true = start the JSON server |
+| `lsp.servers.json.enabled` | `false` | *language servers.* true = start the JSON server; it downloads the schemas listed below from the network (getcomposer.org, json.schemastore.org …) when a matching file is opened |
 | `lsp.servers.json.install` | `"npm install -g vscode-langservers-extracted"` | *language servers.* shown when the server is not found |
 | `lsp.servers.json.disabled_features` | `[]` | *language servers.* features not to take from the JSON server |
 | `lsp.servers.json.settings.json.validate.enable` | `true` | *language servers.* check files against their schema |

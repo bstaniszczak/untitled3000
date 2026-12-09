@@ -150,6 +150,8 @@ class PhpAdapter(_BridgeAdapter):
                 '"pathMappings" must be {"/path/on/server": "${workspaceFolder}"}',
                 config=config.name,
             )
+        if project.root is not None:  # frames outside it (and the mappings) open no tab
+            args["projectRoot"] = str(project.root)
         notes: tuple[str, ...] = ()
         if config.program:
             notes = (f"php: {self._program(args, config, settings, project)}",)

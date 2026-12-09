@@ -44,7 +44,7 @@
     "trim_trailing_whitespace_on_save": false, // remove spaces/tabs at line ends when saving
     "ensure_newline_at_eof_on_save": false, // add a final line break when saving if missing
     "multi_paste": "each", // with several carets: "each" pastes one clipboard line per caret when the counts match, "once" pastes everything at every caret
-    "ctrl_click": "definition", // what Ctrl+click on code does: "definition" = go to the definition of the clicked name (like F12; holding Ctrl underlines it), Ctrl+Alt+click adds a caret; "add_caret" = add a caret (Scintilla's default), F12 still goes to the definition
+    "ctrl_click": "add_caret", // what Ctrl+click on code does: "add_caret" = add a caret (as in Sublime Text; F12 goes to the definition); "definition" = go to the definition of the clicked name (like F12; holding Ctrl underlines it), Ctrl+Alt+click then adds a caret
   },
 
   "files": {
@@ -285,7 +285,7 @@
       "json": {
         "command": ["vscode-json-language-server", "--stdio"], // JSON: validation against JSON schemas (composer.json, package.json, tsconfig.json …), completion, hover, formatting; off by default: the editor's own settings files are checked by the editor
         "languages": ["json"], // syntaxes this server is started for (.jsonc files are announced as jsonc)
-        "enabled": false, // true = start the JSON server
+        "enabled": false, // true = start the JSON server; it downloads the schemas listed below from the network (getcomposer.org, json.schemastore.org …) when a matching file is opened
         "install": "npm install -g vscode-langservers-extracted", // shown when the server is not found
         "disabled_features": [], // features not to take from the JSON server
         "settings": { // the server's own settings: json.*

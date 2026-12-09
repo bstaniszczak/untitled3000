@@ -88,6 +88,12 @@ def _one_line(value: Any) -> str:
     return ""
 
 
+def _runnable(name: object) -> bool:
+    """A script name that can go on a command line: a name that starts with ``-`` would be
+    read by the package manager as one of its own options (``npm run --prefix=…``)."""
+    return isinstance(name, str) and bool(name.strip()) and not name.lstrip().startswith("-")
+
+
 def node_scripts(root: Path) -> list[Script]:
     package = _load(root / "package.json")
     scripts = package.get("scripts")
@@ -97,7 +103,7 @@ def node_scripts(root: Path) -> list[Script]:
     return [
         Script(name, manager, (manager, "run", name), _one_line(command))
         for name, command in scripts.items()
-        if isinstance(name, str) and name and isinstance(command, str)
+        if _runnable(name) and isinstance(command, str)
     ]
 
 
@@ -110,7 +116,7 @@ def composer_scripts(root: Path) -> list[Script]:
     described = described if isinstance(described, dict) else {}
     out: list[Script] = []
     for name, command in scripts.items():
-        if not isinstance(name, str) or not name or name in COMPOSER_EVENTS:
+        if not _runnable(name) or name in COMPOSER_EVENTS:
             continue
         about = described.get(name)
         detail = about if isinstance(about, str) and about else _one_line(command)

@@ -78,6 +78,7 @@ def _open(frame, root: Path, rel: str):
     assert pump(lambda: frame.active_view() is not None and frame.active_view().buffer.path == p)
     view = frame.active_view()
     assert view.lsp_doc is None  # no language server: the built-in lookup answers
+    view.overrides["editor.ctrl_click"] = "definition"  # opt-in: the default adds a caret
     return view
 
 
@@ -167,17 +168,20 @@ def test_ctrl_alt_click_adds_a_caret(u3k, project: Path) -> None:
     assert u3k.active_view() is view
 
 
-def test_add_caret_mode_leaves_the_click_to_scintilla(
+def test_by_default_ctrl_click_adds_a_caret(
     u3k, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The default (``"add_caret"``): the click is Scintilla's, nothing is underlined."""
     view = _open(u3k, project, CTRL)
     calls: list[object] = []
     monkeypatch.setattr(view, "on_goto_definition", calls.append)
-    monkeypatch.setitem(view.overrides, "editor.ctrl_click", "add_caret")
+    del view.overrides["editor.ctrl_click"]
+    view.GotoPos(0)
     _click(view, _offset(view, "toggleMenu()", 3))
     pump(lambda: False, timeout=0.1)
     assert calls == []
     assert u3k.active_view() is view
+    assert view.GetSelections() == 2
 
 
 def _underlined(view) -> list[int]:

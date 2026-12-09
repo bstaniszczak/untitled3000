@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -574,3 +575,53 @@ def test_every_position_of_every_file_is_safe(project: Path) -> None:
                 styles.definitions(index, path, text, offset, "scss")
             elif ext == "js":
                 scripts.definitions(index, path, text, offset, "javascript")
+
+
+# -- hardening -----------------------------------------------------------------------------------
+def test_composer_paths_outside_the_project_are_not_read(tmp_path: Path) -> None:
+    """``composer.json`` and the autoload files belong to the project: an absolute folder
+    or ``..`` in them must not make a click read files elsewhere."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Secret.php").write_text("<?php\nnamespace Out;\nclass Secret {}\n", "utf-8")
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "vendor/composer").mkdir(parents=True)
+    (root / "composer.json").write_text(
+        json.dumps({"autoload": {"psr-4": {"Out\\": "../outside/", "Abs\\": str(outside)}}}),
+        "utf-8",
+    )
+    (root / "vendor/composer/autoload_psr4.php").write_text(
+        "<?php\n$vendorDir = dirname(__DIR__);\n$baseDir = dirname($vendorDir);\n"
+        "return array(\n    'Up\\\\' => array($baseDir . '/../outside'),\n);\n",
+        "utf-8",
+    )
+    (root / "vendor/composer/autoload_classmap.php").write_text(
+        "<?php\n$vendorDir = dirname(__DIR__);\n$baseDir = dirname($vendorDir);\n"
+        "return array(\n    'Map\\\\Secret' => $baseDir . '/../outside/Secret.php',\n);\n",
+        "utf-8",
+    )
+    forget()
+    from untitled3000.core.definitions import php
+    from untitled3000.core.definitions.common import index_for
+
+    index = index_for(str(root))
+    for name in ("Out\\Secret", "Abs\\Secret", "Up\\Secret", "Map\\Secret"):
+        assert php.class_file(index, name) is None, name
+
+
+def test_var_docblock_type_and_a_long_run_of_blanks(project: Path) -> None:
+    import time
+
+    path = project / "src/v.php"
+    path.write_text(
+        "<?php\nnamespace App;\n\nuse App\\Entity\\Post;\n\nclass V\n{\n"
+        "    /**\n     * @var Post\n     */\n    private $post;\n\n"
+        "    /** @var " + " \t" * 200_000 + "x */\n"
+        "    public function run()\n    {\n        $this->post->getTitle();\n    }\n}\n",
+        encoding="utf-8",
+    )
+    started = time.monotonic()
+    found = first(project, defs(project, "src/v.php", "getTitle", at=2))
+    assert found == ("src/Entity/Post.php", "public function getTitle(): ?string")
+    assert time.monotonic() - started < 5.0
