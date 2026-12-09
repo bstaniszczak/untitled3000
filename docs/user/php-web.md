@@ -129,6 +129,42 @@ and attributes and the CSS / JavaScript inside a page. The `json` server is off 
 (the editor checks its own settings files); turned on, it checks `composer.json`,
 `package.json`, `tsconfig.json` … against their schemas, which it downloads.
 
+## Go to definition (Ctrl+click)
+
+**Ctrl+click** a name (or put the caret on it and press **F12**) to open its definition;
+holding Ctrl underlines what is under the mouse. The language server answers first; when it
+finds nothing — or is not installed, or still indexing — the editor reads the project's
+files itself (`lsp.builtin_definitions`), so this works on a fresh machine too:
+
+| In | Ctrl+click on | Opens |
+|---|---|---|
+| PHP | a class name (`use` line, `new Foo`, a type, `Foo::class`, an attribute) | the class — found through Composer's autoload (`composer.json` PSR-4, `vendor/composer/autoload_psr4.php`, the class map), also in `vendor/` |
+| PHP | `$this->method()`, `$this->property`, `self::CONST`, `parent::x()`, `Foo::create()` | the member, in the class, its parents or its traits |
+| PHP | `$repo->find()` | the method of `$repo`'s class when its type is known (a parameter's type, `= new Foo`, `/** @var Foo $repo */`, a typed property, a return type in a chain); otherwise every method of that name in the project, as a list |
+| PHP | a variable `$post` | where it first appears in its function (the parameter or the first assignment) |
+| PHP | `'blog_show'` in `redirectToRoute()`, `generateUrl()`, `->generate()` | the route: `#[Route(name: …)]` (with the class's name prefix), `@Route`, `config/routes*.yaml` (also inside `when@dev`), XML / PHP route files |
+| PHP | `'blog/show.html.twig'` in `render()` | the template |
+| Twig | a function `{{ area(…) }}`, a filter `{{ x\|price }}`, a test `is even` | the method registered for it in the Twig extension (`new TwigFunction('area', [$this, 'calculateArea'])`, `[Runtime::class, 'm']`, `$this->m(...)`, `#[AsTwigFunction]`); the project first, then Twig, the Symfony bridges and bundles in `vendor/` |
+| Twig | `path('route')`, `url('route')` | the route |
+| Twig | `{% extends / include / embed / import / from / use %}`, `include()`, `source()` | the template (`templates/`, `@Bundle/…`, the paths of `config/packages/twig.yaml`) |
+| Twig | `ui.badge()` after `{% import 'macros.html.twig' as ui %}`, `_self.x()` | the macro |
+| Twig | the name in `{% block body %}` | the same block in the parent template |
+| Twig | `asset('images/logo.png')`, `stimulus_controller('hello')` | the file in `public/` or `assets/`; `assets/controllers/hello_controller.js` |
+| Twig, HTML, PHP markup | a class in `class="btn btn-primary"`, an `id="main"` | the CSS / SCSS / Less rule — the page's `<style>` first, then the project's stylesheets (not `node_modules`, `public/build` or minified files); SCSS nesting counts: `.btn { &-primary {} }` defines `.btn-primary` |
+| Twig, HTML | a function in `onclick="toggleMenu()"` or in a `<script>` | the JavaScript function (`function x`, `const x = () =>`, methods) |
+| Twig, HTML | `data-controller="hello"`, `data-action="click->hello#greet"`, `data-hello-target="output"` | the Stimulus controller, its `greet()` method, its `static targets` |
+| SCSS / Sass / Less | `$primary`, `vars.$primary`, `@include button`, `double(…)`, `%placeholder`, `var(--space)`, Less `@color` | the definition: in the file, then in what it `@use`s / `@forward`s / `@import`s (partials `_x.scss`, `index` files, `~package` in `node_modules`), then in the whole project (`-` and `_` in Sass names are the same) |
+| SCSS, CSS | the file in `@use '…'`, `@import '…'`, `url(…)` | the file |
+| JavaScript / TypeScript | `import … from './x'`, `require('./x')` | the file (extensions and `index` tried) |
+| JavaScript / TypeScript | a function or class name | its declaration: the file first, then the project's scripts |
+
+Several definitions (a class defined twice, a method on an unknown receiver) → a list with
+a preview. A plugin's definition provider (e.g. one that reads routes live from
+`bin/console`) is asked together with the language server; the targets are merged.
+
+`"editor.ctrl_click": "add_caret"` makes Ctrl+click add a caret instead (F12 still jumps);
+with the default, **Ctrl+Alt+click** adds a caret.
+
 ## Debugging
 
 Breakpoints, stepping, the Variables / Watch / Call Stack panes and the Debug Console work

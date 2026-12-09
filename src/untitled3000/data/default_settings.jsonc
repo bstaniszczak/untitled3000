@@ -44,6 +44,7 @@
     "trim_trailing_whitespace_on_save": false, // remove spaces/tabs at line ends when saving
     "ensure_newline_at_eof_on_save": false, // add a final line break when saving if missing
     "multi_paste": "each", // with several carets: "each" pastes one clipboard line per caret when the counts match, "once" pastes everything at every caret
+    "ctrl_click": "definition", // what Ctrl+click on code does: "definition" = go to the definition of the clicked name (like F12; holding Ctrl underlines it), Ctrl+Alt+click adds a caret; "add_caret" = add a caret (Scintilla's default), F12 still goes to the definition
   },
 
   "files": {
@@ -135,6 +136,7 @@
     "request_timeout_s": 10, // stop waiting for a language server's answer after this many seconds
     "auto_complete": true, // completions pop up while you type an identifier or after a trigger character such as "."; false = not while you type an identifier (a trigger character such as "." still opens it; Ctrl+Space always)
     "hover_delay_ms": 500, // show type / documentation when the mouse rests over code this long (0 = never; Ctrl+K Ctrl+I shows it at the caret)
+    "builtin_definitions": true, // go to definition (F12, Ctrl+click) also without a language server, or when it finds nothing: PHP classes / members / variables (Composer autoload), Twig functions and filters → their extension, path() / redirectToRoute() → the route, templates, CSS classes and ids → the stylesheet, SCSS variables / mixins, JavaScript functions, Stimulus controllers (the project's files are read; docs/user/php-web.md)
     // --- language servers ---
     "servers": { // the language servers by name (add your own: "name": {"command": [...], "languages": [...]}); merged with the built-in servers field by field
       "basedpyright": {

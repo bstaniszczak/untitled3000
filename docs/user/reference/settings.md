@@ -41,6 +41,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `editor.trim_trailing_whitespace_on_save` | `false` | *editing.* remove spaces/tabs at line ends when saving |
 | `editor.ensure_newline_at_eof_on_save` | `false` | *editing.* add a final line break when saving if missing |
 | `editor.multi_paste` | `"each"` | *editing.* with several carets: "each" pastes one clipboard line per caret when the counts match, "once" pastes everything at every caret |
+| `editor.ctrl_click` | `"definition"` | *editing.* what Ctrl+click on code does: "definition" = go to the definition of the clicked name (like F12; holding Ctrl underlines it), Ctrl+Alt+click adds a caret; "add_caret" = add a caret (Scintilla's default), F12 still goes to the definition |
 
 ## `files`
 
@@ -137,6 +138,7 @@ Defaults from `src/untitled3000/data/default_settings.jsonc`. Put overrides in y
 | `lsp.request_timeout_s` | `10` | *general.* stop waiting for a language server's answer after this many seconds |
 | `lsp.auto_complete` | `true` | *general.* completions pop up while you type an identifier or after a trigger character such as "."; false = not while you type an identifier (a trigger character such as "." still opens it; Ctrl+Space always) |
 | `lsp.hover_delay_ms` | `500` | *general.* show type / documentation when the mouse rests over code this long (0 = never; Ctrl+K Ctrl+I shows it at the caret) |
+| `lsp.builtin_definitions` | `true` | *general.* go to definition (F12, Ctrl+click) also without a language server, or when it finds nothing: PHP classes / members / variables (Composer autoload), Twig functions and filters → their extension, path() / redirectToRoute() → the route, templates, CSS classes and ids → the stylesheet, SCSS variables / mixins, JavaScript functions, Stimulus controllers (the project's files are read; docs/user/php-web.md) |
 | `lsp.servers.basedpyright.command` | `["basedpyright-langserver", "--stdio"]` | *language servers.* server command line; the program is looked up in the project's .venv / venv, then on PATH, then among the tools bundled with the installed editor, then next to the editor. Note: lsp.servers merges with the built-in servers field by field, so set only what you change (e.g. lsp.servers.basedpyright.command); turn a built-in server off with "enabled": false |
 | `lsp.servers.basedpyright.languages` | `["python"]` | *language servers.* syntaxes (language ids) this server is started for; it starts with the first such file |
 | `lsp.servers.basedpyright.enabled` | `true` | *language servers.* false = never start this server |
