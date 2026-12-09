@@ -4,6 +4,8 @@ adapters' launch arguments, the built-in configurations."""
 from __future__ import annotations
 
 import base64
+import os
+import shutil
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -98,8 +100,12 @@ def test_file_uris() -> None:
 
 def test_path_mappings() -> None:
     m = dbgp.PathMap.from_launch({"/var/www/html": "/home/me/app", "/var/www/html/vendor": "/v"})
-    assert m.to_local("/var/www/html/src/A.php") == "/home/me/app/src/A.php"
-    assert m.to_local("/var/www/html/vendor/x.php") == "/v/x.php"  # the longest root wins
+
+    def local(path: str) -> str:  # a mapped path is a path of this machine: its separators
+        return path.replace("/", os.sep)
+
+    assert m.to_local("/var/www/html/src/A.php") == local("/home/me/app/src/A.php")
+    assert m.to_local("/var/www/html/vendor/x.php") == local("/v/x.php")  # the longest root wins
     assert m.to_local("/var/www/htmlx/a.php") == "/var/www/htmlx/a.php"
     assert m.to_remote("/home/me/app/src/A.php") == "/var/www/html/src/A.php"
     assert m.to_remote("/elsewhere/a.php") == "/elsewhere/a.php"
@@ -166,11 +172,15 @@ def test_node_logpoints_never_stop() -> None:
 
 # == adapters ==================================================================================
 def _tool(folder: Path, name: str) -> str:
+    """An executable ``name`` in ``folder``: its path as ``shutil.which`` reports it (on
+    Windows the extension comes from ``PATHEXT``: ``php.EXE`` for a file ``php.exe``)."""
     folder.mkdir(parents=True, exist_ok=True)
     exe = folder / (name + (".exe" if sys.platform == "win32" else ""))
     exe.write_text("")
     exe.chmod(0o755)
-    return str(exe)
+    found = shutil.which(name, path=str(folder))
+    assert found is not None and os.path.normcase(found) == os.path.normcase(str(exe))
+    return found
 
 
 def test_registry_and_settings() -> None:
@@ -207,7 +217,7 @@ def test_php_launch_arguments(tmp_path: Path) -> None:
 
     other = _tool(tmp_path / "php84", "php")
     by_setting = web.PhpAdapter().prepare(cfg, DebugSettings(php_path=other), project)
-    assert by_setting.arguments["runtimeExecutable"] == other
+    assert os.path.normcase(by_setting.arguments["runtimeExecutable"]) == os.path.normcase(other)
     with pytest.raises(LaunchError, match="php not found: install PHP"):
         web.PhpAdapter().prepare(cfg, DebugSettings(), ProjectContext(tmp_path, search_path=""))
     with pytest.raises(LaunchError, match=r"debug\.php_path"):
