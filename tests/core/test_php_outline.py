@@ -184,3 +184,12 @@ def test_speed_5000_lines() -> None:
     elapsed = time.perf_counter() - t0
     assert len(cls.children) == 720
     assert elapsed < 0.5, elapsed
+
+
+def test_function_without_a_name_yet_does_not_break_the_outline() -> None:
+    """Typing ``public function`` (nothing after it yet) used to raise: the pane went empty."""
+    text = "<?php\nclass A {\n    public function ok(): void {}\n    public function"
+    for tail in ("", " ", " (", " {", " &", " (int $x) {}\n}\n"):
+        (cls,) = php_outline(text + tail)
+        assert [c.name for c in cls.children] == ["ok"], tail
+    assert php_outline("<?php\nfunction") == []

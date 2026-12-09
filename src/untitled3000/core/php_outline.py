@@ -365,7 +365,7 @@ class _Parser:
         kind = _CLASS_KINDS[kw.text.lower()]
         self.p += 1
         name = self.peek()
-        assert name is not None
+        assert name is not None  # _class_ahead saw it
         self.p += 1
         node = _Node(
             name.text.decode("utf-8", "replace"), kind, start, name.end, name.start, name.end
@@ -537,7 +537,13 @@ class _Parser:
         if self.is_op(self.peek(), b"&"):
             self.p += 1
         name = self.peek()
-        assert name is not None
+        if name is None or name.kind != _ID:
+            # ``function`` with no name yet (being typed, or a closure in a class body):
+            # nothing to list; the name is empty, so the outline leaves it out
+            for opener in (b"(", b"{"):  # … and its parameters / body are not members
+                if self.is_op(self.peek(), opener):
+                    self.skip_group()
+            return _Node("", SymbolKind.FUNCTION, start, start, start, start), []
         self.p += 1
         text = name.text.decode("utf-8", "replace")
         kind = SymbolKind.METHOD if in_class else SymbolKind.FUNCTION
