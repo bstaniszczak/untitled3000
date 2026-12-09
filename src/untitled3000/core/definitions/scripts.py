@@ -12,10 +12,17 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 
-from untitled3000.core.definitions.common import Location, ProjectIndex, location, token_at
+from untitled3000.core.definitions.common import (
+    Location,
+    ProjectIndex,
+    location,
+    same_path,
+    token_at,
+)
 
 SCRIPT_EXTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue")
 _NOT_METHODS = frozenset(
@@ -41,7 +48,7 @@ def _patterns(name: str) -> list[re.Pattern[str]]:
     return [
         re.compile(r"\bfunction\s*\*?\s*(" + n + r")\s*[(<]"),
         re.compile(
-            r"\b(?:const|let|var)\s+(" + n + r")\s*(?::[^=]+)?=\s*(?:async\s+)?"
+            r"\b(?:const|let|var)\s+(" + n + r")\s*(?::[^=\n]+)?=\s*(?:async\s+)?"
             r"(?:function\b|\([^)]*\)\s*(?::\s*[^=]+)?=>|[\w$]+\s*=>)"
         ),
         re.compile(
@@ -83,7 +90,7 @@ def function_definitions(index: ProjectIndex, path: str, text: str, name: str) -
         return own
     out: list[Location] = []
     for f in _scripts(index):
-        if f == path:
+        if same_path(f, path):
             continue
         t = index.read(f)
         if t is None or name not in t:
@@ -110,14 +117,11 @@ def resolve_module(index: ProjectIndex, base_file: str, spec: str) -> str | None
                 return cand
         pkg = os.path.join(p, "package.json")
         if os.path.isfile(pkg):
-            import json
-
             try:
-                main = json.loads(index.read(pkg) or "{}").get("module") or json.loads(
-                    index.read(pkg) or "{}"
-                ).get("main")
+                data = json.loads(index.read(pkg) or "{}")
             except ValueError:
-                main = None
+                data = {}
+            main = (data.get("module") or data.get("main")) if isinstance(data, dict) else None
             if isinstance(main, str) and os.path.isfile(os.path.join(p, main)):
                 return os.path.normpath(os.path.join(p, main))
     return None
@@ -141,9 +145,23 @@ def definitions(
     name = text[a:b]
     if re.match(r"\d", name) or name in _NOT_METHODS:
         return []
-    before = text[:a].rstrip()
-    if before.endswith("this."):
-        before = before[:-5]
+    own = _matches(path, text, name)
+    if own:
+        return own
+    # imported by name: look in that module before the rest of the project
+    imp = re.search(
+        r"\bimport\s+(?:[\w$]+\s*,\s*)?\{[^}]*?\b(?:([\w$]+)\s+as\s+)?"
+        + re.escape(name)
+        + r"\b[^}]*\}\s*from\s*(['\"])([^'\"\n]+)\2",
+        text,
+    )
+    if imp is not None:
+        module = resolve_module(index, path, imp.group(3))
+        mtext = index.read(module) if module else None
+        if module and mtext is not None:
+            hit = _matches(module, mtext, imp.group(1) or name)
+            if hit:
+                return hit
     found = function_definitions(index, path, text, name)
     if found:
         return found

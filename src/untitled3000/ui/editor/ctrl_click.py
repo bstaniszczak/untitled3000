@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
 LINK_INDICATOR = 15  # container indicators: 9 find, 10-14 diagnostics, 16-23 plugins
 _NAME_CHARS = re.compile(r"[\w$\-]")
+MAX_LINE_BYTES = 20_000
+_CURSOR_HAND = 8  # Scintilla's Window::Cursor::hand (what a hotspot shows); no STC_ constant
 
 
 def ctrl_click_mode(view: EditorView) -> str:
@@ -61,7 +63,7 @@ class CtrlClick:
         return ctrl_click_mode(self.view) == "definition"
 
     def _on_left_down(self, evt: wx.MouseEvent) -> None:
-        if not self._active() or not evt.CmdDown() or evt.ShiftDown():
+        if not evt.CmdDown() or evt.ShiftDown() or not self._active():
             evt.Skip()
             return
         view = self.view
@@ -82,12 +84,10 @@ class CtrlClick:
 
     # -- the underline while Ctrl is held ---------------------------------------------------
     def _on_motion(self, evt: wx.MouseEvent) -> None:
-        if self._active() and _plain_ctrl(evt) and not evt.LeftIsDown():
-            # not passed on: Scintilla would put its own pointer back on every move
-            self._underline_at(evt.GetPosition())
-            return
         evt.Skip()
-        if self._shown is not None:
+        if _plain_ctrl(evt) and not evt.LeftIsDown() and self._active():
+            self._underline_at(evt.GetPosition())
+        elif self._shown is not None:
             self.clear()
 
     def _on_key(self, evt: wx.KeyEvent) -> None:
@@ -96,10 +96,11 @@ class CtrlClick:
             if self._shown is not None:
                 self.clear()
             return
-        if evt.GetEventType() == wx.wxEVT_KEY_DOWN and self._active() and _plain_ctrl(evt):
-            pt = self.view.ScreenToClient(wx.GetMousePosition())
-            if self.view.GetClientRect().Contains(pt):
-                self._underline_at(pt)
+        if evt.GetEventType() == wx.wxEVT_KEY_DOWN and _plain_ctrl(evt) and self._active():
+            if self._shown is None:  # (the key repeats while it is held)
+                pt = self.view.ScreenToClient(wx.GetMousePosition())
+                if self.view.GetClientRect().Contains(pt):
+                    self._underline_at(pt)
         else:
             self.clear()
 
@@ -121,7 +122,8 @@ class CtrlClick:
         a, b = word
         view.SetIndicatorCurrent(LINK_INDICATOR)
         view.IndicatorFillRange(a, b - a)
-        view.SetCursor(wx.Cursor(wx.CURSOR_HAND))
+        # Scintilla sets the pointer itself on every mouse move: tell it which one
+        view.SetSTCCursor(_CURSOR_HAND)
         self._shown = word
 
     def _word_at(self, pos: int) -> tuple[int, int] | None:
@@ -129,7 +131,9 @@ class CtrlClick:
         view = self.view
         line = view.LineFromPosition(pos)
         start = view.PositionFromLine(line)
-        text = view.GetLineText(line) if hasattr(view, "GetLineText") else view.GetLine(line)
+        if view.GetLineEndPosition(line) - start > MAX_LINE_BYTES:
+            return None  # a minified file: not worth a copy of the line on every move
+        text = view.GetLine(line)
         raw = text.encode("utf-8")
         col = pos - start
         if col < 0 or col > len(raw):
@@ -155,8 +159,7 @@ class CtrlClick:
             return
         view = self.view
         if view:
-            a, b = self._shown
             view.SetIndicatorCurrent(LINK_INDICATOR)
-            view.IndicatorClearRange(a, b - a)
-            view.SetCursor(wx.Cursor(wx.CURSOR_IBEAM))
+            view.IndicatorClearRange(0, view.GetLength())  # the text may have changed
+            view.SetSTCCursor(stc.STC_CURSORNORMAL)
         self._shown = None

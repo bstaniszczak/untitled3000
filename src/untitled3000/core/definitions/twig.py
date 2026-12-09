@@ -176,14 +176,19 @@ def _asset_definitions(index: ProjectIndex, name: str) -> list[Location]:
 
 
 # -- extensions -----------------------------------------------------------------------------------
-_KIND_CLASS = {"function": "TwigFunction", "filter": "TwigFilter", "test": "TwigTest"}
+# also the names of Twig 1 / 2 (``new \\Twig_SimpleFunction('x', …)``)
+_KIND_CLASS = {
+    "function": r"(?:TwigFunction|Twig_SimpleFunction|Twig_Function)",
+    "filter": r"(?:TwigFilter|Twig_SimpleFilter|Twig_Filter)",
+    "test": r"(?:TwigTest|Twig_SimpleTest|Twig_Test)",
+}
 _ATTR_CLASS = {"function": "AsTwigFunction", "filter": "AsTwigFilter", "test": "AsTwigTest"}
 
 
 def _vendor_twig(index: ProjectIndex) -> list[str]:
     def keep(p: str) -> bool:
-        if not p.endswith(".php"):
-            return False
+        if not p.endswith(".php") or "/DependencyInjection/" in p:
+            return False  # (a bundle's …Extension.php there loads its config: no Twig)
         base = p.rsplit("/", 1)[-1]
         return (
             base.endswith(("Extension.php", "Runtime.php"))

@@ -142,7 +142,7 @@ files itself (`lsp.builtin_definitions`), so this works on a fresh machine too:
 | PHP | `$this->method()`, `$this->property`, `self::CONST`, `parent::x()`, `Foo::create()` | the member, in the class, its parents or its traits |
 | PHP | `$repo->find()` | the method of `$repo`'s class when its type is known (a parameter's type, `= new Foo`, `/** @var Foo $repo */`, a typed property, a return type in a chain); otherwise every method of that name in the project, as a list |
 | PHP | a variable `$post` | where it first appears in its function (the parameter or the first assignment) |
-| PHP | `'blog_show'` in `redirectToRoute()`, `generateUrl()`, `->generate()` | the route: `#[Route(name: …)]` (with the class's name prefix), `@Route`, `config/routes*.yaml` (also inside `when@dev`), XML / PHP route files |
+| PHP | `'blog_show'` in `redirectToRoute()`, `generateUrl()`, `->generate()` | the route: `#[Route(name: …)]` (with the class's name prefix; a route without a name by the name Symfony gives it, `app_blog_show`), `@Route`, `config/routes*.yaml` (also inside `when@dev`), XML / PHP route files |
 | PHP | `'blog/show.html.twig'` in `render()` | the template |
 | Twig | a function `{{ area(…) }}`, a filter `{{ x\|price }}`, a test `is even` | the method registered for it in the Twig extension (`new TwigFunction('area', [$this, 'calculateArea'])`, `[Runtime::class, 'm']`, `$this->m(...)`, `#[AsTwigFunction]`); the project first, then Twig, the Symfony bridges and bundles in `vendor/` |
 | Twig | `path('route')`, `url('route')` | the route |

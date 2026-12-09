@@ -19,7 +19,7 @@ import os
 import re
 from dataclasses import dataclass
 
-from untitled3000.core.definitions.common import Location, ProjectIndex, location
+from untitled3000.core.definitions.common import Location, ProjectIndex, args_end, location
 
 _ROUTE_CALL = re.compile(
     r"(?:\b(?:path|url|generateUrl|redirectToRoute|generate|is_route|absolute_url)|->\s*generate)"
@@ -47,29 +47,6 @@ _POSITIONAL = re.compile(r"""^\s*(['"])[^'"\n]*\1\s*,\s*(['"])([^'"\n]+)\2""")
 _PATH_ARG = re.compile(r"""^\s*(?:path\s*[:=]\s*)?(['"])([^'"\n]*)\1""")
 
 
-def _args_end(text: str, i: int) -> int:
-    """The offset of the ``)`` closing the call whose ``(`` is just before ``i``."""
-    depth = 1
-    quote = ""
-    while i < len(text):
-        ch = text[i]
-        if quote:
-            if ch == "\\":
-                i += 1
-            elif ch == quote:
-                quote = ""
-        elif ch in "'\"":
-            quote = ch
-        elif ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return len(text)
-
-
 def _attribute_name(text: str, a: int, b: int) -> tuple[str, int, int] | None:
     args = text[a:b]
     m = _NAME_ARG.search(args)
@@ -91,7 +68,7 @@ def php_routes(text: str) -> list[_Route]:
     out: list[_Route] = []
     for m in _ATTR.finditer(text):
         a = m.end()
-        b = _args_end(text, a)
+        b = args_end(text, a)
         named = _attribute_name(text, a, b)
         path = _PATH_ARG.match(text[a:b])
         detail = path.group(2) if path is not None else ""
@@ -99,9 +76,33 @@ def php_routes(text: str) -> list[_Route]:
             prefix = named[0] if named else ""
             continue
         if named is None:
+            # no name: Symfony derives one from the class and the method
+            default = _default_name(text, cls, b)
+            if default:
+                out.append(_Route(prefix + default, m.start(), m.end() - 1, detail))
             continue
         out.append(_Route(prefix + named[0], named[1], named[2], detail))
     return out
+
+
+_NS = re.compile(r"^\s*namespace\s+([\w\\]+)\s*[;{]", re.M)
+_METHOD = re.compile(r"\bfunction\s+(\w+)\s*\(")
+
+
+def _default_name(text: str, cls: re.Match[str] | None, after: int) -> str:
+    """The name Symfony gives a route without one (``AttributeRouteControllerLoader``):
+    ``App\\Controller\\BlogController::show`` → ``app_blog_show``."""
+    method = _METHOD.search(text, after)
+    if cls is None or method is None or method.group(1) == "__invoke":
+        return ""
+    ns = _NS.search(text)
+    short = cls.group(0).split()[-1]
+    fqcn = f"{ns.group(1)}\\{short}" if ns else short
+    name = (fqcn.replace("\\", "_") + "_" + method.group(1)).lower()
+    name = re.sub(r"(bundle|controller)_", "_", name)
+    if method.group(1).endswith(("Action", "_action")):
+        name = re.sub(r"action(_\d+)?$", r"\1", name)
+    return name.replace("__", "_")
 
 
 _YAML_KEY = re.compile(

@@ -20,12 +20,19 @@ Markup outside ``<?php … ?>`` is HTML (``markup.py``).
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from dataclasses import dataclass, field
 
 from untitled3000.core.definitions import markup, routes
-from untitled3000.core.definitions.common import Location, ProjectIndex, location, token_at
+from untitled3000.core.definitions.common import (
+    Location,
+    ProjectIndex,
+    args_end,
+    location,
+    token_at,
+)
 from untitled3000.core.php_outline import php_outline
 from untitled3000.core.symbols import Symbol, SymbolKind
 
@@ -319,9 +326,7 @@ def class_info(index: ProjectIndex, fqcn: str) -> ClassInfo | None:
     path, text, m = found
     ctx = file_context(path, text)
     short = m.group(1)
-    symbols = index.memo("php-outline", path, php_outline) if path not in index.overrides else None
-    if symbols is None:
-        symbols = php_outline(text)
+    symbols = index.memo("php-outline", path, php_outline) or []
     sym = next((s for s in symbols if s.name.lower() == short.lower()), None)
     return ClassInfo(fqcn, ctx, sym, m)
 
@@ -342,13 +347,31 @@ def _class_body(info: ClassInfo) -> tuple[int, int]:
     return (a if a >= 0 else 0), _offset_of_pos(text, info.symbol.range.end)
 
 
-def _offset_of_pos(text: str, pos: object) -> int:
-    line, col = pos  # type: ignore[misc]
-    lines = text.split("\n")
-    if line >= len(lines):
+@functools.lru_cache(maxsize=8)
+def _line_starts(text: str) -> tuple[int, ...]:
+    starts = [0]
+    find = text.find
+    i = find("\n")
+    while i >= 0:
+        starts.append(i + 1)
+        i = find("\n", i + 1)
+    return tuple(starts)
+
+
+def _offset_of_pos(text: str, pos: tuple[int, int]) -> int:
+    """The character offset of a ``Pos`` (0-based line, UTF-8 byte column)."""
+    line, col = pos
+    starts = _line_starts(text)
+    if line >= len(starts):
         return len(text)
-    start = sum(len(x) + 1 for x in lines[:line])
-    return start + len(lines[line].encode("utf-8")[:col].decode("utf-8", "ignore"))
+    start = starts[line]
+    end = starts[line + 1] - 1 if line + 1 < len(starts) else len(text)
+    line_text = text[start:end]
+    if col <= 0:
+        return start
+    if line_text.isascii():
+        return start + min(col, len(line_text))
+    return start + len(line_text.encode("utf-8")[:col].decode("utf-8", "ignore"))
 
 
 def parents(info: ClassInfo) -> list[str]:
@@ -473,7 +496,7 @@ def method_return_type(info: ClassInfo, sym: Symbol) -> str | None:
     i = text.find("(", start)
     if i < 0:
         return None
-    j = routes._args_end(text, i + 1)
+    j = args_end(text, i + 1)
     m = re.match(r"\s*:\s*([?\w\\|&()]+)", text[j + 1 : j + 200])
     if m is not None:
         t = _first_class_type(info.ctx, m.group(1))
@@ -566,9 +589,7 @@ def _matching_brace(text: str, i: int) -> int:
     return len(text)
 
 
-def _current_class(
-    index: ProjectIndex, ctx: FileContext, symbols: list[Symbol], offset: int
-) -> ClassInfo | None:
+def _current_class(ctx: FileContext, symbols: list[Symbol], offset: int) -> ClassInfo | None:
     text = ctx.text
     for s in symbols:
         if s.kind in (SymbolKind.CLASS, SymbolKind.INTERFACE, SymbolKind.ENUM, SymbolKind.STRUCT):
@@ -740,19 +761,19 @@ def _code_definitions(index: ProjectIndex, path: str, text: str, offset: int) ->
         return []
     ctx = file_context(path, text)
     symbols = php_outline(text)
-    current = _current_class(index, ctx, symbols, offset)
+    current = _current_class(ctx, symbols, offset)
     scope_range = _enclosing_function(symbols, text, offset)
     scope = text[scope_range[0] : scope_range[1]] if scope_range else text
 
-    before = text[:a].rstrip()
-    after = text[b:].lstrip()
+    before = text[max(0, a - 400) : a].rstrip()
+    after = text[b : b + 200].lstrip()
     is_call = after.startswith("(")
     member_arrow = before.endswith("->")
     member_static = before.endswith("::")
 
     if member_arrow or member_static:
         op_len = 3 if before.endswith("?->") else 2
-        chain = _chain_before(text, len(before) - op_len)
+        chain = _chain_before(text, len(text[:a].rstrip()) - op_len)
         name = word.lstrip("$")
         if member_static:
             kinds: tuple[str, ...]
@@ -794,14 +815,25 @@ def _code_definitions(index: ProjectIndex, path: str, text: str, offset: int) ->
     if low in _KEYWORDS or low in _SCALARS:
         return []
     prev_word = re.search(r"(\w+)\s*$", before)
-    if is_call and not (prev_word and prev_word.group(1).lower() in ("new", "function", "fn")):
+    prev = prev_word.group(1).lower() if prev_word else ""
+    if prev == "function" or (prev == "const" and not after.startswith(("\\", ";", ","))):
+        return []  # the name being declared
+    if after.startswith(":") and not after.startswith("::") and before.endswith(("(", ",")):
+        return []  # a named argument
+    if is_call and prev != "new":
         return _function_definitions(index, ctx, word)
-    # a ``use`` line or any other class name
-    line_text, _ = _line(text, offset)
-    if re.match(r"\s*use\s", line_text) and "(" not in line_text:
-        fqcn = word.strip("\\")
-        if fqcn.lower().startswith(("function ", "const ")):
-            return []
+    # an import (``use`` at the start of a line) or any other class name
+    line_text, bol = _line(text, offset)
+    imp = re.match(r"use\s+(function\s+|const\s+)?", line_text)
+    if imp is not None and "(" not in line_text:
+        group = re.match(r"use\s+(?:function\s+|const\s+)?([\w\\]+\\)\{", _statement(text, bol))
+        alias = ctx.uses.get(low) if re.search(r"\bas$", before) else None
+        fqcn = alias or ((group.group(1) if group else "") + word).strip("\\")
+        kind = (imp.group(1) or "").strip()
+        if kind == "function":
+            return _function_definitions(index, ctx, fqcn)
+        if kind == "const":
+            return _constant_definitions(index, fqcn.rsplit("\\", 1)[-1])
     else:
         fqcn = ctx.resolve(word)
     info = class_info(index, fqcn)
@@ -812,6 +844,16 @@ def _code_definitions(index: ProjectIndex, path: str, text: str, offset: int) ->
     if word.isupper() or "_" in word:
         return _constant_definitions(index, word)
     return []
+
+
+def _statement(text: str, bol: int) -> str:
+    """The ``use`` statement around the line starting at ``bol`` (a group import spans
+    lines: ``use App\\{`` … ``};``), joined on one line."""
+    start = text.rfind(";", 0, bol) + 1
+    head = text.rfind("\nuse ", 0, bol + 1)
+    start = max(start, head + 1 if head >= 0 else 0)
+    end = text.find(";", bol)
+    return " ".join(text[start : end if end >= 0 else len(text)].split())
 
 
 def _variable_definition(

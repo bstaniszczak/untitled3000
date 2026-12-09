@@ -6,21 +6,25 @@
   file texts (kept while their mtime and size hold; an open tab's unsaved text wins) and
   the PHP / Twig files of ``vendor/`` that are worth reading (kept until ``composer.lock``
   changes).
-* small text helpers: :func:`location`, :func:`token_at`, :func:`line_of`,
-  :func:`strip_comments`.
+* small text helpers: :func:`location`, :func:`token_at`, :func:`args_end`,
+  :func:`same_path`.
 
 Everything here is pure Python on plain strings and paths: no wx, safe in a worker thread.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import stat
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
+
+from untitled3000.core.paths import path_key
 
 #: folders never walked for project files (``vendor`` has its own, narrower scan)
 PRUNE_DIRS = frozenset(
@@ -44,6 +48,13 @@ PRUNE_REL = frozenset({"public/build", "public/bundles", "public/assets"})
 MAX_FILES = 60_000  # a walk stops here (a huge tree must not hang the click)
 LISTING_TTL_S = 5.0
 MAX_FILE_BYTES = 3_000_000  # larger files (bundles, dumps) are not read
+MAX_CACHED_CHARS = 48_000_000  # file texts kept per project; the least recently read go first
+MAX_MEMO = 20_000  # parsed files kept per project
+MAX_ROOTS = 8  # projects whose files are kept
+#: folders of ``vendor/`` packages that never hold code worth reading
+VENDOR_PRUNE = frozenset(
+    {".git", "node_modules", "tests", "Tests", "test", "docs", "doc", "translations", "public"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,15 +82,6 @@ def location(path: str, text: str, start: int, end: int | None = None, title: st
     return Location(path, line, col, end_col, title)
 
 
-def line_of(text: str, offset: int) -> tuple[str, int]:
-    """``(the line around offset, the line's start offset)`` (no line break)."""
-    bol = text.rfind("\n", 0, offset) + 1
-    eol = text.find("\n", offset)
-    if eol < 0:
-        eol = len(text)
-    return text[bol:eol].rstrip("\r"), bol
-
-
 def token_at(text: str, offset: int, chars: str = r"\w") -> tuple[int, int] | None:
     """The run of ``chars`` (a regex character-class body) around ``offset``: the caret
     may sit right after it. None when there is none."""
@@ -102,21 +104,42 @@ def token_at(text: str, offset: int, chars: str = r"\w") -> tuple[int, int] | No
     return a, b
 
 
-_BLOCK_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
-
-
 def blank(m: re.Match[str]) -> str:
     """The match with every character but line breaks turned into a space (keeps offsets
     and line numbers)."""
     return re.sub(r"[^\n]", " ", m.group(0))
 
 
-def strip_comments(text: str, *, line_comments: bool = True) -> str:
-    """``/* … */`` (and ``// …`` unless inside a string or a ``url(…)``) blanked out."""
-    out = _BLOCK_COMMENT.sub(blank, text)
-    if line_comments:
-        out = re.sub(r"(?<![:\w/\"'])//[^\n]*", blank, out)
-    return out
+def args_end(text: str, i: int) -> int:
+    """The offset of the bracket closing the call / list whose opening bracket is just
+    before ``i`` (strings skipped); ``len(text)`` when it is never closed."""
+    depth = 1
+    quote = ""
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return n
+
+
+def same_path(a: str, b: str) -> bool:
+    """The same file? (Windows: whatever the case and the separators)"""
+    if not a or not b:
+        return False
+    return a == b or path_key(a) == path_key(b)
 
 
 def name_pattern(name: str, *, sass: bool = False) -> str:
@@ -128,23 +151,37 @@ def name_pattern(name: str, *, sass: bool = False) -> str:
 
 # -- the project's files ------------------------------------------------------------------------
 @dataclass
-class _Cached:
-    stamp: tuple[int, int]
-    text: str
+class _Store:
+    """What is kept of one project root between lookups (shared by every request; guarded
+    by ``lock``)."""
+
+    files: list[str] = field(default_factory=list)
+    listed_at: float = -1.0
+    texts: OrderedDict[str, tuple[tuple[int, int], str]] = field(default_factory=OrderedDict)
+    text_chars: int = 0
+    vendor: dict[str, tuple[float, list[str]]] = field(default_factory=dict)
+    memo: dict[tuple[str, str], tuple[tuple[int, int], object]] = field(default_factory=dict)
+    lock: threading.RLock = field(default_factory=threading.RLock)
 
 
-@dataclass
 class ProjectIndex:
-    """Files of one project root (``None``: no project, only the open file is searched)."""
+    """Files of one project root (``None``: no project, only the open file is searched).
 
-    root: str | None
-    overrides: dict[str, str] = field(default_factory=dict)  # path -> unsaved text
-    _files: list[str] = field(default_factory=list)
-    _listed_at: float = -1.0
-    _texts: dict[str, _Cached] = field(default_factory=dict)
-    _vendor: dict[str, tuple[float, list[str]]] = field(default_factory=dict)
-    _memo: dict[tuple[str, str], tuple[tuple[int, int], object]] = field(default_factory=dict)
-    _lock: threading.RLock = field(default_factory=threading.RLock)
+    One per lookup: ``overrides`` (path → unsaved text of an open tab) belong to the
+    request, the listing and the file texts to the root's shared store."""
+
+    def __init__(
+        self,
+        root: str | None,
+        overrides: dict[str, str] | None = None,
+        store: _Store | None = None,
+    ) -> None:
+        self.root = os.path.normpath(root) if root is not None else None
+        self._overrides = {path_key(p): t for p, t in (overrides or {}).items()}
+        self._store = store if store is not None else _Store()
+
+    def is_override(self, path: str) -> bool:
+        return path_key(path) in self._overrides
 
     # -- listing ----------------------------------------------------------------------------
     def files(self, exts: Iterable[str]) -> list[str]:
@@ -153,94 +190,110 @@ class ProjectIndex:
         if self.root is None:
             return []
         wanted = tuple(e.lower() for e in exts)
-        with self._lock:
-            if self._listed_at < 0 or time.monotonic() - self._listed_at > LISTING_TTL_S:
-                self._files = _walk(self.root)
-                self._listed_at = time.monotonic()
-            files = self._files
+        st = self._store
+        with st.lock:
+            fresh = st.listed_at >= 0 and time.monotonic() - st.listed_at <= LISTING_TTL_S
+            files = st.files if fresh else None
+        if files is None:
+            files = _walk(self.root)  # outside the lock: slow on a big tree
+            with st.lock:
+                st.files, st.listed_at = files, time.monotonic()
         return [f for f in files if f.lower().endswith(wanted)]
 
-    def under(self, *rel: str) -> Path | None:
-        return Path(self.root, *rel) if self.root is not None else None
-
     def vendor_files(self, key: str, keep: Callable[[str], bool]) -> list[str]:
-        """Files below ``vendor/`` (two levels of packages, then everything) for which
-        ``keep(path with / separators)`` holds; kept until ``composer.lock`` changes."""
+        """Files below ``vendor/`` for which ``keep(path with / separators)`` holds; kept
+        until ``composer.lock`` (or ``vendor/composer/installed.json``) changes."""
         if self.root is None:
             return []
         vendor = os.path.join(self.root, "vendor")
-        lock = os.path.join(self.root, "composer.lock")
-        try:
-            stamp = os.stat(lock).st_mtime
-        except OSError:
-            stamp = 0.0
-        with self._lock:
-            hit = self._vendor.get(key)
+        stamp = 0.0
+        for marker in (
+            os.path.join(self.root, "composer.lock"),
+            os.path.join(vendor, "composer", "installed.json"),
+        ):
+            with contextlib.suppress(OSError):
+                stamp = max(stamp, os.stat(marker).st_mtime)
+        st = self._store
+        with st.lock:
+            hit = st.vendor.get(key)
             if hit is not None and hit[0] == stamp:
                 return hit[1]
         found: list[str] = []
         if os.path.isdir(vendor):
             for dirpath, dirnames, filenames in os.walk(vendor):
-                dirnames[:] = [
-                    d for d in dirnames if d not in (".git", "node_modules", "tests", "Tests")
-                ]
+                dirnames[:] = [d for d in dirnames if d not in VENDOR_PRUNE]
                 for name in filenames:
                     p = os.path.join(dirpath, name)
                     if keep(p.replace("\\", "/")):
                         found.append(p)
+                if len(found) >= MAX_FILES:
+                    break
         found.sort()
-        with self._lock:
-            self._vendor[key] = (stamp, found)
+        with st.lock:
+            st.vendor[key] = (stamp, found)
         return found
 
     # -- reading ----------------------------------------------------------------------------
     def read(self, path: str | os.PathLike[str]) -> str | None:
         """A file's text (an open tab's unsaved text first); None when unreadable."""
         p = os.fspath(path)
-        if p in self.overrides:
-            return self.overrides[p]
+        override = self._overrides.get(path_key(p))
+        if override is not None:
+            return override
         try:
-            st = os.stat(p)
+            fst = os.stat(p)
         except OSError:
             return None
-        if st.st_size > MAX_FILE_BYTES or not os.path.isfile(p):
+        if fst.st_size > MAX_FILE_BYTES or not stat.S_ISREG(fst.st_mode):
             return None
-        stamp = (st.st_mtime_ns, st.st_size)
-        with self._lock:
-            hit = self._texts.get(p)
-            if hit is not None and hit.stamp == stamp:
-                return hit.text
+        stamp = (fst.st_mtime_ns, fst.st_size)
+        st = self._store
+        with st.lock:
+            hit = st.texts.get(p)
+            if hit is not None and hit[0] == stamp:
+                st.texts.move_to_end(p)
+                return hit[1]
         try:
             with open(p, "rb") as f:
-                data = f.read()
+                data = f.read(MAX_FILE_BYTES + 1)
         except OSError:
             return None
         text = data.decode("utf-8", "replace").replace("\r\n", "\n")
-        with self._lock:
-            self._texts[p] = _Cached(stamp, text)
+        with st.lock:
+            old = st.texts.pop(p, None)
+            if old is not None:
+                st.text_chars -= len(old[1])
+            st.texts[p] = (stamp, text)
+            st.text_chars += len(text)
+            while st.text_chars > MAX_CACHED_CHARS and len(st.texts) > 1:
+                _, (_, dropped) = st.texts.popitem(last=False)
+                st.text_chars -= len(dropped)
         return text
 
     def memo[T](self, kind: str, path: str, build: Callable[[str], T]) -> T | None:
         """``build(text)`` of a file, kept while the file is unchanged (parsed routes,
-        selectors …)."""
+        selectors …); an unsaved tab's text is built each time."""
         text = self.read(path)
         if text is None:
             return None
-        if path in self.overrides:
+        if self.is_override(path):
             return build(text)
         try:
-            st = os.stat(path)
-            stamp = (st.st_mtime_ns, st.st_size)
+            fst = os.stat(path)
+            stamp = (fst.st_mtime_ns, fst.st_size)
         except OSError:
             return build(text)
         key = (kind, path)
-        with self._lock:
-            hit = self._memo.get(key)
+        st = self._store
+        with st.lock:
+            hit = st.memo.get(key)
             if hit is not None and hit[0] == stamp:
                 return hit[1]  # type: ignore[return-value]
         value = build(text)
-        with self._lock:
-            self._memo[key] = (stamp, value)
+        with st.lock:
+            if len(st.memo) >= MAX_MEMO:
+                st.memo.clear()
+            st.memo[key] = (stamp, value)
         return value
 
 
@@ -262,27 +315,29 @@ def _walk(root: str) -> list[str]:
     return sorted(out)
 
 
-_indexes: dict[str, ProjectIndex] = {}
-_indexes_lock = threading.Lock()
+_stores: dict[str, _Store] = {}
+_stores_lock = threading.Lock()
 
 
 def index_for(root: str | None, overrides: dict[str, str] | None = None) -> ProjectIndex:
-    """The shared :class:`ProjectIndex` of ``root`` with this request's unsaved texts."""
+    """A :class:`ProjectIndex` of ``root`` with this request's unsaved texts, on the
+    root's shared store."""
     if root is None:
-        return ProjectIndex(None, dict(overrides or {}))
-    key = os.path.normcase(os.path.normpath(root))
-    with _indexes_lock:
-        idx = _indexes.get(key)
-        if idx is None:
-            idx = _indexes[key] = ProjectIndex(os.path.normpath(root))
-    idx.overrides = dict(overrides or {})
-    return idx
+        return ProjectIndex(None, overrides)
+    key = path_key(root)
+    with _stores_lock:
+        store = _stores.get(key)
+        if store is None:
+            if len(_stores) >= MAX_ROOTS:
+                _stores.clear()
+            store = _stores[key] = _Store()
+    return ProjectIndex(root, overrides, store)
 
 
 def forget(root: str | None = None) -> None:
-    """Drop the cached index of ``root`` (all of them: None)."""
-    with _indexes_lock:
+    """Drop what is kept of ``root`` (of every root: None)."""
+    with _stores_lock:
         if root is None:
-            _indexes.clear()
+            _stores.clear()
         else:
-            _indexes.pop(os.path.normcase(os.path.normpath(root)), None)
+            _stores.pop(path_key(root), None)

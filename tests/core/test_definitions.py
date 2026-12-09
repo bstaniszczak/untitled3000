@@ -540,3 +540,109 @@ def test_class_name_inside_a_twig_string_in_an_attribute(project: Path) -> None:
         "assets/styles/app.scss",
         ".btn {",
     )
+
+
+# -- review: edge cases --------------------------------------------------------------------------
+def test_route_without_a_name_gets_symfonys_default_name(project: Path) -> None:
+    path = project / "src/Controller/Admin/UserController.php"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "<?php\nnamespace App\\Controller\\Admin;\n\nclass UserController\n{\n"
+        "    #[Route('/users')]\n    public function listAction() {}\n\n"
+        "    #[Route('/users/{id}')]\n    public function show() {}\n}\n",
+        encoding="utf-8",
+    )
+    tpl = project / "templates/r.html.twig"
+    tpl.write_text("{{ path('app_admin_user_show') }} {{ path('app_admin_user_list') }}\n", "utf-8")
+    assert first(project, defs(project, "templates/r.html.twig", "app_admin_user_show", at=3)) == (
+        "src/Controller/Admin/UserController.php",
+        "#[Route('/users/{id}')]",
+    )
+    assert first(project, defs(project, "templates/r.html.twig", "app_admin_user_list", at=3))[
+        1
+    ] == ("#[Route('/users')]")
+
+
+def test_php_imports_group_alias_and_declarations(project: Path) -> None:
+    path = project / "src/y.php"
+    path.write_text(
+        "<?php\nnamespace App;\n\nuse App\\Entity\\{Post, TimestampTrait};\n"
+        "use App\\Repository\\PostRepository as Repo;\n\n"
+        "function make(Repo $r) { return $r; }\n",
+        encoding="utf-8",
+    )
+    assert first(project, defs(project, "src/y.php", "Post,", at=1))[0] == "src/Entity/Post.php"
+    assert first(project, defs(project, "src/y.php", "Repo;", at=1))[0] == (
+        "src/Repository/PostRepository.php"
+    )
+    assert first(project, defs(project, "src/y.php", "Repo $r", at=1))[0] == (
+        "src/Repository/PostRepository.php"
+    )
+    # the name being declared is not looked up anywhere
+    assert defs(project, "src/y.php", "make(", at=1) == []
+
+
+def test_css_url_with_slashes_is_not_a_comment(project: Path) -> None:
+    (project / "public").mkdir()
+    (project / "public/site.css").write_text(
+        ".hero { background: url(//cdn.example/x.png) } .after-url { color: red }\n"
+        '/* .ghost { } */ .real[data-x="}"] { }\n',
+        encoding="utf-8",
+    )
+    tpl = project / "templates/c.html.twig"
+    tpl.write_text('<p class="after-url real ghost"></p>\n', encoding="utf-8")
+    assert first(project, defs(project, "templates/c.html.twig", "after-url", at=2))[0] == (
+        "public/site.css"
+    )
+    assert (
+        first(project, defs(project, "templates/c.html.twig", "real", at=2))[0] == "public/site.css"
+    )
+    assert defs(project, "templates/c.html.twig", "ghost", at=2) == []
+
+
+def test_js_imported_name_wins_over_a_namesake_elsewhere(project: Path) -> None:
+    (project / "assets/aaa.js").write_text("function helper() { /* another one */ }\n", "utf-8")
+    assert where(project, defs(project, "assets/app.js", "helper();", at=1)) == [
+        ("assets/lib/helper.js", "export function helper() {}")
+    ]
+
+
+def test_unsaved_text_belongs_to_the_request(project: Path) -> None:
+    from untitled3000.core.definitions.common import index_for
+
+    a = index_for(str(project), {str(project / "x.scss"): "$a: 1;"})
+    b = index_for(str(project))
+    assert a.read(str(project / "x.scss")) == "$a: 1;"
+    assert b.read(str(project / "x.scss")) is None  # same store, no shared overrides
+
+
+def test_text_cache_is_bounded(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from untitled3000.core.definitions import common
+
+    monkeypatch.setattr(common, "MAX_CACHED_CHARS", 200)
+    idx = common.index_for(str(project))
+    for f in idx.files((".php", ".twig", ".scss", ".js")):
+        idx.read(f)
+    assert idx._store.text_chars <= max(200, max(len(t) for _, t in idx._store.texts.values()))
+    assert len(idx._store.texts) < len(idx.files((".php", ".twig", ".scss", ".js")))
+
+
+def test_every_position_of_every_file_is_safe(project: Path) -> None:
+    """No lookup raises, wherever the caret is (the public entry point would hide it)."""
+    from untitled3000.core.definitions import markup, php, scripts, styles, twig
+    from untitled3000.core.definitions.common import index_for
+
+    index = index_for(str(project))
+    for rel, text in FILES.items():
+        path = str(project / rel)
+        ext = rel.rsplit(".", 1)[-1]
+        for offset in range(len(text) + 1):
+            if ext == "php":
+                php.definitions(index, path, text, offset)
+            elif ext == "twig":
+                twig.definitions(index, path, text, offset)
+                markup.definitions(index, path, text, offset, "html")
+            elif ext == "scss":
+                styles.definitions(index, path, text, offset, "scss")
+            elif ext == "js":
+                scripts.definitions(index, path, text, offset, "javascript")

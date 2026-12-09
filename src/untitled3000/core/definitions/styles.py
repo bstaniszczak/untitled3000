@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 
 from untitled3000.core.definitions.common import (
     Location,
@@ -24,25 +25,38 @@ from untitled3000.core.definitions.common import (
     blank,
     location,
     name_pattern,
+    same_path,
     token_at,
 )
 
 STYLE_EXTS = (".css", ".scss", ".sass", ".less")
 MAX_IMPORT_DEPTH = 12
+MAX_PARENT_SELECTORS = 40  # of a nested rule (a long selector list times its children)
 
 
 # -- selectors with nesting -----------------------------------------------------------------------
-def _clean(text: str) -> str:
-    """Comments and strings blanked (offsets kept); ``#{…}`` interpolation kept as text but
-    its braces turned into ``(`` / ``)`` so they do not open rules."""
-    out = re.sub(r"/\*.*?(?:\*/|\Z)", blank, text, flags=re.S)
-    out = re.sub(r"(?m)(?<![:\w/\"'])//[^\n]*", blank, out)
-    out = re.sub(
-        r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'",
-        lambda m: m.group(0)[0] + " " * (len(m.group(0)) - 2) + m.group(0)[-1],
-        out,
-    )
-    return re.sub(r"#\{([^{}]*)\}", lambda m: "#(" + m.group(1) + ")", out)
+_LEXEMES = re.compile(
+    r"""/\*.*?(?:\*/|\Z)                       # a block comment
+      | (?P<line>//[^\n]*)                       # a line comment (SCSS, Less)
+      | url\(\s*[^'")\s][^)\n]*\)               # an unquoted url(//host/x;y) is a value
+      | "(?:[^"\\\n]|\\.)*"? | '(?:[^'\\\n]|\\.)*'?   # strings
+      | \#\{[^{}\n]*\}                           # interpolation: its braces open no rule
+    """,
+    re.S | re.X,
+)
+
+
+def _clean(text: str, *, line_comments: bool = True) -> str:
+    """Comments, strings and ``#{…}`` blanked — same length, same line breaks — so that
+    braces, semicolons and commas inside them do not count. ``line_comments`` False for
+    plain CSS, where ``//`` is not a comment."""
+
+    def repl(m: re.Match[str]) -> str:
+        if m.group("line") is not None and not line_comments:
+            return "//" + _clean(m.group(0)[2:], line_comments=False)
+        return blank(m)
+
+    return _LEXEMES.sub(repl, text)
 
 
 def _split_selectors(sel: str) -> list[tuple[str, int]]:
@@ -60,17 +74,19 @@ def _split_selectors(sel: str) -> list[tuple[str, int]]:
     return parts
 
 
-def rules(text: str) -> list[tuple[str, int, int]]:
+_PUNCT = re.compile(r"[{};]")
+
+
+def rules(text: str, *, line_comments: bool = True) -> list[tuple[str, int, int]]:
     """Every rule of a stylesheet: ``(full selector, offset of the part in the text, end)``;
     nested selectors are joined with their parents (``&`` replaced)."""
-    clean = _clean(text)
+    clean = _clean(text, line_comments=line_comments)
     out: list[tuple[str, int, int]] = []
     stack: list[list[str] | None] = []  # selector lists; None for an at-rule block
     seg_start = 0
-    for i, ch in enumerate(clean):
-        if ch in ";":
-            seg_start = i + 1
-        elif ch == "{":
+    for m in _PUNCT.finditer(clean):
+        i, ch = m.start(), m.group()
+        if ch == "{":
             raw = clean[seg_start:i]
             stripped = raw.strip()
             parents = next((s for s in reversed(stack) if s is not None), [""])
@@ -83,16 +99,14 @@ def rules(text: str) -> list[tuple[str, int, int]]:
                     if not p:
                         continue
                     at = seg_start + off + (len(part) - len(part.lstrip()))
-                    for parent in parents:
+                    for parent in parents[:MAX_PARENT_SELECTORS]:
                         joined = p.replace("&", parent) if "&" in p else f"{parent} {p}".strip()
                         full.append(joined)
                         out.append((joined, at, at + len(p)))
                 stack.append(full or None)
-            seg_start = i + 1
-        elif ch == "}":
-            if stack:
-                stack.pop()
-            seg_start = i + 1
+        elif ch == "}" and stack:
+            stack.pop()
+        seg_start = i + 1
     return out
 
 
@@ -113,15 +127,12 @@ def _sass_rules(text: str) -> list[tuple[str, int, int]]:
     return out
 
 
-def _css_escape(name: str) -> str:
-    return re.sub(r"([^\w-])", r"\\\\\1", name)
-
-
-def _selector_has(selector: str, sigil: str, name: str) -> bool:
-    esc = re.escape(name)
-    css_esc = re.escape(_css_escape(name).replace("\\\\", "\\"))
-    pattern = re.escape(sigil) + "(?:" + esc + "|" + css_esc + r")(?![\w\-\\])"
-    return re.search(pattern, selector) is not None
+def _selector_pattern(sigil: str, name: str) -> re.Pattern[str]:
+    """Matches a selector that names ``.name`` / ``#name`` (a stylesheet escapes special
+    characters: the class ``md:flex`` is written ``.md\\:flex``)."""
+    escaped = re.sub(r"([^\w-])", r"\\\1", name)
+    alt = re.escape(name) if escaped == name else f"(?:{re.escape(name)}|{re.escape(escaped)})"
+    return re.compile(re.escape(sigil) + alt + r"(?![\w\-\\])")
 
 
 def _point(text: str, start: int, end: int, sigil: str, name: str) -> tuple[int, int]:
@@ -154,9 +165,17 @@ def _stylesheets(index: ProjectIndex) -> list[str]:
     return sorted(files, key=lambda f: (not f.startswith(assets), f))
 
 
+def _build_rules(path: str) -> Callable[[str], list[tuple[str, int, int]]]:
+    low = path.lower()
+    if low.endswith(".sass"):
+        return _sass_rules
+    if low.endswith(".css"):
+        return lambda text: rules(text, line_comments=False)
+    return rules
+
+
 def _rules_of(index: ProjectIndex, path: str) -> list[tuple[str, int, int]]:
-    build = _sass_rules if path.endswith(".sass") else rules
-    return index.memo("css-rules", path, build) or []
+    return index.memo("css-rules", path, _build_rules(path)) or []
 
 
 def _selector_definitions(
@@ -164,17 +183,23 @@ def _selector_definitions(
 ) -> list[Location]:
     out: list[Location] = []
     label = f"{sigil}{name}"
+    has = _selector_pattern(sigil, name).search
+    tail = re.split(r"[^\w-]", name)[-1]  # a cheap test before the regex (escapes aside)
     own_ext = os.path.splitext(path)[1].lower() if path else ""
     blocks = [(0, len(text))] if own_ext in STYLE_EXTS else _style_blocks(text)
     for a, b in blocks:
         chunk = text[a:b]
-        for sel, s, e in rules(chunk):
-            if _selector_has(sel, sigil, name):
+        own_rules = (
+            _build_rules(path)(chunk)
+            if own_ext in STYLE_EXTS
+            else rules(chunk, line_comments=False)
+        )
+        for sel, s, e in own_rules:
+            if tail in sel and has(sel) is not None:
                 p, q = _point(chunk, s, e, sigil, name)
                 out.append(location(path, text, a + p, a + q, f"{label} — {sel.strip()}"))
-    seen_paths = {path}
     for f in _stylesheets(index):
-        if f in seen_paths:
+        if path and same_path(f, path):
             continue
         ftext = index.read(f)
         if ftext is None:
@@ -183,7 +208,7 @@ def _selector_definitions(
         if probe not in ftext and "&" not in ftext:
             continue
         for sel, s, e in _rules_of(index, f):
-            if _selector_has(sel, sigil, name):
+            if tail in sel and has(sel) is not None:
                 p, q = _point(ftext, s, e, sigil, name)
                 out.append(location(f, ftext, p, q, f"{label} — {sel.strip()}"))
                 if len(out) >= 60:
@@ -293,7 +318,7 @@ def _search_staged(
         return imported
     project = []
     for f in _stylesheets(index):
-        if f == path:
+        if same_path(f, path):
             continue
         t = index.read(f)
         if t is None:
@@ -377,7 +402,7 @@ def _custom_property(
 ) -> list[Location]:
     out = [location(path, text, m.start(1), m.end(1), name) for m in pattern.finditer(text)]
     for f in _stylesheets(index):
-        if f == path:
+        if same_path(f, path):
             continue
         t = index.read(f)
         if t is None or name not in t:
