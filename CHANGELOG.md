@@ -9,6 +9,11 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Terminal: Run Project Script…** lists the `"scripts"` of the project's `package.json`
+  (run with its package manager — npm, pnpm, yarn or bun, told by the lock file or
+  `"packageManager"`) and of `composer.json` (`composer run-script`; Composer's own event
+  hooks are left out) and runs the chosen one in a new terminal tab that keeps the output.
+  Only in a trusted folder. Also in the Terminal menu.
 - **Debugging PHP (Xdebug) and Node.js.** Two new launch configuration types whose debug
   adapters are part of the editor — nothing to install besides PHP with Xdebug 3, or Node.
   `"type": "php"` runs a script (*PHP: Current File*) or listens for Xdebug on port 9003

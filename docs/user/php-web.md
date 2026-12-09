@@ -233,3 +233,13 @@ Good to know:
 - The main thread only: worker threads and child processes are not followed. Code in the
   browser is not debugged (use the browser's tools).
 
+## Scripts, formatting, static analysis
+
+- **Scripts.** *Terminal: Run Project Script…* runs the `"scripts"` of `composer.json` and
+  `package.json` (`npm run dev`, `composer run-script test` …) in a terminal tab — see
+  [Terminal](terminal.md#project-scripts).
+- **Formatting and analysis** come as plugins (*Plugins: Browse*): **Prettier** formats
+  JavaScript, TypeScript, CSS, SCSS, JSON, HTML, Markdown and YAML, **PHP CS Fixer** formats
+  PHP, each by command or on save with the project's own copy of the tool; **PHPStan** shows
+  its findings as diagnostics. **Symfony Map** adds routes, templates, console commands and
+  the entity diagram.

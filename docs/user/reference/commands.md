@@ -482,6 +482,7 @@ Every feature is a named command. Run it from the command palette (**Ctrl+Shift+
 | `terminal.new_powershell` | Terminal: New PowerShell |  |  | window | Start PowerShell in the project folder (PowerShell 7 ``pwsh.exe`` when installed, else Windows PowerShell). |
 | `terminal.new_shell` | Terminal: New Shell |  |  | window | Start your login shell (``$SHELL``) in the project folder (Linux, macOS). |
 | `terminal.new_wsl` | Terminal: New WSL |  |  | window | Start a WSL shell: for a project inside WSL in its own distribution and Linux folder, else the default distribution in the project folder. |
+| `terminal.run_script` | Terminal: Run Project Script… |  | `name`: str | None = `None`<br>`runner`: str | None = `None` | window | Run one of the project's scripts in a new terminal: pick it from the ``"scripts"`` of ``package.json`` (run with the project's package manager: npm, pnpm, yarn or bun) and of ``composer.json`` (``composer run-script``). The tab keeps the output when the script ends. Only in a trusted folder: a script is a program the project chose. |
 | `terminal.toggle` | Terminal: Toggle Terminal | `` Ctrl+` `` |  | window | Show the Terminal pane and put the keyboard focus into it (with ``terminal.start_on_show`` a project without a terminal gets one with its default profile); hide the pane when the terminal already has the focus. |
 
 ## `view.*`
