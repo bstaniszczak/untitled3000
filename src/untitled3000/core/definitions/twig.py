@@ -10,6 +10,8 @@
 * ``{% extends / include / embed / import / from / use %}``, ``include()``, ``source()``
   and any ``'….twig'`` string → the template (``templates/``, ``@Bundle/…``, the paths of
   ``config/packages/twig.yaml``);
+* ``'user.form.name'|trans`` (``t('…')``, any string that is a message key) → the key in
+  the translation files (``translations.py``);
 * ``asset('images/logo.png')`` → the file in ``public/`` or ``assets/``;
   ``stimulus_controller('hello')`` → ``assets/controllers/hello_controller.js``;
 * macros: ``forms.input()`` after ``{% import 'forms.html.twig' as forms %}``,
@@ -24,7 +26,7 @@ from __future__ import annotations
 import os
 import re
 
-from untitled3000.core.definitions import markup, routes
+from untitled3000.core.definitions import markup, routes, translations
 from untitled3000.core.definitions.common import Location, ProjectIndex, location, token_at
 
 _TEMPLATE_CALL = re.compile(
@@ -425,4 +427,13 @@ def _string_definitions(
     m = _STIMULUS_ACTION_2ND.search(before)
     if m is not None:
         return markup.stimulus_method(index, m.group(2), value)
+    # a message key: 'a.b.c'|trans, t('a.b.c') — or any string that is one (a variable
+    # translated later: {% set label = 'a.b.c' %})
+    after = text[sb + 1 : sb + 300]
+    if (
+        translations.is_twig_trans(after)
+        or translations.is_trans_call(before)
+        or translations.looks_like_key(value)
+    ):
+        return translations.key_definitions(index, value, translations.twig_domain(text, after))
     return []

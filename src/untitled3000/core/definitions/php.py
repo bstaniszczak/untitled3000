@@ -12,8 +12,10 @@
 * variables: the first place the variable appears in its function (a parameter, the first
   assignment) — what JetBrains calls the declaration;
 * functions: ``foo()`` declared in the project;
-* strings: route names (``redirectToRoute('x')`` … → ``routes.py``) and template names
-  (``render('blog/show.html.twig')`` → ``twig.py``).
+* strings: route names (``redirectToRoute('x')`` … → ``routes.py``), template names
+  (``render('blog/show.html.twig')`` → ``twig.py``) and message keys
+  (``$translator->trans('user.form.name')``, a form's ``'label' => '…'`` →
+  ``translations.py``).
 
 Markup outside ``<?php … ?>`` is HTML (``markup.py``).
 """
@@ -25,7 +27,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from untitled3000.core.definitions import markup, routes
+from untitled3000.core.definitions import markup, routes, translations
 from untitled3000.core.definitions.common import (
     Location,
     ProjectIndex,
@@ -742,6 +744,11 @@ def _string_definitions(
     if re.fullmatch(r"\\?[A-Z][\w]*(?:\\\\?[A-Za-z_]\w*)+", value):  # 'App\\Entity\\Post'
         info = class_info(index, value.replace("\\\\", "\\"))
         return [_class_location(info)] if info is not None and info.decl is not None else []
+    # a message key: ->trans('a.b.c'), t('…'), new TranslatableMessage('…') — or any string
+    # that is one (a form's 'label' => 'a.b.c')
+    if translations.is_trans_call(before) or translations.looks_like_key(value):
+        after = line[b + 1 :]
+        return translations.key_definitions(index, value, translations.php_domain(after))
     return []
 
 

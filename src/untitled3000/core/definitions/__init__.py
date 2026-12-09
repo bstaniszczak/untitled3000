@@ -9,7 +9,8 @@ project's files:
 syntax             what is resolved (module)
 =================  ===========================================================================
 ``php``            classes (Composer PSR-4 / class map), methods, properties, constants,
-                   variables, functions; route and template names in strings (``php.py``)
+                   variables, functions; route, template and translation names in strings
+                   (``php.py``, ``routes.py``, ``translations.py``)
 ``twig``           Twig functions / filters / tests → the extension class, ``path()`` →
                    the route, templates, macros, blocks, ``asset()``, Stimulus (``twig.py``)
 ``html``           CSS classes / ids → the stylesheet rule, ``on…`` handlers and

@@ -661,3 +661,113 @@ def test_every_position_of_every_file_is_safe(project: Path) -> None:
                 styles.definitions(index, path, text, offset, "scss")
             elif ext == "js":
                 scripts.definitions(index, path, text, offset, "javascript")
+
+
+# -- translations --------------------------------------------------------------------------------
+TRANSLATIONS = {
+    "translations/messages.pl.yaml": (
+        "module:\n"
+        "    eval360:\n"
+        "        invites:\n"
+        "            indyvidual_dates: 'Indywidualne terminy'\n"
+        "            help: |\n"
+        "                fake.key: not a key\n"
+        "        title: Ocena 360\n"
+        "flat.dotted.key: Płaski\n"
+        "mixed.prefix:\n"
+        "    leaf: Mieszany\n"
+    ),
+    "translations/messages.en.yaml": (
+        "module.eval360.invites.indyvidual_dates: Individual dates\n"
+    ),
+    "translations/admin.pl.xlf": (
+        '<?xml version="1.0"?>\n<xliff version="1.2"><file><body>\n'
+        '<trans-unit id="a1" resname="admin.menu.users">\n'
+        "  <source>admin.menu.users</source>\n  <target>Użytkownicy</target>\n"
+        "</trans-unit>\n</body></file></xliff>\n"
+    ),
+    "translations/validators.pl.php": (
+        "<?php\n// messages\nreturn [\n    'user' => [\n"
+        "        'name' => ['blank' => 'Podaj imię'],\n"
+        "        'age' => 'Wiek',\n    ],\n    'flat.php.key' => 'Płaski',\n];\n"
+    ),
+    "translations/js.pl.json": '{"cart": {"empty": "Koszyk jest pusty"}}\n',
+    "templates/tr.html.twig": (
+        "{% trans_default_domain 'messages' %}\n"
+        "<span>{{ 'module.eval360.invites.indyvidual_dates'|trans }}</span>\n"
+        "{{ 'admin.menu.users'|trans({}, 'admin') }} {{ 'flat.dotted.key' | trans }}\n"
+        "{{ t('mixed.prefix.leaf') }} {% set label = 'user.name.blank' %}\n"
+        "{{ 'cart.empty'|trans }} {{ 'fake.key'|trans }} {{ 'flat.php.key'|trans }}\n"
+    ),
+    "src/Service/Mailer.php": (
+        "<?php\nnamespace App\\Service;\n\nclass Mailer\n{\n"
+        "    public function send($translator)\n    {\n"
+        "        $a = $translator->trans('module.eval360.title');\n"
+        "        $b = ['label' => 'user.age'];\n"
+        "        return $translator->trans('admin.menu.users', [], 'admin');\n    }\n}\n"
+    ),
+}
+
+
+@pytest.fixture
+def translated(project: Path) -> Path:
+    for rel, text in TRANSLATIONS.items():
+        p = project / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    forget()
+    return project
+
+
+def test_twig_trans_key_opens_every_locale_that_has_it(translated: Path) -> None:
+    locs = defs(translated, "templates/tr.html.twig", "module.eval360.invites", at=20)
+    assert where(translated, locs) == [
+        (
+            "translations/messages.en.yaml",
+            "module.eval360.invites.indyvidual_dates: Individual dates",
+        ),
+        ("translations/messages.pl.yaml", "indyvidual_dates: 'Indywidualne terminy'"),
+    ]
+    assert [loc.title for loc in locs] == [
+        "messages.en — Individual dates",
+        "messages.pl — Indywidualne terminy",
+    ]
+
+
+def test_translation_formats_and_shapes(translated: Path) -> None:
+    tpl = "templates/tr.html.twig"
+    assert first(translated, defs(translated, tpl, "admin.menu.users", at=3)) == (
+        "translations/admin.pl.xlf",
+        '<trans-unit id="a1" resname="admin.menu.users">',
+    )
+    assert first(translated, defs(translated, tpl, "flat.dotted.key", at=3))[1] == (
+        "flat.dotted.key: Płaski"
+    )
+    assert (
+        first(translated, defs(translated, tpl, "mixed.prefix.leaf", at=3))[1] == "leaf: Mieszany"
+    )
+    # not next to trans, still a key
+    assert first(translated, defs(translated, tpl, "user.name.blank", at=3)) == (
+        "translations/validators.pl.php",
+        "'name' => ['blank' => 'Podaj imię'],",
+    )
+    assert first(translated, defs(translated, tpl, "flat.php.key", at=3))[1] == (
+        "'flat.php.key' => 'Płaski',"
+    )
+    assert (
+        first(translated, defs(translated, tpl, "cart.empty", at=3))[0] == "translations/js.pl.json"
+    )
+    # text inside a block scalar is not a key
+    assert defs(translated, tpl, "fake.key", at=3) == []
+
+
+def test_php_trans_and_label_keys(translated: Path) -> None:
+    rel = "src/Service/Mailer.php"
+    assert first(translated, defs(translated, rel, "module.eval360.title", at=3)) == (
+        "translations/messages.pl.yaml",
+        "title: Ocena 360",
+    )
+    assert first(translated, defs(translated, rel, "user.age", at=3))[1] == "'age' => 'Wiek',"
+    assert first(translated, defs(translated, rel, "admin.menu.users", at=3))[0] == (
+        "translations/admin.pl.xlf"
+    )
