@@ -9,6 +9,18 @@ minor versions may still change settings, commands and the plugin API.
 ## [Unreleased]
 
 ### Added
+- **Debugging PHP (Xdebug) and Node.js.** Two new launch configuration types whose debug
+  adapters are part of the editor — nothing to install besides PHP with Xdebug 3, or Node.
+  `"type": "php"` runs a script (*PHP: Current File*) or listens for Xdebug on port 9003
+  (*PHP: Listen for Xdebug*: web requests, `bin/console`, PHPUnit, PHP in a container with
+  `pathMappings`; each request is a thread). `"type": "node"` runs a script (*Node: Current
+  File*) or attaches to `node --inspect` (*Node: Attach*). Breakpoints with conditions and
+  logpoints (PHP: hit counts too), exception breakpoints, stepping, Call Stack, Variables,
+  Watch, hover and the Debug Console work as for Python. The built-in configurations appear
+  in projects with a `composer.json` / `package.json`; `*.php`, JavaScript and TypeScript
+  files have the breakpoint margin. New settings `debug.php_path`, `debug.node_path`. Not
+  yet: source maps, Node worker threads, pausing a running PHP script. See
+  [PHP and web projects](docs/user/php-web.md#debugging).
 - **PHP, Twig, SCSS, Less, TypeScript and `.env` files.** New syntaxes with their own
   colours and comment tokens: PHP (`*.php`, `*.phtml`: HTML outside `<?php … ?>`, PHP keywords
   and variables inside), Twig (`*.twig`, `*.html.twig`: HTML with the `{{ }}` / `{% %}` code

@@ -44,6 +44,8 @@ MACHINE_SCOPE: tuple[str, ...] = (
     "debug.lldb_dap_path",  # lldb-dap debug adapter
     "debug.lldb_python_dir",  # folder lldb loads python3XY.dll from
     "debug.gdb_path",  # gdb
+    "debug.php_path",  # php (runs the debugged script)
+    "debug.node_path",  # node (runs the debugged script)
     "lsp.servers.*.command",  # a language server's command line
     "lsp.servers.*.env",  # its environment
     "lsp.servers.*.settings.python.pythonPath",  # basedpyright runs this interpreter

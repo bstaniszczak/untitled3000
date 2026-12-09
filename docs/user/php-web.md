@@ -128,3 +128,108 @@ properties, go to the definition of variables and mixins, formatting); `html` co
 and attributes and the CSS / JavaScript inside a page. The `json` server is off by default
 (the editor checks its own settings files); turned on, it checks `composer.json`,
 `package.json`, `tsconfig.json` … against their schemas, which it downloads.
+
+## Debugging
+
+Breakpoints, stepping, the Variables / Watch / Call Stack panes and the Debug Console work
+for PHP and Node.js as described in [Debugging](debugging.md). Both debug adapters are part
+of the editor: there is nothing to install besides the runtime (and Xdebug for PHP).
+
+### PHP (Xdebug)
+
+PHP needs the **Xdebug 3** extension (`php -v` says "with Xdebug"; `pecl install xdebug`,
+`apt install php-xdebug`, on Windows the DLL from xdebug.org). In a project with a
+`composer.json`, **F5** offers:
+
+| Name | Does |
+|---|---|
+| PHP: Current File | runs the active tab's script with `php` and stops at your breakpoints |
+| PHP: Listen for Xdebug | waits on port 9003 for PHP to connect: a page in the browser, `bin/console`, PHPUnit, PHP in a container |
+
+*PHP: Current File* needs no configuration: the editor starts `php` with Xdebug switched on
+for that run. `php` is taken from `PATH`; another one: setting `debug.php_path`, or
+`"runtimeExecutable"` in the configuration.
+
+*PHP: Listen for Xdebug* debugs what something else starts. Tell PHP to connect, in
+`php.ini` (or `xdebug.ini`):
+
+```ini
+xdebug.mode = debug
+xdebug.start_with_request = yes   ; or "trigger" + the XDEBUG_TRIGGER cookie / variable
+xdebug.client_port = 9003
+```
+
+For a single command the environment is enough:
+`XDEBUG_MODE=debug XDEBUG_SESSION=1 php bin/console app:import`. With Symfony's local server,
+start it as usual (`symfony server:start`) — it uses the same `php.ini`. Every request is one
+entry in the Call Stack pane; the session keeps listening until you stop it (Shift+F5),
+which lets a running request finish without the debugger.
+
+**PHP in a container or VM** sees the project under another path, and must be allowed to
+reach the editor:
+
+```jsonc
+{
+  "name": "PHP: Listen for Xdebug (docker)",
+  "type": "php",
+  "request": "launch",
+  "port": 9003,
+  "hostname": "0.0.0.0", // every interface, not only this machine
+  "pathMappings": {"/var/www/html": "${workspaceFolder}"} // path in the container: here
+}
+```
+
+and in the container `xdebug.client_host = host.docker.internal` (Linux: add
+`extra_hosts: ["host.docker.internal:host-gateway"]` to the service).
+
+Good to know:
+
+- Exception breakpoints (Breakpoints pane): *Errors* (on), *Exceptions* — thrown ones, also
+  when they are caught —, *Warnings*, *Notices*, *Deprecations*, *Everything*.
+- Conditions are PHP expressions (`$i == 2`), hit counts are `5`, `>= 5`, `== 5` or `% 5`,
+  logpoints put expressions in braces: `total is {$total}`.
+- Xdebug only listens to the editor while the script is stopped: a breakpoint added while it
+  runs takes effect at its next stop (or in the next request), and **Pause** is not
+  available — set a breakpoint instead.
+- The Debug Console evaluates PHP in the innermost frame; variables of the frame selected in
+  the Call Stack are shown in Variables, Watch and on hover.
+- More launch keys: `runtimeArgs` (before the script, e.g. `["-dmemory_limit=-1"]`), `args`,
+  `cwd`, `env`, `stopOnEntry`, `xdebugSettings` (`max_children`, `max_data`, `max_depth`).
+
+### Node.js
+
+In a project with a `package.json`, **F5** offers:
+
+| Name | Does |
+|---|---|
+| Node: Current File | runs the active tab's script with `node` |
+| Node: Attach (localhost:9229) | connects to a program started with `node --inspect app.js` |
+
+`node` is taken from `PATH`; another one: setting `debug.node_path`, or `"runtimeExecutable"`.
+To debug an npm script, start it with the inspector (`node --inspect-brk node_modules/.bin/jest
+--runInBand`, `NODE_OPTIONS=--inspect npm run dev`) and attach. Stopping an attached
+session only detaches: the program runs on.
+
+```jsonc
+{
+  "name": "API server",
+  "type": "node",
+  "request": "launch",
+  "program": "${workspaceFolder}/src/server.js",
+  "args": ["--port", "3000"],
+  "env": {"NODE_ENV": "development"},
+  "runtimeArgs": ["--watch-path=src"]
+}
+```
+
+Good to know:
+
+- Exception breakpoints: *Uncaught exceptions* (on) and *Caught exceptions*.
+- Conditions and logpoints are JavaScript (`i == 2`, `total is {total}`); hit counts are not
+  available.
+- TypeScript that Node runs itself (`node app.ts`, Node 22.18 or newer) is debugged in the
+  `.ts` file. Code built by `tsc`, webpack, esbuild … is debugged as the generated
+  JavaScript: **source maps are not read** yet, so set breakpoints in the built files.
+- The main thread only: worker threads and child processes are not followed. Code in the
+  browser is not debugged (use the browser's tools).
+
